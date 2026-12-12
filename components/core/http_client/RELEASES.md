@@ -1,5 +1,50 @@
 # HTTP Client 배포 이력
 
+## http_client 0.2.0 · 2026-12-13
+
+`shy020501/shared-components`의 `components/core/http_client`에서 재현한다. 외부 레지스트리에 발행하지 않은 로컬 기준본으로, Git 이력에 소스와 빌드 조건을 보존한다.
+
+| 기준 | 값 |
+| --- | --- |
+| 구현 커밋 | `2bd6975c4ce9cd1398cea7fae9b179e595be2f9f` |
+| `src/shared_http_client` Git tree | `86f546c7cdfffe3566f8c93e110a1b9c923a0277` |
+| wheel | `shared_components_http_client-0.2.0-py3-none-any.whl` |
+| SHA-256 | `32321e46050aef05011df62f9604bd5535d94783d3ca265ffa77b346b4d695c9` |
+| 빌드 | Ubuntu 22.04 x86-64, CPython 3.13.18, build 1.6.1, Hatchling 1.33.0, 구현 커밋의 `requirements-dev.txt` |
+| 런타임 | Python >=3.10, HTTPX >=0.28.1,<0.29, HTTPcore ==1.0.9, 필수 Component 없음 |
+
+두 클라이언트에 [스트림과 응답 한도](README.md#스트림과-응답-한도)를 추가했다. `content`로 요청 반복자를 넘기고 `stream`과 `StreamResponse.body`로 한 번만 읽는 응답을 받을 수 있다. `max_response_bytes` 초과 시 `HttpClientError.kind`는 `too_large`다. 새 인자는 모두 기본 `None`이며 기존 버퍼 호출, 단계별 타임아웃, 재시도 기본값과 의존성은 유지한다. 기존 소비자는 코드 변경 없이 패키지 또는 두 소스 파일과 호스트 잠금을 교체할 수 있다. 새 경로에서는 요청 반복자 소유권, 응답 컨텍스트, 압축 형식과 부분 소비 시 부작용을 확인한다.
+
+### 0.2.0 검증과 복원
+
+HTTPX 0.28.1과 HTTPcore 1.0.9로 wheel과 소스 복사 각각 기본 시험 220건, 실제 루프백 34건과 예제를 확인했다. wheel의 별도 송수신 2건은 동기·비동기 각각 64 MiB씩 양방향으로 보내 해시와 점진적 전달을 확인했다. Linux에서 서버 포함 최대 RSS 증가량은 각각 4.4 MiB와 5.1 MiB였다. 같은 조건의 측정 예이며 메모리 상한 보장은 아니다. 기준선 `63b412d1b7fe70e5b5528311dd42295c07a01597`의 CLI를 변경 없이 로컬과 Linux amd64 컨테이너에서 실행했다. 컨테이너는 임시 빌드 사본에서 HTTP wheel과 해당 잠금 행만 교체하고 UID/GID 10001, 읽기 전용 루트, 외부 네트워크 차단 상태로 확인했다. 다른 Python 버전·OS·외부 서비스는 이번에 검증하지 않았다.
+
+저장소 루트에서 별도 환경에 복원한다. 두 사본에서 재빌드한 wheel과 그 안의 두 소스 파일을 대조했다.
+
+```sh
+set -eu
+revision=2bd6975c4ce9cd1398cea7fae9b179e595be2f9f
+component=components/core/http_client
+test "$(git rev-parse "$revision:$component/src/shared_http_client")" = 86f546c7cdfffe3566f8c93e110a1b9c923a0277
+restore=$(mktemp -d)
+umask 022
+mkdir "$restore/source"
+git archive "$revision:$component" | tar -xf - -C "$restore/source"
+git show "$revision:requirements-dev.txt" > "$restore/constraints.txt"
+python3.13 -m venv "$restore/builder"
+"$restore/builder/bin/python" -m pip install -c "$restore/constraints.txt" build hatchling
+"$restore/builder/bin/python" -m build --no-isolation --wheel --outdir "$restore" "$restore/source"
+(
+  cd "$restore"
+  wheel=shared_components_http_client-0.2.0-py3-none-any.whl
+  printf '%s  %s\n' 32321e46050aef05011df62f9604bd5535d94783d3ca265ffa77b346b4d695c9 "$wheel" | sha256sum -c -
+  builder/bin/python -m zipfile -e "$wheel" unpacked
+  diff -r source/src/shared_http_client unpacked/shared_http_client
+)
+```
+
+불일치하면 설치를 중단하고 기록을 다시 확인한다. 소스 복사는 위에서 추출한 `src/shared_http_client/`의 `__init__.py`와 `py.typed`를 함께 사용한다. 배포 시에는 wheel과 체크섬, 런타임 잠금, 호스트 패치를 버전별로 보관한다. 롤백은 새 인자와 스트림을 사용하기 전의 소비자 코드와 아래 0.1.0 원본 및 당시 호스트 잠금을 별도 환경에 복원하고 예제와 소비자 시험 후 전환한다.
+
 ## http_client 0.1.0 · 2026-12-12
 
 첫 독립 버전이다. `shy020501/shared-components`의 `components/core/http_client`를 기준으로 한다. 기준 커밋과 아래 해시를 Git 이력에 보존한다. wheel은 로컬 재현용이며 외부 레지스트리에 발행하지 않았다.
