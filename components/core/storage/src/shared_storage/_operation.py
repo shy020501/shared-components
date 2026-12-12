@@ -1,32 +1,37 @@
 """Own filesystem resources for one synchronous call."""
 
 import os
-from collections import deque
+from collections import defaultdict, deque
 from collections.abc import Callable
 from functools import partial
 from itertools import chain, starmap
 from typing import TypeVar
 
 _T = TypeVar("_T")
+_RECEIPT = 1
 
 
 class _Descriptor:
     def __init__(self) -> None:
-        self.acquired: deque[int] = deque(maxlen=1)
+        # Seed the table before open so the result fits without resizing.
+        self.acquired: defaultdict[int, int] = defaultdict(None, {0: 0})
         self.closed: deque[None] = deque(maxlen=1)
 
     @property
     def number(self) -> int:
-        return self.acquired[0]
+        number = self.acquired.get(_RECEIPT)
+        if number is None:
+            raise RuntimeError("Descriptor acquisition did not complete")
+        return number
 
     def open(self, path: str, flags: int, mode: int, dir_fd: int | None) -> None:
-        # Publish the returned descriptor to its registered cleanup in C,
-        # before Python can deliver a pending SIGINT.
-        opener = partial(os.open, dir_fd=dir_fd)
-        self.acquired.extend(starmap(opener, ((path, flags, mode),)))
+        # defaultdict calls the native operation and records its result before
+        # returning to Python. It also preserves exceptions from audit hooks.
+        self.acquired.default_factory = partial(os.open, path, flags, mode, dir_fd=dir_fd)
+        self.acquired.__getitem__(_RECEIPT)
 
     def close(self) -> None:
-        if self.acquired and not self.closed:
+        if _RECEIPT in self.acquired and not self.closed:
             # The OS can release the number even when close reports an error.
             # Record dispatch and call native close in the same C iterator.
             close = starmap(os.close, ((self.number,),))
@@ -38,25 +43,34 @@ class _Temporary:
         self.descriptor = _Descriptor()
         self.name = name
         self.parent = parent
-        self.removed: deque[None] = deque(maxlen=1)
+        self.removed: defaultdict[int, None] = defaultdict(None, {0: None})
 
     def replace(self, target: str) -> None:
-        replace = partial(os.replace, src_dir_fd=self.parent, dst_dir_fd=self.parent)
-        self.removed.extend(starmap(replace, ((self.name, target),)))
+        self.removed.default_factory = partial(
+            os.replace, self.name, target, src_dir_fd=self.parent, dst_dir_fd=self.parent
+        )
+        self.removed.__getitem__(_RECEIPT)
 
     def unlink(self) -> None:
-        if self.descriptor.acquired and not self.removed:
+        if _RECEIPT in self.descriptor.acquired and _RECEIPT not in self.removed:
+            self.removed.default_factory = partial(os.unlink, self.name, dir_fd=self.parent)
             try:
-                unlink = partial(os.unlink, dir_fd=self.parent)
-                self.removed.extend(starmap(unlink, ((self.name,),)))
-            except FileNotFoundError:
-                self.removed.append(None)
+                self.removed.__getitem__(_RECEIPT)
+            except FileNotFoundError as exc:
+                # An audit hook may raise the same exception as a missing file.
+                try:
+                    os.stat(self.name, dir_fd=self.parent, follow_symlinks=False)
+                except FileNotFoundError:
+                    self.removed[_RECEIPT] = None
+                else:
+                    raise exc
 
 
 class Operation:
     def __init__(self) -> None:
         self.pending: list[Callable[[], None]] = []
         self.cleanup_error: BaseException | None = None
+        self.interruption: KeyboardInterrupt | None = None
 
     def open(
         self,
@@ -83,8 +97,10 @@ class Operation:
             cleanup = self.pending[-1]
             try:
                 cleanup()
-            except KeyboardInterrupt:
-                raise
+            except KeyboardInterrupt as exc:
+                if self.interruption is None:
+                    self.interruption = exc
+                continue
             except BaseException as exc:
                 if self.cleanup_error is None:
                     self.cleanup_error = exc
@@ -97,29 +113,31 @@ def run(work: Callable[[Operation], _T]) -> _T:
     primary: BaseException | None = None
     try:
         try:
-            result = work(operation)
-        except BaseException as exc:
-            primary = exc
+            try:
+                try:
+                    result = work(operation)
+                except BaseException as exc:
+                    primary = exc
+                finally:
+                    operation.clean()
+            finally:
+                # Cover interruption during entry or recovery in clean().
+                operation.clean()
         finally:
+            # Cover a second interruption at entry to the fallback cleanup.
             operation.clean()
     except KeyboardInterrupt as exc:
-        if primary is None:
-            primary = exc
-        while True:
-            try:
-                operation.clean()
-                break
-            except KeyboardInterrupt as exc:
-                # A retry continues the cleanup ledger. Native calls that
-                # succeeded already have receipts, even if interrupted on return.
-                if primary is None:
-                    primary = exc
+        if operation.interruption is None:
+            operation.interruption = exc
     try:
         if primary is not None:
             raise primary
+        if operation.interruption is not None:
+            raise operation.interruption
         if operation.cleanup_error is not None:
             raise operation.cleanup_error
         return result
     finally:
         primary = None
+        operation.interruption = None
         operation.cleanup_error = None

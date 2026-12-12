@@ -231,10 +231,142 @@ def denied_open(folder: Path) -> None:
     assert not list(folder.glob(".shared-storage-*"))
 
 
+def audit_stop_iteration(folder: Path, event: str, method: str) -> None:
+    store = LocalStorage(folder / "volume")
+    store.put("key", b"old")
+    store.put("input", b"complete")
+    source, output = folder / "source", folder / "output"
+    source.write_bytes(b"complete")
+    overwrite = event != "os.remove"
+    key = "key" if overwrite else "fresh"
+    if overwrite:
+        output.write_bytes(b"old")
+    expected = StopIteration("host refused temporary file operation")
+    attempts = []
+    active = True
+    before = open_handles()
+
+    def reject(name, args):
+        if active and name == event and str(args[0]).startswith(".shared-storage-"):
+            attempts.append(name)
+            raise expected
+
+    sys.addaudithook(reject)
+    try:
+        if method == "put":
+            store.put(key, b"complete", overwrite=overwrite)
+        elif method == "put_file":
+            store.put_file(key, source, overwrite=overwrite)
+        else:
+            store.download_to("input", output, overwrite=overwrite)
+    except StopIteration as exc:
+        assert exc is expected
+    else:
+        raise AssertionError("file operation returned despite the audit refusal")
+    finally:
+        active = False
+    assert attempts == [event]
+    assert open_handles() == before
+    assert source.read_bytes() == store.get("input") == b"complete"
+    target = output if method == "download_to" else folder / "volume" / key
+    assert target.read_bytes() == (b"old" if overwrite else b"complete")
+    temporaries = list(folder.rglob(".shared-storage-*"))
+    assert len(temporaries) == (0 if overwrite else 1)
+    if temporaries:
+        assert os.path.samefile(temporaries[0], target)
+        temporaries[0].unlink()
+
+
+def interrupted_cleanup(folder: Path, boundary: str, published: bool) -> None:
+    store = LocalStorage(folder)
+    store.put("key", b"old")
+    limit = resource.getrlimit(resource.RLIMIT_FSIZE)
+    handler = signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+    standby = os.open(os.devnull, os.O_RDWR) if published else None
+    if not published:
+        resource.setrlimit(resource.RLIMIT_FSIZE, (1, limit[1]))
+    before = open_handles()
+    lines, first = inspect.getsourcelines(Operation.clean)
+    anchor = "if self.interruption is None:" if boundary == "handler" else "continue"
+    continuation = first + next(index for index, line in enumerate(lines) if anchor in line)
+    unlink_signals = ["unlink", "retry unlink"] if boundary == "after_retry" else ["unlink"]
+    signals = []
+    reused = None
+
+    def interrupt(point):
+        signals.append(point)
+        signal.raise_signal(signal.SIGINT)
+
+    def profile(frame, event, func):
+        nonlocal reused
+        if (
+            frame.f_code is _Temporary.unlink.__code__
+            and event == "call"
+            and len(signals) < len(unlink_signals)
+        ):
+            interrupt(unlink_signals[len(signals)])
+        if (
+            published
+            and reused is None
+            and frame.f_code is _Descriptor.close.__code__
+            and frame.f_back.f_code.co_name == "_publish"
+            and getattr(func, "__self__", None) is frame.f_locals["self"].closed
+            and event == "c_return"
+        ):
+            reused = frame.f_locals["self"].number
+            os.dup2(standby, reused)
+
+    def trace(frame, event, arg):
+        if (
+            frame.f_code is Operation.clean.__code__
+            and event == "line"
+            and frame.f_lineno == continuation
+        ):
+            if signals == unlink_signals:
+                interrupt(boundary)
+            elif boundary == "after_retry" and signals == ["unlink"]:
+                # The first exception disables profiling in this interpreter.
+                sys.setprofile(profile)
+        return trace
+
+    sys.settrace(trace)
+    sys.setprofile(profile)
+    try:
+        store.put("fresh" if published else "key", b"complete", overwrite=not published)
+    except OSError as exc:
+        assert not published and exc.errno == errno.EFBIG
+    except KeyboardInterrupt:
+        assert published
+    else:
+        raise AssertionError("the operation returned despite a write error or SIGINT")
+    finally:
+        sys.settrace(None)
+        sys.setprofile(None)
+        resource.setrlimit(resource.RLIMIT_FSIZE, limit)
+        signal.signal(signal.SIGXFSZ, handler)
+
+    assert signals == [*unlink_signals, boundary]
+    assert not list(folder.glob(".shared-storage-*"))
+    assert store.get("key") == b"old"
+    assert store.exists("fresh") is published
+    if published:
+        assert store.get("fresh") == b"complete"
+        assert open_handles() == before | {reused}
+        assert os.write(reused, b"safe") == 4
+        os.close(reused)
+        os.close(standby)
+    else:
+        assert open_handles() == before
+
+
 if __name__ == "__main__":
     if sys.argv[2] == "emfile":
         exhausted_descriptors(Path(sys.argv[1]))
     elif sys.argv[2] == "audit":
         denied_open(Path(sys.argv[1]))
+    elif sys.argv[2] == "audit_stop_iteration":
+        audit_stop_iteration(Path(sys.argv[1]), *sys.argv[3:5])
+    elif sys.argv[2] == "interrupted_cleanup":
+        interrupted_cleanup(Path(sys.argv[1]), sys.argv[3], sys.argv[4] == "published")
     else:
         probe(Path(sys.argv[1]), *sys.argv[2:5], idle=sys.argv[5] == "idle")

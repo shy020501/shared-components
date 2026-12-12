@@ -341,8 +341,24 @@ def test_real_signals_during_cleanup_and_transfer(tmp_path, operation, point, ho
 
 @pytest.mark.parametrize("point", ["emfile", "audit"])
 def test_temporary_acquisition_fails_without_publishing(tmp_path, point):
+    run_failure_probe(tmp_path, point)
+
+
+@pytest.mark.parametrize("event", ["open", "os.rename", "os.remove"])
+@pytest.mark.parametrize("method", ["put", "put_file", "download_to"])
+def test_audit_stop_iteration_is_preserved(tmp_path, event, method):
+    run_failure_probe(tmp_path, "audit_stop_iteration", event, method)
+
+
+@pytest.mark.parametrize("state", ["partial", "published"])
+@pytest.mark.parametrize("boundary", ["handler", "continue", "after_retry"])
+def test_cleanup_finishes_after_interrupting_the_retry(tmp_path, boundary, state):
+    run_failure_probe(tmp_path, "interrupted_cleanup", boundary, state)
+
+
+def run_failure_probe(tmp_path, *args):
     script = Path(__file__).with_name("interrupt_probe.py")
-    subprocess.run([sys.executable, str(script), str(tmp_path), point], check=True, timeout=15)
+    subprocess.run([sys.executable, str(script), str(tmp_path), *args], check=True, timeout=15)
 
 
 @pytest.mark.parametrize("worker", [False, True])
