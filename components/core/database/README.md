@@ -14,6 +14,8 @@ Python 3.10 이상에서 이 디렉터리를 기준으로 실행한다. SQLAlche
 
 **wheel 설치가 기본이다.** `python -m pip wheel --no-deps -w dist .`로 빌드하고 wheel을 호스트로 옮긴다. 파일이 있는 디렉터리에서 `python -m pip install './shared_components_database-0.1.0-py3-none-any.whl[sqlite]'`를 실행한다. PostgreSQL만 쓰면 대괄호 안을 `postgresql`로 바꾼다.
 
+sdist에는 패키지 소스와 빌드에 필요한 파일만 담는다. 예제와 검증 스크립트는 동일한 배포 기준 커밋에서 가져온다.
+
 **소스 복사** 시 [src/shared_database](src/shared_database)의 `__init__.py`, `py.typed` 두 파일을 호스트의 import 경로 아래 `shared_database/`에 둔다. 설치본과 섞지 않는다. SQLite 호스트에서는 다음 명령을 실행한다. PostgreSQL에서는 마지막 패키지를 `'asyncpg>=0.30,<1'`로 교체한다.
 
 ```sh
@@ -48,13 +50,24 @@ asyncio.run(main())
 | `Database(url: str \| sqlalchemy.URL)` | 필수 URL의 드라이버는 `sqlite+aiosqlite` 또는 `postgresql+asyncpg`다. import 시 전역 엔진이나 스키마를 만들지 않는다. 생성 시 드라이버를 로드하며 최초 DB 사용 시 연결한다. |
 | `db.engine: AsyncEngine` | SQLAlchemy 풀과 엔진 연결을 제공한다. SQL 바인드 값 표시를 끈다. SQLite는 연결마다 외래 키 검사를 켜고 DDL과 SAVEPOINT도 트랜잭션에 포함되도록 직접 BEGIN을 실행한다. |
 | `db.sessions: async_sessionmaker[AsyncSession]` | 다른 서비스에 그대로 전달한다. 호출마다 새 세션이다. `expire_on_commit=False`로 커밋 후 읽은 필드를 유지하며 `close_resets_only=False`로 닫힌 세션 재사용을 막는다. autoflush는 기본값 True다. 직접 만든 세션은 호출자가 트랜잭션과 종료를 책임진다. |
-| `db.transaction() -> AsyncContextManager[AsyncSession]` | 진입마다 새 세션과 트랜잭션을 연다. 정상 종료하면 커밋하고 예외나 취소 시 롤백한다. 커밋 실패를 포함해 세션을 닫고 예외를 전파한다. |
-| `await db.close() -> None` | 대기 중인 연결을 닫고 풀을 교체한다. 반복 호출할 수 있다. 이미 대여 중인 연결을 강제로 회수하지 않으며 이후 엔진을 사용하면 다시 연결한다. |
+| `db.transaction() -> AsyncContextManager[AsyncSession]` | 진입마다 새 세션과 트랜잭션을 연다. 본문이 정상 종료되면 커밋하고 본문에서 예외나 취소가 전파되면 롤백한다. 커밋 실패를 포함해 세션을 닫고 예외를 전파한다. |
+| `await db.close() -> None` | 대기 중인 연결을 닫고 풀을 교체한다. 반복 호출할 수 있다. 이미 대여 중인 연결을 강제로 회수하지 않는다. 정상 종료 후 다시 사용할 때는 새로 연결한다. |
 
-프로세스와 이벤트 루프별로 시작 시 인스턴스를 만들고 종료 시 새 요청을 막고 진행 중인 작업과 세션을 모두 끝낸 뒤 `close`를 호출한다. 읽기 작업에는 `async with db.sessions() as session`을 쓸 수 있다. 이 블록 자체는 자동 커밋하지 않는다. 세션 하나를 여러 태스크가 동시에 사용하지 않는다. 메모리 SQLite는 연결 하나를 공유하므로 직렬 실행만 사용하며 풀이 닫히면 데이터가 사라진다. 동시 요청 검증에는 파일 SQLite 또는 PostgreSQL을 쓴다.
+프로세스와 이벤트 루프별로 시작 시 인스턴스를 만들고 종료 시 새 요청을 막고 진행 중인 작업과 세션을 모두 끝낸 뒤 `close`를 호출한다. 읽기 작업에는 `async with db.sessions() as session`을 쓸 수 있다. 이 블록 자체는 자동 커밋하지 않는다. 세션 하나를 여러 태스크가 동시에 사용하지 않는다.
+
+### 메모리 SQLite의 수명
+
+메모리 SQLite는 일시적인 시험용이다. 엔진 하나당 연결 하나만 대여한다. `transaction()`, `sessions()`, `engine`을 통한 요청 모두 실제 연결을 얻는 시점에 기다린다. 같은 작업에서 다른 세션으로 재진입해도 1초 내에 연결을 얻지 못하면 `sqlalchemy.exc.TimeoutError`가 발생한다. 대기 중 취소하거나 시간을 초과해도 먼저 연결을 빌린 작업은 계속된다. 해당 작업이 끝난 뒤 새 세션으로 재시도한다. 중첩 처리는 기존 세션의 `begin_nested()`를 쓴다.
+
+**실행 중인 SQL을 취소하면 연결이 무효화될 수 있다.** 마지막 물리 연결이 닫히면 이전에 커밋한 데이터와 스키마까지 사라진다. 풀 객체가 그대로여도 마찬가지다. 사용한 연결이 무효화되면 같은 인스턴스의 이후 연결 시도는 `sqlalchemy.exc.InvalidRequestError`로 실패한다. 호스트는 요청을 중단하고 기존 세션과 풀을 닫은 뒤 새 `Database`로 스키마와 데이터를 다시 초기화해야 한다. 취소 후에도 기존 상태가 필요하면 처음부터 파일 SQLite나 PostgreSQL을 사용한다.
+
+첫 연결을 얻기 전 실패나 취소는 재시도할 수 있다. 무효화 없이 정상적으로 `close()`를 호출한 경우에도 같은 인스턴스를 다시 쓸 수 있다. 이때 메모리 DB는 비어 있다.
+
+### 실패와 재시도
 
 - 파싱할 수 없는 URL이나 미지원 드라이버 이름은 `ValueError`, 선택 드라이버 누락은 `ModuleNotFoundError`다. 연결 오류와 `IntegrityError` 등 SQLAlchemy·드라이버 오류는 호출자에게 전달된다. 제약 위반은 블록 밖에서 처리하고 다음 요청은 새 세션으로 시작한다.
-- 트랜잭션 블록 안에서 직접 커밋하거나 롤백하지 않는다. 여러 번 호출하면 각각 별개의 트랜잭션이다. 중첩 작업은 같은 세션의 `begin_nested()`를 쓴다. 네트워크 단절로 커밋 결과가 불명확할 때는 호스트가 데이터를 확인한 뒤 재시도를 결정한다.
+- 트랜잭션 블록 안에서 직접 커밋하거나 롤백하지 않는다. 여러 번 호출하면 각각 별개의 트랜잭션이다.
+- **커밋 도중 취소되거나 연결이 끊기면 저장 여부를 예외만으로 알 수 없다.** SQLite에서도 `CancelledError`를 받은 작업의 쓰기가 남을 수 있다. 두 DB 모두 자동으로 재시도하지 않는다. 호스트가 요청의 고유 키로 새 세션에서 처리 결과를 확인하고 중복 쓰기를 방지해야 한다.
 - 호스트에서 신뢰한 URL만 사용한다. 비밀번호는 실행 시 `URL.create`의 `password` 인자로 전달하고 쿼리 문자열이나 SQL 본문에 넣지 않는다. 바인드 값 숨김은 드라이버 원문, DB 서버 로그, URL 쿼리, 예외 속성이나 추적기의 로컬 변수까지 보호하지 않는다. 예외 전체와 비밀값을 기록하지 않는다.
 
 ## 마이그레이션
@@ -96,6 +109,8 @@ python -m pip install '.[postgresql,migrations]'
 python -m integration.verify postgresql
 ```
 
-[통합 검사](integration/verify.py)는 다른 드라이버가 설치된 환경을 거부한다. 빈 스키마부터 DDL 실패 복구, upgrade와 모델 비교, 독립 세션·커밋·롤백·취소·제약 위반 후 재사용, 풀 폐기와 재연결, downgrade까지 확인한다. PostgreSQL 검사는 로컬 Docker Engine과 inline Dockerfile을 지원하는 Compose가 필요하다. [Compose 구성](integration/compose.yaml)은 임시 프로젝트마다 별도 이미지, 네트워크, 볼륨과 루프백 동적 포트를 사용한다. 준비 확인 후 검사를 시작하고 서버 컨테이너 교체 뒤 데이터 보존을 확인한다. 정상 종료와 예외 시 해당 자원을 정리한다. 강제 종료 시에는 출력된 프로젝트의 자원만 확인해 정리한다.
+배포 전 별도 빌드 환경에서 `python -m pip install 'build>=1.2,<2' 'hatchling>=1.26,<2' 'PyYAML>=6,<7'` 후 `python -m integration.verify_distribution`을 실행한다. [배포 검사](integration/verify_distribution.py)는 소스 복사 목록을 확인하고 DB·설정·임시 파일을 추가한 사본에서 sdist, 원본으로 만든 wheel, sdist로 만든 wheel의 파일 목록과 런타임 코드를 검사한다.
+
+[통합 검사](integration/verify.py)는 다른 드라이버가 설치된 환경을 거부한다. 빈 스키마부터 DDL 실패 복구, upgrade와 모델 비교, 독립 세션·커밋·본문 취소 시 롤백·제약 위반 후 재사용, 커밋 중 취소 후 고유 키로 결과 확인, 풀 폐기와 재연결, downgrade까지 확인한다. PostgreSQL 검사는 로컬 Docker Engine과 inline Dockerfile을 지원하는 Compose가 필요하다. [Compose 구성](integration/compose.yaml)은 임시 프로젝트마다 별도 이미지, 네트워크, 볼륨과 루프백 동적 포트를 사용한다. 준비 확인 후 검사를 시작하고 서버 컨테이너 교체 뒤 데이터 보존을 확인한다. 정상 종료와 예외 시 해당 자원을 정리한다. 강제 종료 시에는 출력된 프로젝트의 자원만 확인해 정리한다.
 
 [배포 이력](RELEASES.md)에서 실제 검증한 버전과 복원 방법을 확인한다. 변경 전후에 호스트 의존성 잠금, API와 DB 스키마 호환성을 함께 확인한다. 동기 드라이버, 자동 마이그레이션·재시도, 여러 DB에 걸친 원자적 커밋은 지원하지 않는다.

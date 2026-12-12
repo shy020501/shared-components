@@ -4,7 +4,7 @@ import asyncio
 from contextlib import suppress
 
 from shared_database import Database
-from sqlalchemy import String, select
+from sqlalchemy import String, event, select
 from sqlalchemy.exc import IntegrityError, InvalidRequestError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -94,3 +94,38 @@ async def check_disposal(db: Database) -> None:
     assert db.engine.pool is not pool
     assert pool.checkedin() == pool.checkedout() == 0
     await db.close()
+
+
+async def check_commit_interruption(db: Database) -> None:
+    """Reconcile by request key after cancellation, never assume a rollback."""
+    title = "interrupted"
+
+    async def write():
+        async with db.transaction() as session:
+            await session.execute(notes.insert().values(title=title))
+
+    def interrupt(_connection):
+        task.cancel()
+
+    event.listen(db.engine.sync_engine, "commit", interrupt, once=True)
+    task = asyncio.create_task(write())
+    try:
+        await task
+    except asyncio.CancelledError:
+        pass
+    else:
+        raise AssertionError("cancellation did not propagate")
+    finally:
+        event.remove(db.engine.sync_engine, "commit", interrupt)
+
+    assert db.engine.pool.checkedout() == 0
+    # A unique request key prevents duplicate writes even if COMMIT is still in flight.
+    async with db.transaction() as session:
+        saved = await session.scalar(select(notes.c.id).where(notes.c.title == title))
+    if saved is None:
+        with suppress(IntegrityError):
+            await write()
+    async with db.transaction() as session:
+        matches = await session.scalars(select(notes.c.title).where(notes.c.title == title))
+        assert matches.all() == [title]
+        await session.execute(notes.delete().where(notes.c.title == title))

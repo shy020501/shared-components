@@ -6,6 +6,7 @@ import secrets
 import shutil
 import subprocess
 import tempfile
+from contextlib import suppress
 from importlib.util import find_spec
 from pathlib import Path
 
@@ -14,7 +15,13 @@ from alembic.migration import MigrationContext
 from examples.migrate import migrate
 from shared_database import Database
 from sqlalchemy import URL, Connection, inspect, select, text
-from tests.contract import Base, check_disposal, check_transactions, notes
+from tests.contract import (
+    Base,
+    check_commit_interruption,
+    check_disposal,
+    check_transactions,
+    notes,
+)
 
 
 def check_schema(connection: Connection, expected: set[str]) -> None:
@@ -25,6 +32,42 @@ def check_schema(connection: Connection, expected: set[str]) -> None:
         assert compare_metadata(context, Base.metadata) == []
     elif "alembic_version" in expected:
         assert MigrationContext.configure(connection).get_current_revision() is None
+
+
+async def check_postgres_cancellation(db: Database) -> None:
+    """Cancel a server-side query and verify rollback from another session."""
+    backend = asyncio.get_running_loop().create_future()
+
+    async def request():
+        async with db.transaction() as session:
+            await session.execute(notes.insert().values(title="discard"))
+            backend.set_result(await session.scalar(text("SELECT pg_backend_pid()")))
+            await session.execute(text("SELECT pg_sleep(30)"))
+
+    async def wait_for_query():
+        pid = await backend
+        # Use a new snapshot on each poll.
+        while True:
+            async with db.sessions() as observer:
+                waiting = await observer.scalar(
+                    text("SELECT wait_event FROM pg_stat_activity WHERE pid = :pid"), {"pid": pid}
+                )
+            if waiting == "PgSleep":
+                return
+            await asyncio.sleep(0.02)
+
+    task = asyncio.create_task(request())
+    try:
+        await asyncio.wait_for(wait_for_query(), timeout=5)
+    finally:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
+    assert task.cancelled()
+    assert db.engine.pool.checkedout() == 0
+    async with db.sessions() as session:
+        titles = await session.scalars(select(notes.c.title).order_by(notes.c.id))
+        assert titles.all() == ["saved", "recovered"]
 
 
 async def apply(url: URL) -> None:
@@ -47,6 +90,9 @@ async def apply(url: URL) -> None:
             await connection.run_sync(migrate, Base.metadata)
             await connection.run_sync(check_schema, {"notes", "alembic_version"})
         await check_transactions(db)
+        if url.drivername == "postgresql+asyncpg":
+            await check_postgres_cancellation(db)
+        await check_commit_interruption(db)
         await check_disposal(db)
     finally:
         await db.close()
