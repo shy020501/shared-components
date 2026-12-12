@@ -222,10 +222,12 @@ def test_memory_reentry_timeout_and_cancelled_waiter_preserve_write():
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("memory", [True, False])
+@pytest.mark.parametrize(
+    "memory", [":memory:", "file::memory:?uri=true", "file:notes?mode=memory&uri=true", None]
+)
 def test_cancel_running_query_invalidates_connection(url, memory):
     async def run():
-        db = Database("sqlite+aiosqlite:///:memory:" if memory else url)
+        db = Database("sqlite+aiosqlite:///" + memory if memory else url)
         loop = asyncio.get_running_loop()
         running = asyncio.Event()
         release = threading.Event()

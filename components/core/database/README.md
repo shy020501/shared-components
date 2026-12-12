@@ -55,6 +55,22 @@ asyncio.run(main())
 
 프로세스와 이벤트 루프별로 시작 시 인스턴스를 만들고 종료 시 새 요청을 막고 진행 중인 작업과 세션을 모두 끝낸 뒤 `close`를 호출한다. 읽기 작업에는 `async with db.sessions() as session`을 쓸 수 있다. 이 블록 자체는 자동 커밋하지 않는다. 세션 하나를 여러 태스크가 동시에 사용하지 않는다.
 
+### SQLite 주소와 파일 생성
+
+| 입력 | 해석 |
+| --- | --- |
+| `sqlite+aiosqlite://` 또는 `sqlite+aiosqlite:///:memory:` | 임시 메모리 DB |
+| `sqlite+aiosqlite:///ledger.db` | 현재 작업 디렉터리 기준의 일반 파일 |
+| `sqlite+aiosqlite:///file::memory:` | URI 모드가 꺼져 있으므로 이름이 `file::memory:`인 **디스크 파일**이다. 이 이름을 허용하는 파일 시스템에서만 쓴다. |
+| `sqlite+aiosqlite:///file::memory:?uri=true` 또는 `sqlite+aiosqlite:///file:notes?mode=memory&uri=true` | 단일 연결로 관리하는 메모리 DB |
+| `sqlite+aiosqlite:///file:ledger.db?mode=rw&uri=true` | 기존 로컬 파일을 읽기·쓰기로 연다. 파일이 없으면 실패한다. |
+
+일반 모드가 기본이다. `uri=false`와 `uri=0`도 같다. SQLAlchemy가 파일명을 절대 경로로 바꿔 드라이버에 전달하므로 이름이 `file:`로 시작해도 일반 파일이다. 파일을 열면 새 파일이 생성될 수 있다. 생성을 피하려면 URI 모드에서 `mode=rw` 또는 `mode=ro`를 사용한다.
+
+- URI 모드는 `uri=true` 또는 `uri=1`로 켠다. `file:` 뒤에 비어 있지 않은 로컬 경로를 쓴다. `mode`는 `ro`, `rw`, `rwc`, `memory` 중 하나이며 `cache`는 `private` 또는 `shared`다. 두 옵션 모두 생략할 수 있다. `file::memory:`에는 `mode`를 생략하거나 `memory`를 지정한다.
+- URI 경로의 퍼센트 인코딩, `?`, `#`, NUL, `//`로 시작하는 경로와 별도 VFS는 지원하지 않는다. `URL.create`에서는 `database="file:notes", query={"mode": "memory", "uri": "true"}`처럼 경로와 옵션을 분리한다.
+- 두 모드에서 드라이버 옵션 `timeout`, `detect_types`, `isolation_level`, `check_same_thread`, `cached_statements`를 전달할 수 있다. 트랜잭션 시작은 Component가 관리한다. 미지원 경로·옵션, 빈 옵션 값, 중복 옵션 등 위 주소 규칙에 맞지 않는 입력은 연결과 파일 생성 전에 `ValueError`로 거부한다.
+
 ### 메모리 SQLite의 수명
 
 메모리 SQLite는 일시적인 시험용이다. 엔진 하나당 연결 하나만 대여한다. `transaction()`, `sessions()`, `engine`을 통한 요청 모두 실제 연결을 얻는 시점에 기다린다. 같은 작업에서 다른 세션으로 재진입해도 1초 내에 연결을 얻지 못하면 `sqlalchemy.exc.TimeoutError`가 발생한다. 대기 중 취소하거나 시간을 초과해도 먼저 연결을 빌린 작업은 계속된다. 해당 작업이 끝난 뒤 새 세션으로 재시도한다. 중첩 처리는 기존 세션의 `begin_nested()`를 쓴다.

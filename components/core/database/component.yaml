@@ -83,6 +83,8 @@ paths:
 limitations:
   - 동기 드라이버, 자동 스키마 변경과 자동 재시도는 지원하지 않는다.
   - 세션을 동시에 공유하지 않는다. 메모리 SQLite는 연결 하나만 대여하며 재진입 등으로 1초 안에 연결을 얻지 못하면 sqlalchemy.exc.TimeoutError가 발생한다.
+  - "SQLite 기본 모드는 빈 경로와 :memory: 외에는 일반 파일로 연다. file::memory:도 uri 옵션이 없으면 파일이 생성될 수 있다."
+  - "SQLite URI 모드(uri=true 또는 1)는 인코딩하지 않은 로컬 file: 경로와 명시한 옵션만 받는다. file::memory: 또는 mode=memory는 메모리로 연다. 미지원 URI와 VFS, 중복 옵션은 연결 전에 ValueError로 거부한다."
   - 메모리 SQLite는 시험용이다. SQL 실행 중 취소 등으로 마지막 연결이 닫히면 스키마와 이전 커밋도 사라진다. 보존이 필요하면 파일 SQLite나 PostgreSQL을 쓴다.
   - 사용 중인 메모리 연결이 무효화되면 재연결 시 sqlalchemy.exc.InvalidRequestError가 발생한다. 새 Database로 재초기화한다. 첫 연결 전 실패·취소는 다시 시도할 수 있다.
   - 호스트가 비밀 관리와 로그 필터링, 데이터 백업, 마이그레이션 및 종료 순서를 관리한다.

@@ -2,6 +2,7 @@
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from urllib.parse import parse_qsl
 
 from sqlalchemy import URL, event, make_url
 from sqlalchemy.exc import ArgumentError, InvalidRequestError
@@ -11,7 +12,7 @@ from sqlalchemy.ext.asyncio import (
     async_sessionmaker,
     create_async_engine,
 )
-from sqlalchemy.pool import AsyncAdaptedQueuePool, StaticPool
+from sqlalchemy.pool import AsyncAdaptedQueuePool
 
 __all__ = ["Database"]
 
@@ -23,9 +24,54 @@ def _parse_url(url: str | URL) -> URL:
         # SQLAlchemy's parsing errors can include the original credentials.
         pass
     else:
+        if parsed.drivername == "sqlite+aiosqlite" and isinstance(url, str):
+            # SQLAlchemy drops blank options, which could silently disable memory mode.
+            query = url.partition("?")[2]
+            if any(not value for _, value in parse_qsl(query, keep_blank_values=True)):
+                raise ValueError("Empty SQLite option")
         if parsed.drivername in {"sqlite+aiosqlite", "postgresql+asyncpg"}:
             return parsed
     raise ValueError("Expected a sqlite+aiosqlite or postgresql+asyncpg URL")
+
+
+def _is_memory(url: URL) -> bool:
+    """Classify only unambiguous SQLite targets before creating the pool."""
+    name = url.database or ""
+    options = url.query
+    driver = {
+        "timeout",
+        "detect_types",
+        "isolation_level",
+        "check_same_thread",
+        "cached_statements",
+    }
+    if any(not isinstance(value, str) or not value for value in options.values()):
+        raise ValueError("Expected one value per SQLite option")
+    uri = options.get("uri", "false")
+    if uri not in ("true", "false", "1", "0"):
+        raise ValueError("Invalid SQLite uri flag")
+    if uri in ("false", "0"):
+        # With URI processing off SQLAlchemy passes an absolute filesystem path.
+        if options.keys() - driver - {"uri"} or (name.startswith("file:") and "?" in name):
+            raise ValueError("SQLite URI parameters require uri=true")
+        return name in ("", ":memory:")
+
+    # SQLite interprets a second layer of URI escaping and query syntax. Keep
+    # these out of the path and accept only explicit, single-valued URI options.
+    path = name.removeprefix("file:")
+    mode = options.get("mode")
+    if (
+        not name.startswith("file:")
+        or not path
+        or path.startswith("//")
+        or any(char in path for char in "%?#\x00")
+        or options.keys() - driver - {"uri", "mode", "cache"}
+        or mode not in (None, "ro", "rw", "rwc", "memory")
+        or options.get("cache") not in (None, "shared", "private")
+        or (path == ":memory:" and mode not in (None, "memory"))
+    ):
+        raise ValueError("Unsupported SQLite file URI")
+    return path == ":memory:" or mode == "memory"
 
 
 def _memory_engine(url: URL) -> AsyncEngine:
@@ -71,10 +117,7 @@ class Database:
 
     def __init__(self, url: str | URL) -> None:
         parsed = _parse_url(url)
-        if parsed.drivername == "sqlite+aiosqlite" and (
-            parsed.get_dialect().get_pool_class(parsed) is StaticPool
-            or parsed.database == "file::memory:"
-        ):
+        if parsed.drivername == "sqlite+aiosqlite" and _is_memory(parsed):
             self.engine = _memory_engine(parsed)
         else:
             self.engine = create_async_engine(parsed, hide_parameters=True)
