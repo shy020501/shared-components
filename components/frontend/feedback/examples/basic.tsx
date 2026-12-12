@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { startTransition, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import {
@@ -40,9 +40,42 @@ function FeedbackExample() {
   );
 }
 
+// Exercise the host's priority boundary in the real browser before the demo.
+async function verifyReplacement(container: HTMLElement, root: ReturnType<typeof createRoot>) {
+  let replace: () => void;
+  function Publisher() {
+    const { push } = useToast();
+    return (
+      <button type="button" onClick={() => {
+        const dismiss = push({ message: "대기", durationMs: 0 });
+        replace = () => {
+          startTransition(dismiss);
+          flushSync(() => push({ message: "완료", durationMs: 0 }));
+        };
+      }}>발행</button>
+    );
+  }
+  flushSync(() => root.render(<ToastProvider key="replacement"><Publisher /></ToastProvider>));
+  const trigger = container.querySelector("button")!;
+  trigger.focus();
+  flushSync(() => trigger.click());
+  const first = container.querySelector<HTMLButtonElement>("[aria-live] button")!;
+  first.focus();
+  replace!();
+  const buttons = container.querySelectorAll<HTMLButtonElement>("[aria-live] button");
+  if (buttons.length !== 2 || !first.matches(":focus")) throw Error("expected pending removal");
+  for (let frame = 0; first.isConnected && frame < 60; frame++) {
+    await new Promise(resolve => requestAnimationFrame(resolve));
+  }
+  if (first.isConnected || !buttons[1].matches(":focus")) throw Error("replacement focus");
+  flushSync(() => buttons[1].click());
+  if (!trigger.matches(":focus")) throw Error("replacement return");
+}
+
 export async function verify() {
   const container = document.getElementById("root")!;
   const root = createRoot(container);
+  await verifyReplacement(container, root);
   flushSync(() => root.render(<ToastProvider><FeedbackExample /></ToastProvider>));
   function click(selector: string) {
     const button = container.querySelector<HTMLButtonElement>(selector)!;

@@ -1,4 +1,5 @@
-import { StrictMode } from "react";
+import { startTransition, StrictMode } from "react";
+import { flushSync } from "react-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -186,3 +187,43 @@ test("batched removals focus the next surviving notice without overriding host f
   act(() => { dismiss[2](); trigger.focus(); });
   expect(document.activeElement).toBe(trigger);
 });
+
+test.each(["immediate", "transition", "host focus"])(
+  "restores focus when a new toast commits before removal (%s)",
+  async mode => {
+    const user = userEvent.setup();
+    let replace: () => void;
+    let intermediate: string[] = [];
+    function Publisher() {
+      const { push } = useToast();
+      return <button onClick={() => {
+        const dismiss = push({ message: "A", durationMs: 0 });
+        replace = () => {
+          if (mode === "immediate") dismiss();
+          else startTransition(dismiss);
+          flushSync(() => push({ message: "B", durationMs: 0 }));
+          intermediate = screen.getAllByText(/^[AB]$/).map(el => el.textContent!);
+          if (mode === "host focus") screen.getByText("호스트").focus();
+        };
+      }}>발행</button>;
+    }
+    render(
+      <StrictMode>
+        <div onKeyDown={event => { if (event.key === "Delete") replace(); }}>
+          <button>호스트</button>
+          <ToastProvider><Publisher /></ToastProvider>
+        </div>
+      </StrictMode>
+    );
+    const trigger = screen.getByText("발행");
+    await user.click(trigger);
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "알림 닫기 A" }));
+    await user.keyboard("{Delete}");
+    expect(intermediate).toEqual(mode === "immediate" ? ["B"] : ["A", "B"]);
+    expect(screen.queryByText("A")).toBeNull();
+    const target = mode === "host focus" ? screen.getByText("호스트") :
+      screen.getByRole("button", { name: "알림 닫기 B" });
+    expect(document.activeElement).toBe(target);
+  },
+);

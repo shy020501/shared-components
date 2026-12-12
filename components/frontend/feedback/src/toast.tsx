@@ -21,6 +21,7 @@ type Toast = Required<ToastOptions> & {
   id: number;
   button: RefObject<HTMLButtonElement | null>;
   dismiss: () => void;
+  beforeRemoval: () => void;
 };
 type ToastActions = { push: (options: ToastOptions) => () => void };
 const ToastContext = createContext<ToastActions | null>(null);
@@ -34,6 +35,10 @@ export function useToast(): ToastActions {
 function Notice({ toast, label }: { toast: Toast; label: string }) {
   const { message, tone, durationMs, className, dismiss } = toast;
   const [focused, setFocused] = useState(false);
+
+  // A transition can delay dismissal across unrelated commits. Check focus
+  // only when React is about to detach this notice's button.
+  useLayoutEffect(() => toast.beforeRemoval, [toast]);
 
   useEffect(() => {
     if (!durationMs || focused) return;
@@ -61,7 +66,7 @@ export function ToastProvider({ children, className = "", dismissLabel = "알림
   useLayoutEffect(() => {
     const move = pendingFocus.current;
     pendingFocus.current = null;
-    if (!move) return;
+    if (!move || items.some(item => item.id === move.id)) return;
     // Use surviving IDs so a batch of dismissals cannot shift the target.
     const neighbor = items.find(item => item.id > move.id) ?? items.at(-1);
     const target = neighbor?.button.current ?? move.fallback;
@@ -82,14 +87,14 @@ export function ToastProvider({ children, className = "", dismissLabel = "알림
       }
       const id = next.current++;
       const button = createRef<HTMLButtonElement>();
-      const dismiss = () => {
+      const dismiss = () => setItems(current => current.filter(item => item.id !== id));
+      const beforeRemoval = () => {
         const active = button.current;
         if (active && active === active.ownerDocument.activeElement) {
           pendingFocus.current = { id, fallback: entry.current };
         }
-        setItems(current => current.filter(item => item.id !== id));
       };
-      const toast = { id, button, message, tone, durationMs, className, dismiss };
+      const toast = { id, button, message, tone, durationMs, className, dismiss, beforeRemoval };
       setItems(current => [...current, toast]);
       return dismiss;
     },
