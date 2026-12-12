@@ -15,7 +15,7 @@ cp examples/basic.py "$host/"
 (
   cd "$host" || exit 1
   python -m venv venv
-  venv/bin/python -m pip install --no-index shared_components_task_manager-0.1.0-py3-none-any.whl
+  venv/bin/python -m pip install --no-index shared_components_task_manager-0.2.0-py3-none-any.whl
   venv/bin/python -m pip check
   venv/bin/python basic.py
 )
@@ -35,7 +35,7 @@ cp examples/basic.py "$host/"
 )
 ```
 
-두 경우 모두 [실행 예제](examples/basic.py)는 중간에 멈춰 진행률을 확인한 뒤 결과를 출력한다.
+두 경우 모두 [실행 예제](examples/basic.py)는 진행률과 결과를 출력한다. 이어서 관리자 종료 후에도 결과가 남아 있는지, 직접 해제한 뒤에는 조회할 수 없는지 확인한다.
 
 ```text
 running 50
@@ -80,9 +80,10 @@ asyncio.run(main())
 | `get(id: str) -> Snapshot` | 해당 시점의 불변 필드와 분리된 결과를 반환한다. 종료 후에도 조회할 수 있다. |
 | `cancel(id: str) -> bool` | 최초 요청만 True다. 이미 요청했거나 종료된 작업은 False다. |
 | `retry(id: str) -> str` | 실패·취소된 시도에 사용한 팩토리를 새 ID로 등록한다. 다른 상태는 `ValueError`다. 기존 기록은 유지한다. |
+| `forget(task_id: str) -> bool` | 해당 시도의 기록과 결과, 재시도용 팩토리 참조를 제거하면 True다. 작업 정리와 관리자의 완료 콜백이 끝나기 전에는 False다. 종료 후에도 호출할 수 있다. |
 | `await close() -> None` | 새 등록과 재시도를 차단하고 대기·실행 중 작업에 취소를 요청한 뒤 정리를 기다린다. 여러 번 호출할 수 있다. |
 
-`get`, `cancel`, `retry`에 없는 ID를 주면 `KeyError`가 발생한다. 종료가 시작되면 `submit`과 `retry`는 다른 입력 검사에 앞서 `RuntimeError`를 낸다. 관리 대상 작업에서 자신의 관리자에 직접 `await close()`를 호출하면 교착을 막기 위해 `RuntimeError`가 발생한다.
+`get`, `cancel`, `retry`, `forget`에 없는 ID나 이미 해제한 ID를 주면 `KeyError`가 발생한다. 종료가 시작되면 `submit`과 `retry`는 다른 입력 검사에 앞서 `RuntimeError`를 낸다. 관리 대상 작업에서 자신의 관리자에 직접 `await close()`를 호출하면 교착을 막기 위해 `RuntimeError`가 발생한다.
 
 ### Snapshot과 상태 전이
 
@@ -101,13 +102,25 @@ asyncio.run(main())
 
 ## 운영과 컨테이너 통합
 
-- 호스트가 등록량과 종료 유예 시간을 관리한다. 대기열과 완료 기록에 자동 만료가 없다. 관리자는 작업의 최종 상태를 확정한 뒤 성공한 팩토리의 참조를 해제한다. 실패·취소된 작업의 팩토리는 재시도를 위해 관리자 종료 시점까지 보관한다. 종료 후에도 기록과 결과는 인스턴스에 남으므로 수명이 끝나면 참조를 해제한다.
+호스트가 등록량과 종료 유예 시간을 관리한다. 동시 실행 상한은 대기열과 완료 기록의 크기를 제한하지 않는다. 자동 만료는 없다. 성공한 팩토리는 최종 상태를 확정하면 해제한다. 기본적으로 실패·취소된 작업의 팩토리는 재시도를 위해 관리자 종료까지 보관하며 기록과 결과는 종료 후에도 남는다.
+
+오래 사용하는 관리자에서는 결과를 소비하고 재시도 여부를 정한 뒤 `forget`으로 한 건씩 해제한다. 예를 들어 실패 기록을 지우면서 재시도하려면 먼저 새 ID를 받는다.
+
+```python
+# 같은 루프에서 호스트 한 곳이 failed 상태인 key를 관리하는 경우
+new_key = manager.retry(key)
+while not manager.forget(key):
+    await asyncio.sleep(0)
+```
+
+- 대기·실행 중이거나 취소 후 정리 중이면 해제할 수 없다. 대기 작업을 취소하면 즉시 `cancelled`가 보이고, 완료 콜백 전에 `get`이 성공·실패를 먼저 확인할 수도 있다. 이때 False가 반환되면 기록은 유지되고 나중에 자동 삭제되지 않는다. 루프에 제어권을 넘기고 다시 호출한다. `await close()`가 정상 반환하면 남은 모든 ID를 해제할 수 있다.
+- 이미 받은 `Snapshot`과 재시도로 만든 새 ID는 그대로 유효하다. 다른 시도가 같은 팩토리를 보관하거나 호스트가 객체를 참조하는 동안에는 해당 객체가 남는다. 종료한 작업의 진행률 콜백은 해제 후에도 `RuntimeError`를 낸다.
 - 팩토리는 루프를 차단하지 말고 주기적으로 제어권을 넘긴다. 별도로 만든 하위 작업, 파일 등 외부 리소스 정리와 재시도에 따른 중복 부작용 방지는 호스트가 맡는다. 관리자에 대한 순환 대기를 만들지 않는다. 취소에 협력하지 않으면 종료 대기가 길어질 수 있다. 종료 대기자가 취소되더라도 작업을 다시 중단시키지 않으며 호스트가 `close()`를 다시 기다릴 수 있다.
 - 호스트 이미지 빌드 중 wheel을 설치한다. 특정 OS·CPU, 추가 시스템 패키지, 드라이버, 환경변수, 주소, 쓰기 권한, 네트워크, 볼륨, 외부 서비스가 필요 없다. non-root와 읽기 전용 루트에서 실행 가능하다. 프로세스나 컨테이너를 재시작하면 모든 작업과 상태가 소실된다. 영속화, 분산 실행과 강제 중단은 지원하지 않는다.
 
 ## 검증과 업데이트
 
-새 가상환경에서 다음 명령을 실행한다. 테스트는 이벤트로 동시 실행, 취소와 완료 순서, 진행률, 재시도와 종료를 제어한다. [재시작 검사](tests/restart_probe.py)는 두 프로세스 사이에 ID만 전달해 이전 ID 조회가 실패하는지 확인한다.
+새 가상환경에서 다음 명령을 실행한다. [테스트](tests/test_task_manager.py)는 이벤트로 동시 실행, 취소와 완료 순서, 진행률, 재시도와 종료를 제어하고 약한 참조로 해제 여부를 확인한다. [재시작 검사](tests/restart_probe.py)는 두 프로세스 사이에 ID만 전달해 이전 ID 조회가 실패하는지 확인한다.
 
 ```sh
 python -m pip install . -r tests/requirements.txt

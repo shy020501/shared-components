@@ -36,6 +36,7 @@ class LocalTaskManager:
         self._slots = asyncio.Semaphore(max_concurrency)
         self._loop: asyncio.AbstractEventLoop | None = None
         self._closed = False
+        self._drained = asyncio.Event()
         self._snapshots: dict[str, Snapshot] = {}
         self._factories: dict[str, _Factory] = {}
         self._tasks: dict[str, asyncio.Task[object]] = {}
@@ -67,7 +68,7 @@ class LocalTaskManager:
         self._snapshots[task_id] = Snapshot(task_id, "queued")
         self._factories[task_id] = factory
         self._tasks[task_id] = task
-        task.add_done_callback(lambda _: self._snapshot(task_id))
+        task.add_done_callback(lambda _: self._finish(task_id))
         return task_id
 
     def get(self, id: str) -> Snapshot:
@@ -94,27 +95,43 @@ class LocalTaskManager:
             raise ValueError("only failed or cancelled jobs can be retried")
         return self.submit(self._factories[id])
 
+    def forget(self, task_id: str) -> bool:
+        """Drop a retired attempt. Return False until its done callback finishes."""
+        self._check_loop()
+        if task_id in self._tasks:
+            return False
+        # Make the ID unknown before releasing anything that can reenter us.
+        del self._snapshots[task_id]
+        self._factories.pop(task_id, None)
+        return True
+
     async def close(self) -> None:
         """Stop admission and wait for cooperative cleanup, even on repeated calls."""
         self._check_loop()
         if asyncio.current_task() in self._tasks.values():
             raise RuntimeError("a managed job cannot await its own shutdown")
         self._closed = True
-        tasks = self._tasks.copy()
-        for task_id in tasks:
+        for task_id in self._tasks:
             self.cancel(task_id)
         # Active jobs release their factory when they settle, even if this
         # close waiter is cancelled. Only retired retry factories remain here.
         for task_id in self._factories.keys() - self._tasks.keys():
             self._factories.pop(task_id, None)
-        if tasks:
-            # Cancelling a close waiter must not interrupt a job's finally block.
-            await asyncio.wait(tasks.values())
+        if self._tasks:
+            # Waiting on the callbacks keeps neither forgotten results nor
+            # exception tracebacks alive while other jobs are cleaning up.
+            await self._drained.wait()
+
+    def _finish(self, task_id: str) -> None:
+        self._snapshot(task_id)
+        del self._tasks[task_id]
+        if self._closed and not self._tasks:
+            self._drained.set()
 
     def _report(self, task_id: str, value: int) -> None:
         self._check_loop()
-        snapshot = self._snapshot(task_id)
-        if snapshot.status != "running":
+        snapshot = self._snapshot(task_id) if task_id in self._tasks else None
+        if snapshot is None or snapshot.status != "running":
             raise RuntimeError("job is no longer running")
         if type(value) is not int or not snapshot.progress <= value <= 100:
             raise ValueError("progress must be a non-decreasing integer in 0..100")
@@ -137,14 +154,14 @@ class LocalTaskManager:
         if task is None or not task.done():
             return snapshot
 
-        if task.cancelled():
-            snapshot = replace(snapshot, status="cancelled")
-        elif task.exception() is not None:
-            snapshot = replace(snapshot, status="failed", error_code="task_failed")
-        else:
-            snapshot = replace(snapshot, status="succeeded", progress=100, result=task.result())
-        self._snapshots[task_id] = snapshot
-        self._tasks.pop(task_id, None)
+        if snapshot.status in ("queued", "running"):
+            if task.cancelled():
+                snapshot = replace(snapshot, status="cancelled")
+            elif task.exception() is not None:
+                snapshot = replace(snapshot, status="failed", error_code="task_failed")
+            else:
+                snapshot = replace(snapshot, status="succeeded", progress=100, result=task.result())
+            self._snapshots[task_id] = snapshot
         # Releasing the last reference can synchronously call back into get().
         if self._closed or snapshot.status == "succeeded":
             self._factories.pop(task_id, None)
