@@ -1,4 +1,7 @@
+import copy
 import json
+import pickle
+from http import HTTPStatus
 
 import pytest
 import shared_error_handling
@@ -136,11 +139,8 @@ def test_responses_are_independent(error):
     assert "request_id" not in expected[1] and expected[1]["error"]
 
 
-def test_builtin_field_types_are_exact():
+def test_text_requires_builtin_strings():
     class Label(str):
-        pass
-
-    class Status(int):
         pass
 
     with pytest.raises(TypeError):
@@ -148,6 +148,75 @@ def test_builtin_field_types_are_exact():
     with pytest.raises(TypeError):
         AppError("bad", Label("Invalid."))
     with pytest.raises(TypeError):
-        AppError("bad", "Invalid.", status=Status(400))
-    with pytest.raises(TypeError):
         to_response(Exception(), request_id=Label("req"))
+
+
+def test_http_status_is_normalized():
+    error = AppError("missing", "Missing.", status=HTTPStatus.NOT_FOUND)
+    status, _ = to_response(error)
+    assert type(status) is type(error.status) is int
+    assert status == error.status == 404
+    with pytest.raises(ValueError):
+        AppError("missing", "Missing.", status=HTTPStatus.OK)
+
+
+def test_status_uses_integer_value_even_with_custom_conversion():
+    class Status(int):
+        def __int__(self):
+            return 200
+
+    assert AppError("bad", "Invalid.", status=Status(400)).status == 400
+    with pytest.raises(ValueError):
+        AppError("bad", "Invalid.", status=Status(600))
+
+
+def test_subclass_cannot_replace_validated_response_fields():
+    class MissingItem(AppError):
+        status = 200
+        code = "invalid code"
+
+        @property
+        def message(self):
+            return object()
+
+    error = MissingItem("missing", "Missing.", status=404)
+    status, body = to_response(error)
+    assert status == 404
+    assert json.loads(json.dumps(body)) == {"error": {"code": "missing", "message": "Missing."}}
+
+
+def test_subclass_accessors_are_never_called():
+    class Unreadable(AppError):
+        def __setattr__(self, name, value):
+            raise AssertionError("initialization must not invoke subclass setters")
+
+        def __getattribute__(self, name):
+            raise AssertionError("response must not invoke subclass accessors")
+
+    assert to_response(Unreadable("bad", "Invalid.")) == (
+        400,
+        {"error": {"code": "bad", "message": "Invalid."}},
+    )
+
+
+def test_uninitialized_subclass_gets_safe_fallback():
+    class Uninitialized(AppError):
+        def __init__(self):
+            Exception.__init__(self, "private diagnostic")
+
+        status = 200
+        code = "unvalidated"
+        message = "private diagnostic"
+
+    assert to_response(Uninitialized(), request_id="req-1") == (
+        500,
+        {"error": {"code": "internal_error", "message": "internal_error"}, "request_id": "req-1"},
+    )
+
+
+def test_copy_and_pickle_preserve_keyword_only_status():
+    error = AppError("missing", "Missing.", status=404)
+    for restored in (copy.copy(error), copy.deepcopy(error), pickle.loads(pickle.dumps(error))):
+        assert restored is not error
+        assert restored.status == 404
+        assert to_response(restored) == to_response(error)

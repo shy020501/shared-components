@@ -21,4 +21,5 @@ include = [
     "/examples/*.py",
     "/tests/*.py",
     "/tests/requirements.txt",
+    "/tests/fastapi/requirements.txt",
 ]

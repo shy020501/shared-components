@@ -1,6 +1,7 @@
 """Exercise the public contract from a consumer with real FastAPI handlers."""
 
 import asyncio
+from http import HTTPStatus
 from uuid import uuid4
 
 import httpx
@@ -19,10 +20,26 @@ def test_registered_http_handlers():
     app.add_exception_handler(AppError, respond)
     app.add_exception_handler(Exception, respond)
 
+    class MissingItem(AppError):
+        status = 200
+        code = "Bad.Code"
+
+        @property
+        def message(self):
+            return object()
+
+    class Uninitialized(AppError):
+        def __init__(self):
+            Exception.__init__(self, "private diagnostic")
+
     @app.get("/items/{item}")
     async def get_item(item: str):
         if item == "ok":
             return {"available": True}
+        if item == "missing":
+            raise MissingItem("missing", "Missing.", status=HTTPStatus.NOT_FOUND)
+        if item == "uninitialized":
+            raise Uninitialized()
         try:
             raise FileNotFoundError("private/path")
         except FileNotFoundError as cause:
@@ -37,6 +54,8 @@ def test_registered_http_handlers():
             assert ok.status_code == 200 and ok.json() == {"available": True}
             for item, status, code, message in (
                 ("empty", 409, "empty", "재고 없음"),
+                ("missing", 404, "missing", "Missing."),
+                ("uninitialized", 500, "internal_error", "internal_error"),
                 ("unexpected", 500, "internal_error", "internal_error"),
             ):
                 response = await client.get(f"/items/{item}")

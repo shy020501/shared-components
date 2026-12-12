@@ -42,8 +42,10 @@ to_response(exc: Exception, *, request_id: str | None = None) -> tuple[int, dict
 ```
 
 `AppError`는 `Exception`의 하위 클래스다. 생성한 뒤 `code`, `message`, `status`를 읽을 수 있다.
-`to_response`는 `AppError`와 이를 상속해 생성한 오류에서 이 세 필드만 읽는다.
-그 밖의 `Exception`은 상태 500, 코드와 메시지 모두 `internal_error`로 변환한다.
+`to_response`는 `AppError` 생성자가 검증해 저장한 세 값으로 응답을 만든다.
+하위 클래스에서 같은 이름의 필드나 프로퍼티를 정의해도 응답은 바뀌지 않는다.
+하위 클래스가 `AppError` 생성자를 호출하지 않았거나 다른 `Exception`인 경우에는
+상태 500, 코드와 메시지 모두 `internal_error`로 변환한다.
 예외의 문자열 표현, 원인, 인자, traceback은 응답에 넣지 않는다.
 
 | 입력 | 규칙 |
@@ -54,7 +56,8 @@ to_response(exc: Exception, *, request_id: str | None = None) -> tuple[int, dict
 | `exc` | `Exception` 인스턴스. `KeyboardInterrupt` 등 종료 신호는 처리하지 않는다. |
 | `request_id` | 생략하거나 `None`이면 키를 제외한다. 지정하면 `[A-Za-z0-9][A-Za-z0-9._:-]{0,127}` 전체에 일치해야 한다. |
 
-문자열과 정수 필드는 내장 `str`, `int`만 받는다. 하위 타입과 `bool`을 포함한 타입 오류는
+문자열 필드는 내장 `str`만 받는다. 상태는 `http.HTTPStatus.NOT_FOUND` 같은 정수 하위 타입도
+허용하며 내장 `int`로 정규화한다. `bool`은 거부한다. 타입 오류는
 `TypeError`, 형식과 범위 오류는 `ValueError`로 알린다. 진단 문구에는 잘못된 입력값을 넣지 않는다.
 매 호출마다 새 본문을 반환하므로 한 요청에서 본문을 바꾸어도 다른 응답에 영향을 주지 않는다.
 전역 설정, 로깅, 파일 입출력, 캐시, 종료할 자원이 없다.
@@ -77,21 +80,22 @@ FastAPI에 이미 등록된 `HTTPException`과 요청 검증 오류 등 더 구�
 ## 검증
 
 이 디렉터리에서 Python 3.10 이상의 새 가상환경으로 Core를 시험한다.
-상태 경계, 입력 형식, JSON 직렬화, 원인과 진단 정보 비노출, 호출 간 독립성을 검사한다.
+[Core 시험 의존성](tests/requirements.txt)은 Pytest뿐이다. 상태 경계, 입력 형식, JSON 직렬화,
+상속 시 검증값 유지, 원인과 진단 정보 비노출, 호출 간 독립성을 검사한다.
 
 ```sh
-python -m pip install . "pytest>=8,<10"
+python -m pip install . -r tests/requirements.txt
 python -m pip check
 python -m pytest -q tests
 python examples/basic.py
 ```
 
 선택 연동은 **Python 3.11 이상**의 새 가상환경에서 아래 명령으로 별도 실행한다.
-[테스트 의존성](tests/requirements.txt)은 실제 앱을 구성하는 FastAPI 0.168.0과
+[연동 시험 의존성](tests/fastapi/requirements.txt)은 실제 앱을 구성하는 FastAPI 0.168.0과
 ASGI 앱에 HTTP 요청을 보내는 HTTPX 0.29.0이다. Python 3.10에서는 Core만 시험한다.
 
 ```sh
-python -m pip install . "pytest>=8,<10" -r tests/requirements.txt
+python -m pip install . -r tests/requirements.txt -r tests/fastapi/requirements.txt
 python -m pip check
 python -m pytest -q tests/fastapi_integration.py
 python examples/fastapi_host.py
