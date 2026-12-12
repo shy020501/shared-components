@@ -6,12 +6,16 @@ import secrets
 import shutil
 import subprocess
 import tempfile
-from contextlib import suppress
+from contextlib import redirect_stdout, suppress
 from importlib.util import find_spec
+from io import StringIO
 from pathlib import Path
+from unittest.mock import patch
 
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
+from examples.basic import main as basic_example
+from examples.file_pool import main as file_example
 from examples.migrate import migrate
 from shared_database import Database
 from sqlalchemy import URL, Connection, inspect, select, text
@@ -19,6 +23,7 @@ from tests.contract import (
     Base,
     check_commit_interruption,
     check_disposal,
+    check_pool_policy,
     check_transactions,
     notes,
 )
@@ -71,6 +76,7 @@ async def check_postgres_cancellation(db: Database) -> None:
 
 
 async def apply(url: URL) -> None:
+    await check_pool_policy(url)
     db = Database(url)
     try:
         async with db.engine.connect() as connection:
@@ -116,7 +122,8 @@ async def revert(url: URL) -> None:
 
 
 def postgres(work: Path) -> None:
-    project = "sc13-database-" + secrets.token_hex(8)
+    project = "sc14-database-" + secrets.token_hex(8)
+    print("Compose project", project, flush=True)
     shutil.copyfile(Path(__file__).with_name("compose.yaml"), work / "compose.yaml")
     (work / "empty").mkdir()
     password = secrets.token_hex(32)
@@ -158,6 +165,19 @@ def postgres(work: Path) -> None:
         compose("down", "--volumes", "--rmi", "all")
 
 
+def check_sqlite_examples(work: Path) -> None:
+    # Only the file example needs a writable temporary directory.
+    output = StringIO()
+    with patch.object(tempfile, "tempdir", str(work / "missing")), redirect_stdout(output):
+        asyncio.run(basic_example())
+    assert output.getvalue() == "42\n"
+
+    output = StringIO()
+    with redirect_stdout(output):
+        asyncio.run(file_example())
+    assert output.getvalue() == "42\n"
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("backend", choices=["sqlite", "postgresql"])
@@ -170,12 +190,16 @@ def main() -> None:
     with tempfile.TemporaryDirectory() as directory:
         work = Path(directory)
         if backend == "sqlite":
+            check_sqlite_examples(work)
             url = URL.create("sqlite+aiosqlite", database=str(work / "test.db"))
             asyncio.run(apply(url))
             asyncio.run(revert(url))
         else:
             postgres(work)
-    print(backend, "transactions, pool disposal, migration rollback, upgrade and downgrade passed")
+    print(
+        backend,
+        "pool policies, transactions, disposal, migration rollback, upgrade and downgrade passed",
+    )
 
 
 if __name__ == "__main__":

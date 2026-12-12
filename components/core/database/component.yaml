@@ -1,13 +1,14 @@
 schema_version: 1
 id: database
 name: Database Manager
-version: "0.1.0"
+version: "0.2.0"
 category: core
 summary: SQLAlchemy 비동기 세션을 요청마다 분리하고 트랜잭션의 커밋과 롤백을 관리한다.
 tags: [database, sqlalchemy, asyncio, transaction, sqlite, postgresql]
 languages: [Python]
 frameworks: [SQLAlchemy]
 features:
+  - 파일 SQLite와 PostgreSQL에서 연결 풀의 크기·초과 대여·대기·교체·연결 확인을 조정하거나 풀을 끌 수 있다.
   - 호스트가 주입할 수 있는 비동기 세션 팩토리와 엔진을 제공한다.
   - 본문이 정상 종료되면 커밋하고 본문 예외 시 롤백한 뒤 세션을 닫는다.
   - 엔진 연결과 호스트 모델 메타데이터를 Alembic에 전달하는 예제를 제공한다.
@@ -26,8 +27,8 @@ dependencies:
   components: []
 public_api:
   - name: shared_database.Database
-    signature: "Database(url: str | URL)"
-    description: sqlite+aiosqlite 또는 postgresql+asyncpg 엔진을 준비한다. 미지원 형식은 ValueError, 드라이버 누락은 ModuleNotFoundError다.
+    signature: "Database(url: str | URL, *, pooling: bool = True, pool_size: int | None = None, max_overflow: int | None = None, pool_timeout: float | None = None, pool_recycle: int | None = None, pool_pre_ping: bool | None = None)"
+    description: sqlite+aiosqlite 또는 postgresql+asyncpg 엔진을 준비한다. URL만 주면 기존 풀을 사용한다. 다섯 옵션의 None은 생략과 같다. 미지원 형식·옵션 값·조합은 ValueError, 드라이버 누락은 ModuleNotFoundError다.
   - name: Database.engine
     signature: "engine: AsyncEngine"
     description: 최초 사용 시 연결한다. import나 생성 시 스키마를 변경하지 않는다.
@@ -70,6 +71,7 @@ verification: |
   python -m pip install . -r tests/requirements.txt 'pytest>=8,<10'
   python -m pytest -q tests
   python examples/basic.py
+  python examples/file_pool.py
   python -m pip install '.[sqlite,migrations]'
   python -m integration.verify sqlite
   별도의 새 가상환경에서 Docker Compose로 다음 두 명령을 실행한다.
@@ -82,6 +84,8 @@ paths:
   tests: tests
 limitations:
   - 동기 드라이버, 자동 스키마 변경과 자동 재시도는 지원하지 않는다.
+  - 파일 SQLite와 PostgreSQL에서 pool_size는 양의 정수(기본 5), max_overflow는 0 이상 정수(10), pool_timeout은 양의 int 또는 float 초(30), pool_recycle은 양의 정수 초(기본 교체 안 함), pool_pre_ping은 bool(기본 False)이다. 수치 상한은 각각 2147483647이다.
+  - pooling=False는 반환 즉시 연결을 닫고 대여 한도를 두지 않는다. 다섯 옵션과 함께 쓸 수 없다. 메모리 SQLite에서는 풀 비활성화와 다섯 옵션을 모두 거부한다.
   - 세션을 동시에 공유하지 않는다. 메모리 SQLite는 연결 하나만 대여하며 재진입 등으로 1초 안에 연결을 얻지 못하면 sqlalchemy.exc.TimeoutError가 발생한다.
   - "SQLite 기본 모드는 빈 경로와 :memory: 외에는 일반 파일로 연다. file::memory:도 uri 옵션이 없으면 파일이 생성될 수 있다."
   - "SQLite URI 모드(uri=true 또는 1)는 인코딩하지 않은 로컬 file: 경로와 명시한 옵션만 받는다. file::memory: 또는 mode=memory는 메모리로 연다. 미지원 URI와 VFS, 중복 옵션은 연결 전에 ValueError로 거부한다."

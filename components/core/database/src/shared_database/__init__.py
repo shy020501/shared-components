@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import (
     async_sessionmaker,
     create_async_engine,
 )
-from sqlalchemy.pool import AsyncAdaptedQueuePool
+from sqlalchemy.pool import AsyncAdaptedQueuePool, NullPool
 
 __all__ = ["Database"]
 
@@ -115,12 +115,50 @@ class Database:
     engine: AsyncEngine
     sessions: async_sessionmaker[AsyncSession]
 
-    def __init__(self, url: str | URL) -> None:
+    def __init__(
+        self,
+        url: str | URL,
+        *,
+        pooling: bool = True,
+        pool_size: int | None = None,
+        max_overflow: int | None = None,
+        pool_timeout: float | None = None,
+        pool_recycle: int | None = None,
+        pool_pre_ping: bool | None = None,
+    ) -> None:
         parsed = _parse_url(url)
-        if parsed.drivername == "sqlite+aiosqlite" and _is_memory(parsed):
+        memory = parsed.drivername == "sqlite+aiosqlite" and _is_memory(parsed)
+        if type(pooling) is not bool:
+            raise ValueError("pooling must be a boolean")
+        options = {
+            "pool_size": pool_size,
+            "max_overflow": max_overflow,
+            "pool_timeout": pool_timeout,
+            "pool_recycle": pool_recycle,
+            "pool_pre_ping": pool_pre_ping,
+        }
+        supplied = {key: value for key, value in options.items() if value is not None}
+        if memory:
+            if not pooling or supplied:
+                raise ValueError("In-memory SQLite requires its fixed pool settings")
             self.engine = _memory_engine(parsed)
+        elif not pooling:
+            if supplied:
+                raise ValueError("Pool options require pooling=True")
+            self.engine = create_async_engine(parsed, hide_parameters=True, poolclass=NullPool)
         else:
-            self.engine = create_async_engine(parsed, hide_parameters=True)
+            # Reject unbounded queues, non-finite waits and implicit bool-to-int conversion.
+            for name, value in supplied.items():
+                if name == "pool_pre_ping":
+                    valid = type(value) is bool
+                elif name == "pool_timeout":
+                    valid = type(value) in (int, float) and 0 < value <= 2**31 - 1
+                else:
+                    minimum = 0 if name == "max_overflow" else 1
+                    valid = type(value) is int and minimum <= value <= 2**31 - 1
+                if not valid:
+                    raise ValueError(f"Invalid {name}")
+            self.engine = create_async_engine(parsed, hide_parameters=True, **supplied)
 
         if parsed.drivername == "sqlite+aiosqlite":
             # Own BEGIN even for SQLite DDL and savepoints in legacy transaction mode.

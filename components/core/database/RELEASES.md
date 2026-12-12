@@ -1,5 +1,45 @@
 # Database Manager 배포 이력
 
+## database 0.2.0 · 2026-12-13
+
+- 원본은 `shy020501/shared-components`의 `components/core/database`, 배포 기준 커밋은 `70a955f5ffdb6fde4e1fc74810894e63125e9a66`이다. 외부에 발행하지 않은 로컬 기준본으로 Git에 소스와 빌드 제약을 보존한다.
+- 소스 복사 대상은 `src/shared_database`의 `__init__.py`, `py.typed`이며 이 디렉터리의 Git tree ID는 `6ed735234f5b32756ee052c0f812450b5c5c26cc`다.
+- `shared_components_database-0.2.0-py3-none-any.whl`의 SHA-256은 `c214ef56a9d1d77316cceed81d48c5ce5ec7b178caca29eaf0654aa6a3a93f1e`다. Ubuntu 22.04.5 x86-64, CPython 3.13.18, build 1.6.1, Hatchling 1.33.0에서 두 번 빌드해 일치했다. 빌드 제약은 기준 커밋의 `requirements-dev.txt`다. 호스트는 wheel과 런타임 잠금을 함께 보관한다.
+
+파일 SQLite와 PostgreSQL에서 [연결 풀 설정](README.md#연결-풀-설정)을 키워드로 받는다. `pool_size`, `max_overflow`, `pool_timeout`, `pool_recycle`, `pool_pre_ping`을 선택하거나 `pooling=False`로 재사용을 끈다. 메모리 SQLite는 단일 연결과 1초 대기를 유지한다. 잘못된 값과 조합은 생성 시 ValueError다. 기존 `Database(url)` 호출·기본값·오류와 Python 3.10 이상 지원, 직접 의존성, 선택 설치 및 스키마는 그대로다. 호스트의 버전과 해시를 갱신한다. [기본 예제](examples/basic.py)는 메모리 SQLite만 사용한다. [파일 풀 예제](examples/file_pool.py)는 쓰기 가능한 임시 디렉터리에서 따로 실행한다.
+
+첫 검토용 후보 `04a6985aeb4c40606a81ca26a8c63be727dcfe52`의 wheel SHA-256은 `2b324751848ab778066134867791fd8c214ecc4e235fd8b4a13c6993c1ea9e0c`였다. 기본 예제에서 파일 검사를 분리하면서 wheel에 포함된 README도 바뀌었다. 런타임 소스 트리는 같다. 복원할 때는 위 배포 기준본을 사용한다.
+
+[검증 절차](README.md#검증과-업데이트)에 따라 두 반입 방식에서 각 109개 시험과 기존 0.1.0의 57개 시험 및 예제를 실행했다. 두 방식 모두 읽기 전용 파일 시스템에서 기본 예제의 출력 `42`를 확인했다. SQLAlchemy 2.0.59, greenlet 3.5.6, Alembic 1.20.1에서 SQLite 3.54.1 + aiosqlite 0.22.1과 PostgreSQL 17.12 + asyncpg 0.32.0을 각각 확인했다. 두 연결 동시 대여와 세 번째 요청의 시간 초과, 교체·단절·반환·종료, 취소와 마이그레이션을 검증했다. SQLite 통합 검사는 SQLAlchemy 2.0.38, greenlet 3.1.0, aiosqlite 0.20.0, Alembic 1.14.0에서도 통과했다. 운영 부하 한도, 다른 OS·Python 버전이나 모든 의존성 조합은 시험하지 않았다.
+
+### 0.2.0 복원과 롤백
+
+저장소 루트에서 CPython 3.13.18로 실행한다. 소스 트리나 wheel 해시가 다르면 설치를 멈추고 출처와 빌드 환경을 확인한다.
+
+```sh
+(
+  set -eu
+  revision=70a955f5ffdb6fde4e1fc74810894e63125e9a66
+  component=components/core/database
+  test "$(git rev-parse "$revision:$component/src/shared_database")" = 6ed735234f5b32756ee052c0f812450b5c5c26cc
+  restore=$(mktemp -d)
+  umask 022
+  git archive "$revision:$component" > "$restore/source.tar"
+  git show "$revision:requirements-dev.txt" > "$restore/constraints.txt"
+  cd "$restore"
+  mkdir source
+  tar -xf source.tar -C source
+  python3.13 -m venv buildenv
+  buildenv/bin/python -m pip install -c constraints.txt build hatchling
+  buildenv/bin/python -m build --wheel --no-isolation -o . source
+  printf '%s  %s\n' c214ef56a9d1d77316cceed81d48c5ce5ec7b178caca29eaf0654aa6a3a93f1e \
+    shared_components_database-0.2.0-py3-none-any.whl | sha256sum -c -
+  printf '%s\n' "$restore"
+)
+```
+
+복원한 wheel 또는 `source/src/shared_database` 두 파일과 호스트의 잠금 파일로 새 환경을 구성한다. 0.1.0으로 롤백하려면 요청을 중단하고 세션과 풀을 닫은 뒤 새 키워드를 제거하고 아래 [이전 버전 복원 절차](#복원과-롤백)를 따른다. 호스트가 관리하는 DB 스키마의 호환성을 따로 확인한다.
+
 ## database 0.1.0 · 2026-12-12
 
 - 원본은 `shy020501/shared-components`의 `components/core/database`, 배포 기준 커밋은 `bc90029bf7aa5dfd1d0c471433caec28871b5aad`이다. 로컬 기준본이며 외부에 발행하지 않았다. Git에 소스와 빌드 제약을 보존한다.
