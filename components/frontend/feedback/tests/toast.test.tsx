@@ -290,3 +290,31 @@ test("changing the layout of a focused notice preserves pause, dismissal and ret
   act(() => vi.advanceTimersByTime(0));
   expect(vi.getTimerCount()).toBe(0);
 });
+
+test.each([false, true])("host autofocus restarts the full timeout across layout changes (initial custom: %s)", custom => {
+  vi.useFakeTimers();
+  const view = (search: boolean) => (
+    <ToastProvider renderToast={search !== custom ? ({ message, dismissButton }) =>
+      <article>{message}{dismissButton}</article> : undefined}>
+      <Trigger options={{ message: "완료", durationMs: 700 }} />
+      {search && <input autoFocus aria-label="검색" />}
+    </ToastProvider>
+  );
+  const { rerender } = render(view(false));
+  fireEvent.click(screen.getByRole("button"));
+  act(() => vi.advanceTimersByTime(300));
+  const dismiss = screen.getByRole("button", { name: "알림 닫기 완료" });
+  act(() => dismiss.focus());
+  act(() => vi.advanceTimersByTime(850));
+  expect(document.activeElement).toBe(dismiss);
+  rerender(view(true));
+  const input = screen.getByRole("textbox", { name: "검색" });
+  expect(dismiss.isConnected).toBe(false);
+  expect(document.activeElement).toBe(input);
+  act(() => vi.advanceTimersByTime(699));
+  expect(screen.getByText("완료")).toBeTruthy();
+  act(() => vi.advanceTimersByTime(1));
+  expect(screen.queryByText("완료")).toBeNull();
+  expect(document.activeElement).toBe(input);
+  expect(vi.getTimerCount()).toBe(0);
+});

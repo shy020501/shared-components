@@ -108,10 +108,45 @@ async function verifyReplacement(container: HTMLElement, root: ReturnType<typeof
   if (!trigger.matches(":focus")) throw Error("replacement return");
 }
 
+// Replacing a focused button can skip blur when another control takes focus.
+async function verifyFocusTransfer(container: HTMLElement, root: ReturnType<typeof createRoot>) {
+  function Publisher() {
+    const { push } = useToast();
+    return <button onClick={() => push({ message: "결과", durationMs: 50 })}>발행</button>;
+  }
+  for (const target of ["search", "modal"]) {
+    const view = (open: boolean) => (
+      <ToastProvider key={target} renderToast={open ? ({ message, dismissButton }) =>
+        <article>{dismissButton}{message}</article> : undefined}>
+        <Publisher />
+        {target === "search"
+          ? open && <input autoFocus aria-label="검색" />
+          : <Modal open={open} title="결과" onClose={() => {}} />}
+      </ToastProvider>
+    );
+    flushSync(() => root.render(view(false)));
+    flushSync(() => container.querySelector("button")!.click());
+    const selector = '[aria-label="알림 닫기 결과"]';
+    const original = container.querySelector<HTMLButtonElement>(selector)!;
+    flushSync(() => original.focus());
+    if (!original.matches(":focus")) throw Error("toast focus");
+    flushSync(() => root.render(view(true)));
+    const active = document.activeElement;
+    if (!active || (target === "search" ? !active.matches("input") : active.textContent !== "닫기") ||
+        original.isConnected || !container.querySelector(selector)) throw Error("focus transfer");
+    const deadline = performance.now() + 1000;
+    while (container.querySelector(selector) && performance.now() < deadline) {
+      await new Promise(resolve => requestAnimationFrame(resolve));
+    }
+    if (container.querySelector(selector) || document.activeElement !== active) throw Error("toast restart");
+  }
+}
+
 export async function verify() {
   const container = document.getElementById("root")!;
   const root = createRoot(container);
   await verifyReplacement(container, root);
+  await verifyFocusTransfer(container, root);
   flushSync(() => root.render(<Demo />));
   function click(name: string) {
     const button = Array.from(container.querySelectorAll("button"))

@@ -1,5 +1,5 @@
 import {
-  createContext, createRef, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState,
+  createContext, createRef, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState,
   type ReactElement, type ReactNode, type RefCallback, type RefObject,
 } from "react";
 import type { Tone } from "./status";
@@ -47,8 +47,15 @@ function Notice({ toast, label, renderToast }: {
     return () => window.clearTimeout(timer);
   }, [durationMs, focused, dismiss]);
 
+  const buttonRef = useCallback<RefCallback<HTMLButtonElement>>(node => {
+    const cleanup = toast.buttonRef(node);
+    // Detach can skip blur. Read focus after restoring it or yielding to the host.
+    if (node) setFocused(node === node.ownerDocument.activeElement);
+    return cleanup;
+  }, [toast]);
+
   const dismissButton = (
-    <button ref={toast.buttonRef} type="button" className="sc-feedback-button" aria-label={`${label} ${message}`}
+    <button ref={buttonRef} type="button" className="sc-feedback-button" aria-label={`${label} ${message}`}
       onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} onClick={dismiss}>
       <span aria-hidden="true">×</span>
     </button>
