@@ -19,6 +19,7 @@ from packaging.specifiers import SpecifierSet
 from packaging.utils import canonicalize_name, parse_wheel_filename
 
 if TYPE_CHECKING or __package__:
+    from scripts.resolve_wheels import package_requirements, resolve_wheels
     from scripts.validate_registry import (
         ROOT,
         load_catalog,
@@ -27,6 +28,7 @@ if TYPE_CHECKING or __package__:
         registry_entry,
     )
 else:
+    from resolve_wheels import package_requirements, resolve_wheels
     from validate_registry import ROOT, load_catalog, python_requirements, react_web, registry_entry
 
 IGNORE = shutil.ignore_patterns(
@@ -180,6 +182,7 @@ def prepare(
     *,
     tests: bool = False,
     locked: bool = False,
+    host_requirements: list[str] | None = None,
 ) -> tuple[list[str], dict[str, str]]:
     """Collect runtime wheels separately from the consumer. Never install the checkout."""
     if work.resolve().is_relative_to(root.resolve()):
@@ -189,8 +192,8 @@ def prepare(
     wheels = staging / "wheels"
     wheels.mkdir(parents=True)
     modules: dict[str, str] = {}
-    local: set[str] = set()
-    downloads, install = [], []
+    local: dict[str, Path] = {}
+    install = []
     for name, mode in installation_modes(catalog, targets).items():
         item = catalog[name]
         if react_web(item):
@@ -200,15 +203,15 @@ def prepare(
             package = item["integration"]["package"]
             if package["manifest"] != "pyproject.toml":
                 raise ValueError(f"{name}: unsupported package manifest")
-            downloads.append(str(build_wheel(base, staging / "packages" / name)))
-            local.add(canonicalize_name(package["name"]))
+            local[canonicalize_name(package["name"])] = build_wheel(
+                base, staging / "packages" / name
+            )
             install.append(f"{package['name']}=={item['version']}")
             source = base / "src"
         else:
             source = project
             copy_sources(base, item["integration"]["source_copy"]["include"], project)
             external = sorted(map(str, python_requirements(item, {})))
-            downloads.extend(external)
             install.extend(external)
         # Import real top-level modules, including single-file packages.
         names = {
@@ -223,42 +226,20 @@ def prepare(
         modules.update(dict.fromkeys(names, mode))
 
     if not modules:
+        if host_requirements:
+            raise ValueError("host requirements need a Python component")
         return [], {}
+    extras = host_requirements or []
     if tests:
         (target,) = targets
         copy_tree(root / registry_entry(catalog[target])["path"] / "tests", project / "tests")
-        extras = ["pytest>=8,<10"]
-        deps = project / "tests/requirements.txt"
-        if deps.is_file():
-            for line in deps.read_text(encoding="utf-8").splitlines():
-                if line.strip() and not line.lstrip().startswith("#"):
-                    requirement = Requirement(line)
-                    if requirement.url:
-                        raise ValueError(f"{deps}: only package specifications are supported")
-                    extras.append(str(requirement))
-        downloads.extend(extras)
-        install.extend(extras)
-
-    if downloads:
-        constraints = ["-c", str(root / "requirements-dev.txt")] if locked else []
-        subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "pip",
-                "download",
-                "--disable-pip-version-check",
-                "--quiet",
-                "--only-binary=:all:",
-                "--dest",
-                wheels,
-                *constraints,
-                *downloads,
-            ],
-            check=True,
-        )
+        extras = ["pytest>=8,<10", *package_requirements(project / "tests/requirements.txt")]
+    install.extend(extras)
+    lock = root / "requirements-dev.txt"
+    if install:
+        resolve_wheels(install, local, wheels, lock if locked else None)
     if locked:
-        check_lock(root / "requirements-dev.txt", wheels, local)
+        check_lock(lock, wheels, set(local))
     # Python 3.10 nested venv symlinks can otherwise point into the original checkout.
     base_python = (
         Path(sys.base_prefix) / "bin" / f"python{sys.version_info.major}.{sys.version_info.minor}"
@@ -277,6 +258,7 @@ def install_runtime(work: Path, command: list, requirements: list[str], env: dic
                 "install",
                 "--quiet",
                 "--no-index",
+                "--only-binary=:all:",
                 "--find-links",
                 work / "build/wheels",
                 *requirements,

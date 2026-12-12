@@ -91,6 +91,8 @@ def test_repository_and_template():
     Draft202012Validator.check_schema(SCHEMA)
     Draft202012Validator(SCHEMA).validate(read(ROOT / "templates/component/component.yaml"))
     assert validate_repository(ROOT) == []
+    entries = read(ROOT / "registry.yaml")["components"]
+    assert entries == sorted(entries, key=lambda entry: entry["id"])
 
 
 def test_extend_catalog_without_touching_reference(tmp_path):
@@ -470,3 +472,29 @@ dependencies = ["fixture==0.1.0"]
     assert validate_repository(catalog) == []
     (other / "pyproject.toml").write_text(text.replace("fixture==", "fixture>="))
     fails(catalog, "project.dependencies mismatch")
+
+
+@pytest.mark.parametrize("python", ["3.10.12", "3.13.18"])
+def test_runtime_lock_covers_supported_dependencies(python):
+    from packaging.requirements import Requirement
+    from packaging.utils import canonicalize_name
+
+    from scripts.compile_requirements import runtime_inputs
+    from scripts.validate_registry import load_catalog
+
+    env = {"python_full_version": python, "python_version": python.rsplit(".", 1)[0]}
+    pins = {}
+    for line in (ROOT / "requirements-dev.txt").read_text(encoding="utf-8").splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        req = Requirement(line)
+        if not req.marker or req.marker.evaluate(env):
+            (pin,) = req.specifier
+            name = canonicalize_name(req.name)
+            assert pin.operator == "==" and name not in pins
+            pins[name] = pin.version
+    catalog, errors = load_catalog(ROOT)
+    assert not errors
+    for req in map(Requirement, runtime_inputs(catalog)):
+        if not req.marker or req.marker.evaluate(env):
+            assert pins[canonicalize_name(req.name)] in req.specifier
