@@ -46,9 +46,12 @@ usage: |
   status, body = to_response(AppError("not_found", "Item not found.", status=404))
   assert status == 404 and body["error"]["code"] == "not_found"
 verification: |
-  python -m pip install . "pytest>=8,<10" -r tests/requirements.txt
+  python -m pip install . "pytest>=8,<10"
   python -m pytest -q tests
   python examples/basic.py
+  # 선택 연동은 Python 3.11 이상에서 별도로 실행한다.
+  python -m pip install -r tests/requirements.txt
+  python -m pytest -q tests/fastapi_integration.py
   python examples/fastapi_host.py
 paths:
   readme: README.md

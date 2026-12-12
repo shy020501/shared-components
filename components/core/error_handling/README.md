@@ -76,20 +76,28 @@ FastAPI에 이미 등록된 `HTTPException`과 요청 검증 오류 등 더 구�
 
 ## 검증
 
-이 디렉터리에서 새 가상환경에 설치한 후 실행한다.
+이 디렉터리에서 Python 3.10 이상의 새 가상환경으로 Core를 시험한다.
+상태 경계, 입력 형식, JSON 직렬화, 원인과 진단 정보 비노출, 호출 간 독립성을 검사한다.
 
 ```sh
-python -m pip install .
-python examples/basic.py
-python -m pip install "pytest>=8,<10" -r tests/requirements.txt
+python -m pip install . "pytest>=8,<10"
 python -m pip check
 python -m pytest -q tests
+python examples/basic.py
+```
+
+선택 연동은 **Python 3.11 이상**의 새 가상환경에서 아래 명령으로 별도 실행한다.
+[테스트 의존성](tests/requirements.txt)은 실제 앱을 구성하는 FastAPI 0.168.0과
+ASGI 앱에 HTTP 요청을 보내는 HTTPX 0.29.0이다. Python 3.10에서는 Core만 시험한다.
+
+```sh
+python -m pip install . "pytest>=8,<10" -r tests/requirements.txt
+python -m pip check
+python -m pytest -q tests/fastapi_integration.py
 python examples/fastapi_host.py
 ```
 
-[테스트 의존성](tests/requirements.txt)은 실제 앱을 구성하는 FastAPI 0.162.5와
-ASGI 앱에 HTTP 요청을 보내는 HTTPX 0.29.0이다. 테스트는 상태 경계, 입력 형식, JSON 직렬화,
-원인과 진단 정보 비노출, 호출 간 독립성과 실제 HTTP 응답을 검사한다.
+[HTTP 시험](tests/fastapi_integration.py)은 성공 응답과 오류 응답의 상태, JSON 본문, 요청 ID를 검사한다.
 FastAPI 예제는 200 응답을 확인하고 `404 not_found`, `500 internal_error`를 출력한다.
 500 응답을 검사하기 위해 HTTPX의 `raise_app_exceptions=False`를 사용한다.
 클라이언트는 실행이 끝나면 닫히며 외부 서버나 포트가 필요 없다.
