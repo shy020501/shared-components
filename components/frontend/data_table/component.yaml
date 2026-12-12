@@ -1,0 +1,69 @@
+schema_version: 1
+id: data_table
+name: Data Table
+version: "0.1.0"
+category: frontend
+summary: 읽기 전용 행을 검색하고 열별로 필터링한 뒤 안정 정렬과 페이지 분할을 적용한다.
+tags: [data-table, search, filter, sorting, pagination]
+languages: [TypeScript]
+frameworks: [React]
+features:
+  - 행 ID와 열별 값 접근자 및 셀 렌더러를 호스트가 제공한다.
+  - 검색과 열 필터를 함께 적용하고 키보드로 한 열씩 정렬한다.
+  - 조건 변경 시 첫 페이지로 돌아가고 행 감소 시 마지막 페이지로 보정한다.
+  - 로딩, 오류, 빈 결과와 현재 페이지를 구분해 알린다.
+runtime:
+  node: ">=24"
+requirements:
+  - 웹 DOM과 CSS, ES2022와 TSX를 처리하는 호스트 번들러 및 React와 React DOM 한 쌍이 필요하다.
+  - OS와 CPU 추가 제약, 외부 서비스, 쓰기 권한과 영속 저장소 요구가 없다.
+dependencies:
+  external:
+    - {ecosystem: npm, name: react, version: "^19.0.0"}
+    - {ecosystem: npm, name: react-dom, version: "^19.0.0"}
+  components: []
+public_api:
+  - name: DataTable
+    signature: "DataTable<T>(props: DataTableProps<T>): React.JSX.Element"
+    description: 로컬 표를 렌더한다. 잘못된 페이지 크기는 RangeError, 열·ID·숫자 값 위반은 TypeError를 던진다.
+  - name: DataTableProps
+    signature: >-
+      type DataTableProps<T> = Readonly<{ rows: readonly T[]; columns: readonly DataTableColumn<T>[];
+      getRowId: (row: T) => string | number; pageSize?: number; caption?: string;
+      loading?: boolean; error?: string; empty?: ReactNode; className?: string }>
+    description: 기본 10행이며 오류, 로딩, 표 순으로 표시한다. 표가 사라지면 UI 상태도 사라진다.
+  - name: DataTableColumn
+    signature: >-
+      type DataTableColumn<T> = Readonly<{ id: string; title: string; accessor: (row: T) => DataTableValue;
+      cell?: (row: T, value: DataTableValue) => ReactNode; sortable?: boolean;
+      filter?: true | ((row: T, query: string) => boolean) }>
+    description: 검색은 접근자 값을 사용한다. 정렬과 열 필터는 기본적으로 꺼져 있다.
+  - name: DataTableValue
+    signature: "type DataTableValue = string | number | boolean | null | undefined"
+    description: 유한한 숫자만 지원한다. null과 undefined는 빈 문자열로 표시한다.
+integration:
+  default: source_copy
+  source_copy:
+    include: [src]
+    install: src 전체를 호스트에 복사하고 공개 이름을 복사한 index.ts에 매핑한다. React와 React DOM 19를 한 쌍 제공한다.
+  package:
+    name: "@shared-components/data-table"
+    manifest: package.json
+    install: npm pack --ignore-scripts 후 호스트에서 npm install --ignore-scripts ./shared-components-data-table-0.1.0.tgz
+usage: |
+  import { DataTable } from "@shared-components/data-table";
+  const table = <DataTable rows={[1, 2]} getRowId={n => n}
+    columns={[{ id: "id", title: "번호", accessor: n => n, sortable: true }]} />;
+verification: |
+  python ../../../scripts/validate_registry.py --component data_table
+  python ../../../scripts/verify_components.py --component data_table
+  python ../../../scripts/verify_portability.py --component data_table
+paths:
+  readme: README.md
+  source: src
+  example: examples/basic.tsx
+  tests: tests
+limitations:
+  - React Web 전용이며 React Native와 Expo는 지원하지 않는다.
+  - 메모리에 있는 전체 행을 처리한다. 서버 요청, 가상 스크롤과 상태 영속화는 제공하지 않는다.
+  - 콜백은 렌더 중에 실행된다. 순수성, 데이터 접근 권한과 오류 경계는 호스트가 관리한다.
