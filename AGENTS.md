@@ -28,10 +28,14 @@ test "$(git -C "../shared-components-$id" rev-parse HEAD)" = "$base"
 ## Component 담당자
 
 1. 변경은 배정받은 Component 디렉터리 안에서 진행한다. 신규 항목은 [템플릿](templates/component/)을 복사하고 자리표시자를 실제 구현, 테스트, 실행 예제, README와 Metadata로 교체한다. 개선 작업은 기존 공개 계약과 배포 이력을 먼저 확인한다.
-2. 공개 타입, 기본값, 오류, 부작용과 수명을 먼저 정한다. 검증된 라이브러리를 우선한다. 인증의 보안 핵심을 자체 구현하지 않는다. 호스트의 업무 규칙, 전역 설정 변경, 인접 소스 import와 절대 경로 의존을 피한다.
-3. [버전 규칙](docs/development/COMPONENT_SPEC.md)에 따라 패키지와 명세를 일치시킨다. 테스트 전용 의존성은 해당 항목 안에 둔다. 공통 계약 변경이 필요하면 영향, 이유와 제안을 통합 담당자에게 전달하고 합의 전까지 공통 파일을 변경하지 않는다.
-4. [개별 검증](docs/development/VALIDATION.md)을 실행한다. 정상·실패·경계·보안 동작, 예제와 지원하는 모든 통합 방식을 검증한다. 신규 등록 행은 `validate_registry.py --component <id>` 출력으로 준비한다. 기존 등록 행에 영향을 주는 변경은 통합 담당자에게 변경안을 전달한다.
+2. 실제 사용 제약을 바탕으로 [조합과 의존 방향](docs/development/ARCHITECTURE.md#조합과-의존-방향), [운영 정책과 자원 수명](docs/development/ARCHITECTURE.md#운영-정책과-자원-수명), [UI와 호스트의 역할](docs/development/ARCHITECTURE.md#ui와-호스트의-역할)을 검토하고 [공개 계약](docs/development/COMPONENT_SPEC.md#공개-계약과-사용-예)을 먼저 정한다. 검증된 라이브러리를 우선한다. 인증의 보안 핵심을 자체 구현하지 않는다. 호스트의 업무 규칙, 전역 설정 변경과 절대 경로 의존을 피한다.
+3. [버전 규칙](docs/development/COMPONENT_SPEC.md#식별과-버전)에 따라 패키지와 명세를 일치시킨다. 테스트 전용 의존성은 해당 항목 안에 둔다. 공통 계약 변경이 필요하면 영향, 이유와 제안을 통합 담당자에게 전달하고 합의 전까지 공통 파일을 변경하지 않는다.
+4. [개별 검증](docs/development/VALIDATION.md#component-담당자)을 실행한다. 정상·실패·경계·보안 동작, 예제와 지원하는 모든 통합 방식을 검증한다. 신규 등록 행은 `validate_registry.py --component <id>` 출력으로 준비한다. 기존 등록 행에 영향을 주는 변경은 통합 담당자에게 변경안을 전달한다.
 5. 인계할 때 기준 커밋, 작업 커밋, 제안 행, 직접 의존성, API·호환성 변경, 검증 환경·명령·결과와 미실행 항목을 함께 전달한다. 중앙 Registry, 공통 스키마, 공통 잠금 파일은 통합 담당자가 관리한다.
+
+## 검토자
+
+[설계 검토](docs/development/VALIDATION.md#설계-검토)에 따라 기존 계약과 실제 소비자 동작을 대조한다. 호환성에 영향을 주는 변경은 적용 전에 영향과 대안을 통합 담당자와 합의한다.
 
 ## 통합 담당자
 
