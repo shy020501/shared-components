@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { setTimeout as wait } from "node:timers/promises";
 
-export async function exercise({ browser, up, restart, remember, output, check, stage }) {
+export async function exercise({ browser, up, restart, outage, remember, output, check, stage }) {
   const password = randomBytes(24).toString("hex");
   const reader = "reader@example.org";
   remember(password);
@@ -9,12 +9,12 @@ export async function exercise({ browser, up, restart, remember, output, check, 
   const captures = [];
   let sameOrigin = 0;
   let pageErrors = 0;
-  async function newPage() {
-    const context = await browser.newContext();
-    contexts.push(context);
+  async function newPage(shared) {
+    const context = shared ?? await browser.newContext();
+    if (!shared) contexts.push(context);
     const page = await context.newPage();
     page.setDefaultTimeout(8000);
-    page.on("pageerror", () => { pageErrors++; });
+    page.on("pageerror", () => { console.error("Unexpected page exception"); pageErrors++; });
     page.on("console", message => output.push(message.text()));
     page.on("request", request => output.push(request.url()));
     page.on("response", response => {
@@ -25,7 +25,7 @@ export async function exercise({ browser, up, restart, remember, output, check, 
         check(site === "same-origin");
         sameOrigin++;
         remember((await response.json()).csrf_token);
-      })().catch(() => { pageErrors++; }));
+      })().catch(error => { console.error("CSRF check failed", error.stack?.match(/https\.mjs:\d+/g)); pageErrors++; }));
     });
     return page;
   }
@@ -127,6 +127,24 @@ export async function exercise({ browser, up, restart, remember, output, check, 
   await other.goto(origin);
   await other.getByText("결과가 없습니다.").waitFor();
   await storage(other);
+  await outage(page, status);
+  check((await session(page)).value === saved.value);
+  stage("Unicode title limits and request size");
+  const oversized = "📚".repeat(101);
+  await field.fill(oversized);
+  await field.press("Enter");
+  await page.getByText("책 제목은 100자까지 입력하세요.").waitFor();
+  check(await field.inputValue() === oversized);
+  for (const length of [51, 100]) {
+    const title = "📚".repeat(length);
+    await field.fill(title);
+    await field.press("Enter");
+    await row(title).waitFor();
+  }
+  check(await page.evaluate(async () => (await fetch("/auth/login", {
+    method: "POST", body: " ".repeat(32769),
+  })).status) === 413);
+  check(await status(page, "/auth/me") === 200);
   stage("Logout and reject replay of the original cookie");
   await button(page, "로그아웃").focus();
   await page.keyboard.press("Enter");
@@ -137,6 +155,49 @@ export async function exercise({ browser, up, restart, remember, output, check, 
   await page.reload();
   await button(page, "로그인").waitFor();
   await storage(page);
+  const tab = await newPage(page.context());
+  await tab.goto(origin);
+  await button(tab, "로그인").waitFor();
+  stage("Recover after a successful login followed by an unavailable list");
+  // Intercept only this fetch. Network routing can hide browser-generated
+  // Sec-Fetch-Site on the simultaneous real CSRF requests from Playwright.
+  await page.evaluate(() => {
+    const original = window.fetch;
+    window.fetch = (path, options) => {
+      if (path !== "/api/books") return original(path, options);
+      window.fetch = original;
+      return Promise.resolve(new Response(null, { status: 503 }));
+    };
+  });
+  await credentials(page, reader);
+  await page.getByText("목록을 불러오지 못했습니다.").waitFor();
+  await button(page, "현재 계정 로그아웃").waitFor();
+  check(!await page.locator("input[type=password]").count());
+  check(await status(page, "/auth/me") === 200);
+  await session(page);
+  await button(page, "다시 불러오기").click();
+  await row("산").waitFor();
+  stage("Stale logout after a different account logs in on the second tab");
+  await login(tab, "other@example.org");
+  const rotated = await session(tab);
+  const stale = page.waitForResponse(r => r.url().endsWith("/auth/logout"));
+  await button(page, "로그아웃").click();
+  check((await stale).status() === 403);
+  await page.getByText("로그아웃하지 못했습니다. 현재 계정을 확인하세요.").waitFor();
+  await page.getByText("현재 로그인 계정 other@example.org").waitFor();
+  check(!await page.locator("table, input[type=password]").count());
+  check(await status(page, "/auth/me") === 200);
+  await storage(page);
+  const retry = page.waitForResponse(r => r.url().endsWith("/auth/logout"));
+  await button(page, "현재 계정 로그아웃").click();
+  check((await retry).status() === 204);
+  await button(page, "로그인").waitFor();
+  check(!(await page.context().cookies()).length);
+  await page.context().addCookies([rotated]);
+  check(await status(tab, "/auth/me") === 401 && await status(page, "/api/books") === 401);
+  await tab.reload();
+  await button(tab, "로그인").waitFor();
+  await storage(tab);
   await restart(page, true);
   await button(page, "로그인").waitFor();
   await login(page, reader);

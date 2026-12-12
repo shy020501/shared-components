@@ -2,11 +2,12 @@
 
 import asyncio
 import secrets
+import socket
 import tempfile
 from pathlib import Path
 
 from httpx import ASGITransport, AsyncClient
-from server import application, migrate
+from server import MAX_BODY, Limiter, application, migrate
 from shared_database import Database
 from sqlalchemy import URL, text
 
@@ -14,10 +15,77 @@ ORIGIN = "https://reader.example.org"
 ASSETS = Path("web/dist/host")
 
 
+async def check_outage():
+    # Bind without listening so that no local PostgreSQL instance can be contacted.
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        db = Database(
+            URL.create(
+                "postgresql+asyncpg",
+                host="127.0.0.1",
+                port=sock.getsockname()[1],
+                username="reader",
+                database="library",
+            )
+        )
+        try:
+            app = application(db, ORIGIN, ASSETS)
+            async with AsyncClient(transport=ASGITransport(app=app), base_url=ORIGIN) as c:
+                c.cookies.set("__Host-session", secrets.token_urlsafe())
+                for path in ("/auth/csrf", "/auth/me", "/api/books"):
+                    response = await c.get(path, headers={"Origin": ORIGIN})
+                    assert response.status_code == 503
+                    assert response.headers["cache-control"] == "no-store"
+                    assert "set-cookie" not in response.headers
+                    assert b"127.0.0.1" not in response.content and len(response.content) < 100
+                assert (await c.get("/")).status_code == 200
+        finally:
+            await db.close()
+
+
+async def check_limiter(db):
+    limiter = Limiter(db)
+
+    def attempt():
+        return limiter.attempt(
+            "limit@example.org", "192.0.2.1", window_seconds=60, identifier_limit=1, ip_limit=1
+        )
+
+    original = RuntimeError()
+    try:
+        async with attempt() as reservation:
+            reservation.failed = True
+            raise original
+    except RuntimeError as exc:
+        assert exc is original
+    else:
+        raise AssertionError("Lost attempt exception")
+    async with attempt() as blocked:
+        assert 0 < blocked.retry_after <= 60
+
+
+async def check_body(c, headers):
+    async def chunks():
+        yield b" " * MAX_BODY
+        yield b"!"
+        raise AssertionError("Kept reading after the limit")
+
+    for path in ("/auth/register", "/auth/login", "/api/books"):
+        for content in (b" " * (MAX_BODY + 1), chunks()):
+            result = await c.post(path, content=content, headers=headers)
+            assert result.status_code == 413 and not result.content
+    payload = '{"title":"책"}'.encode().ljust(MAX_BODY)
+    result = await c.post(
+        "/api/books", content=payload, headers={**headers, "content-type": "application/json"}
+    )
+    assert result.status_code == 201
+
+
 async def check(directory):
     url = URL.create("sqlite+aiosqlite", database=str(directory / "test.db"))
     db = Database(url)
     await migrate(db, 1)
+    await check_limiter(db)
     app = application(db, ORIGIN, ASSETS)
     password = secrets.token_urlsafe()
     data = {"email": "reader@example.org", "password": password}
@@ -90,6 +158,14 @@ async def check(directory):
             assert (await c.post("/auth/login", headers=headers, json=data)).status_code == 200
             assert (await c.get("/api/books")).json()["books"] == []
             assert (await c.post("/api/books", headers=await csrf(c), json=book)).status_code == 201
+            headers = await csrf(c)
+            await check_body(c, headers)
+            for count, expected in ((100, 201), (101, 422)):
+                title = "📚" * count
+                response = await c.post("/api/books", headers=headers, json={"title": title})
+                assert response.status_code == expected
+                if expected == 201:
+                    assert response.json()["title"] == title
             data["password"] = secrets.token_urlsafe()
             headers = await csrf(c)
             for _ in range(5):
@@ -107,6 +183,7 @@ async def check(directory):
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Assertions are required")
+    asyncio.run(check_outage())
     with tempfile.TemporaryDirectory() as work:
         asyncio.run(check(Path(work)))
     print("SQLite ASGI, ownership, session rotation, migration, logout and limiter passed")

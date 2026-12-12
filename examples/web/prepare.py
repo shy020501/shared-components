@@ -35,7 +35,7 @@ def prepare(repo: Path, dest: Path):
         App.tsx App.test.tsx main.tsx verify.tsx style.css style.css.d.ts index.html
         check.json package.json package-lock.json vitest.config.mjs
         components.txt requirements.txt requirements.lock server.py runtime.py verify.py
-        compose.yaml Dockerfile .dockerignore init.sql compose.mjs https.mjs
+        compose.yaml Dockerfile .dockerignore init.sql compose.mjs https.mjs isolation.sh
     """
     for name in files.split():
         source = Path(__file__).with_name(name)

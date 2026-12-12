@@ -11,6 +11,7 @@ export async function verify() {
   let writes = 0;
   window.fetch = async (path, init) => {
     if (path === "/auth/csrf") return Response.json({ csrf_token: token });
+    if (path === "/auth/me") return new Response(null, { status: 401 });
     if (path !== "/api/books") throw Error("unexpected request");
     if (init?.method !== "POST") return Response.json({
       email: "reader@example.org", books: [{ id: 1, title: "바다" }],

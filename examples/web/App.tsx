@@ -37,7 +37,7 @@ async function loadShelf(): Promise<Shelf> {
 
 const unavailable = "요청을 완료하지 못했습니다. 잠시 후 다시 시도해 주세요.";
 
-function SignIn({ open }: { open: (shelf: Shelf) => void }) {
+function SignIn({ open, uncertain }: { open: () => void; uncertain: () => void }) {
   const [joining, setJoining] = useState(false);
   const [error, setError] = useState("");
   const [accepted, setAccepted] = useState(false);
@@ -53,10 +53,11 @@ function SignIn({ open }: { open: (shelf: Shelf) => void }) {
         setAccepted(true);
       } else {
         await request("/auth/login", await token(), values);
-        open(await loadShelf());
+        open();
       }
     } catch (e) {
       const status = e instanceof Failure && e.status;
+      if (!joining && (!status || status === 403 || status >= 500)) return uncertain();
       setError(status === 401 ? "이메일과 비밀번호를 확인하세요." :
         status === 422 ? "올바른 이메일과 8자 이상의 비밀번호를 입력하세요." :
         status === 429 ? "시도 횟수를 초과했습니다. 나중에 다시 시도하세요." : unavailable);
@@ -82,12 +83,16 @@ function SignIn({ open }: { open: (shelf: Shelf) => void }) {
   </section>;
 }
 
-function Library({ initial, close }: { initial: Shelf; close: () => void }) {
+function Library({ initial, logout, denied }: {
+  initial: Shelf;
+  logout: () => void;
+  denied: () => void;
+}) {
   const [books, setBooks] = useState(initial.books);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   function failed(e: unknown) {
-    if (e instanceof Failure && [401, 403].includes(e.status)) return close();
+    if (e instanceof Failure && [401, 403].includes(e.status)) return denied();
     setError(e instanceof Failure && e.status === 409 ? "이미 목록에 있는 책입니다." : unavailable);
   }
   async function add(values: { title: string }) {
@@ -99,14 +104,6 @@ function Library({ initial, close }: { initial: Shelf; close: () => void }) {
     } catch (e) { failed(e); }
     finally { setBusy(false); }
   }
-  async function logout() {
-    setBusy(true);
-    try {
-      await request("/auth/logout", initial.csrf);
-      close();
-    } catch (e) { failed(e); }
-    finally { setBusy(false); }
-  }
   return <>
     <div className="account">{initial.email}
       <button className="quiet" disabled={busy} onClick={logout}>로그아웃</button>
@@ -115,8 +112,12 @@ function Library({ initial, close }: { initial: Shelf; close: () => void }) {
     {error && <Alert tone="error">{error}</Alert>}
     <Form key={"form-" + books.length} defaultValues={{ title: "" }} onSubmit={add}>
       {({ register }) => <>
-        <label>책 제목<input maxLength={100} disabled={busy}
-          {...register("title", { validate: value => !!value.trim() || "책 제목을 입력하세요." })} /></label>
+        <label>책 제목<input disabled={busy}
+          {...register("title", { validate: value => {
+            const title = value.trim();
+            if (!title) return "책 제목을 입력하세요.";
+            return Array.from(title).length <= 100 || "책 제목은 100자까지 입력하세요.";
+          } })} /></label>
         <button type="submit" disabled={busy}>목록에 추가</button>
       </>}
     </Form>
@@ -126,24 +127,69 @@ function Library({ initial, close }: { initial: Shelf; close: () => void }) {
   </>;
 }
 
+type View =
+  | { kind: "loading" | "guest" }
+  | { kind: "library"; shelf: Shelf }
+  | { kind: "recovery"; message: string; email?: string; csrf?: string };
+
 export function App() {
-  const [shelf, setShelf] = useState<Shelf | null>();
-  const [error, setError] = useState(false);
+  const [view, show] = useState<View>({ kind: "loading" });
+
+  // Never send an old form to the account that now owns the shared cookie.
+  async function recover(message: string) {
+    show({ kind: "loading" });
+    try {
+      const csrf = await token();
+      const { email } = await request<{ email: string }>("/auth/me");
+      show({ kind: "recovery", message, email, csrf });
+    } catch (e) {
+      if (e instanceof Failure && e.status === 401) show({ kind: "guest" });
+      else show({ kind: "recovery", message: "로그인 상태를 확인하지 못했습니다." });
+    }
+  }
+
+  async function open() {
+    show({ kind: "loading" });
+    try {
+      show({ kind: "library", shelf: await loadShelf() });
+    } catch (e) {
+      if (e instanceof Failure && e.status === 401) show({ kind: "guest" });
+      else await recover("목록을 불러오지 못했습니다.");
+    }
+  }
+
+  async function logout(csrf: string) {
+    show({ kind: "loading" });
+    try {
+      await request("/auth/logout", csrf);
+      show({ kind: "guest" });
+    } catch {
+      await recover("로그아웃하지 못했습니다. 현재 계정을 확인하세요.");
+    }
+  }
+
   useEffect(() => {
-    loadShelf().then(setShelf, e => {
-      setError(!(e instanceof Failure && e.status === 401));
-      setShelf(null);
-    });
+    void open();
     function restore(event: PageTransitionEvent) {
       if (event.persisted) location.reload();
     }
     window.addEventListener("pageshow", restore);
     return () => window.removeEventListener("pageshow", restore);
   }, []);
+
   return <AppLayout header={<h1>책갈피</h1>} className="reader">
-    {error ? <Alert tone="error">{unavailable} <button onClick={() => location.reload()}>새로고침</button></Alert>
-      : shelf === undefined ? <Loading />
-      : shelf ? <Library initial={shelf} close={() => setShelf(null)} />
-      : <SignIn open={setShelf} />}
+    {view.kind === "loading" && <Loading />}
+    {view.kind === "guest" && <SignIn open={open} uncertain={() => recover(unavailable)} />}
+    {view.kind === "library" && <Library initial={view.shelf}
+      logout={() => logout(view.shelf.csrf)}
+      denied={() => recover("저장하지 못했습니다. 현재 계정을 확인하세요.")} />}
+    {view.kind === "recovery" && <>
+      <Alert tone="error">{view.message}</Alert>
+      {view.email && <p>현재 로그인 계정 {view.email}</p>}
+      <button onClick={open}>다시 불러오기</button>
+      {view.csrf && <button className="quiet" onClick={() => logout(view.csrf!)}>
+        현재 계정 로그아웃
+      </button>}
+    </>}
   </AppLayout>;
 }

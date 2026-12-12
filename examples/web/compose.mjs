@@ -101,7 +101,6 @@ async function restart(page, expiry) {
   scan();
   compose("stop", "web");
   compose("rm", "-f", "web");
-  rmSync(join(config, "origin"));
   if (!expiry) {
     stage("Recreate PostgreSQL, force migration failure, verify rollback");
     compose("up", "-d", "--no-build", "--force-recreate", "--wait", "--wait-timeout", "90", "db");
@@ -110,10 +109,12 @@ async function restart(page, expiry) {
     sql("CREATE INDEX books_by_owner ON books(id)");
     let failed = false;
     try {
-      compose("run", "--rm", "--no-deps", "web");
+      // Keep the valid origin. A server that ignores the failed migration must fail this test.
+      compose("run", "--rm", "--no-deps", "web", "timeout", "20",
+        "/tmp/env/bin/python", "-B", "runtime.py");
     } catch (error) {
       output.push(error.stderr, error.stdout);
-      failed = error.status === 1 && error.stderr.includes("Web startup failed");
+      failed = error.status === 78 && error.stderr.includes("Schema migration failed");
     }
     check(failed && sql("SELECT max(v) FROM revisions") === "1");
     sql("DROP INDEX books_by_owner");
@@ -122,7 +123,22 @@ async function restart(page, expiry) {
     env.IDLE_SECONDS = "4";
     stage("Restart with four-second idle expiry");
   }
+  rmSync(join(config, "origin"));
   return up(page);
+}
+
+async function outage(page, status) {
+  stage("Database unavailable and recovery");
+  compose("stop", "db");
+  try {
+    for (const path of ["/auth/me", "/auth/csrf", "/api/books"]) {
+      check(await status(page, path) === 503);
+    }
+  } finally {
+    compose("up", "-d", "--no-build", "--wait", "--wait-timeout", "90", "db");
+  }
+  check(await status(page, "/auth/me") === 200);
+  check(await status(page, "/api/books") === 200);
 }
 
 let browser;
@@ -139,7 +155,7 @@ try {
     args: ["--ignore-certificate-errors-spki-list=" + pin],
   });
   console.log("Chromium", browser.version());
-  await exercise({ browser, up, restart, remember, output, check, stage });
+  await exercise({ browser, up, restart, outage, remember, output, check, stage });
   stage("Inspect static files, URLs, storage and logs");
   output.push(compose("logs", "--no-color"));
   for (const file of ["index.html", "main.js", "main.css"]) {

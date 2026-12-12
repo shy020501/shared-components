@@ -22,6 +22,12 @@ test("keyboard validation, search, failed submission, recovery and logout", asyn
     await user.click(screen.getByText("목록에 추가"));
     await screen.findByText("책 제목을 입력하세요.");
     expect(document.activeElement).toBe(title);
+    const long = "📚".repeat(101);
+    await user.paste(long);
+    await user.keyboard("{Enter}");
+    await screen.findByText("책 제목은 100자까지 입력하세요.");
+    expect((title as HTMLInputElement).value).toBe(long);
+    await user.clear(title);
     await user.type(screen.getByRole("searchbox"), "산");
     expect(screen.queryByText("바다")).toBeNull();
     await user.type(title, "산{Enter}");
@@ -35,6 +41,39 @@ test("keyboard validation, search, failed submission, recovery and logout", asyn
     await user.click(screen.getByText("로그아웃"));
     await screen.findByLabelText("비밀번호");
     expect(screen.queryByRole("table")).toBeNull();
+  } finally {
+    view.unmount();
+    vi.unstubAllGlobals();
+  }
+});
+
+test("a rotated session never receives a rejected write automatically", async () => {
+  const user = userEvent.setup();
+  const old = crypto.randomUUID();
+  const fresh = crypto.randomUUID();
+  let writes = 0;
+  vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
+    if (path === "/auth/csrf") return Response.json({ csrf_token: writes ? fresh : old });
+    if (path === "/auth/me") return Response.json({ email: "next@example.org" });
+    if (init.method !== "POST") return Response.json({
+      email: "first@example.org", books: [{ id: 1, title: "바다" }],
+    });
+    if (path === "/auth/logout") {
+      if (new Headers(init.headers).get("X-CSRF-Token") !== fresh) throw Error("stale");
+      return new Response(null, { status: 204 });
+    }
+    writes++;
+    return new Response(null, { status: 403 });
+  });
+  const view = render(<App />);
+  try {
+    await user.type(await screen.findByLabelText("책 제목"), "산{Enter}");
+    await screen.findByText(/현재 로그인 계정 next@example.org/);
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(screen.queryByLabelText("비밀번호")).toBeNull();
+    expect(writes).toBe(1);
+    await user.click(screen.getByText("현재 계정 로그아웃"));
+    await screen.findByLabelText("비밀번호");
   } finally {
     view.unmount();
     vi.unstubAllGlobals();

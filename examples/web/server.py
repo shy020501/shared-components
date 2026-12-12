@@ -6,6 +6,7 @@ import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+from asyncpg import PostgresError
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.staticfiles import StaticFiles
@@ -21,11 +22,12 @@ from sqlalchemy import (
     Table,
     UniqueConstraint,
     delete,
+    event,
     select,
     text,
 )
 from sqlalchemy.dialects import postgresql, sqlite
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import OperationalError, SQLAlchemyError
 
 schema = MetaData()
 books = Table(
@@ -89,12 +91,59 @@ class Limiter:
                     if cutoff is not None:
                         retry = max(retry, math.ceil(cutoff + window_seconds - now))
             attempt = Attempt(retry)
-            yield attempt
-            if attempt.failed:
-                async with self.db.transaction() as session:
-                    await session.execute(
-                        failures.insert().values(identifier=identifier, ip=ip, at=time.time())
-                    )
+            try:
+                yield attempt
+            finally:
+                if attempt.failed:
+                    async with self.db.transaction() as session:
+                        await session.execute(
+                            failures.insert().values(identifier=identifier, ip=ip, at=time.time())
+                        )
+
+
+MAX_BODY = 32 * 1024
+
+
+class BodyLimit:
+    """Count bytes before JSON parsing, including requests without Content-Length."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+
+        body = bytearray()
+        while True:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                return
+            chunk = message.get("body", b"")
+            if len(body) + len(chunk) > MAX_BODY:
+                return await Response(status_code=413)(scope, receive, send)
+            body.extend(chunk)
+            if not message.get("more_body", False):
+                break
+
+        delivered = False
+
+        async def replay():
+            nonlocal delivered
+            if delivered:
+                return await receive()
+            delivered = True
+            return {"type": "http.request", "body": bytes(body)}
+
+        await self.app(scope, replay, send)
+
+
+def connect(dialect, record, args, kwargs):
+    # asyncpg can raise a socket exception before SQLAlchemy has a connection.
+    try:
+        return dialect.connect(*args, **kwargs)
+    except (OSError, PostgresError) as error:
+        raise OperationalError(None, None, error, hide_parameters=True) from None
 
 
 class NewBook(BaseModel):
@@ -113,7 +162,10 @@ def application(db: Database, origin: str, assets: Path, *, idle=1800):
             await db.close()
 
     app = FastAPI(openapi_url=None, lifespan=lifespan)
+    app.add_middleware(BodyLimit)
     app.include_router(auth.router)
+    if db.engine.dialect.name == "postgresql":
+        event.listen(db.engine.sync_engine, "do_connect", connect)
 
     @app.middleware("http")
     async def boundary(request: Request, call_next):

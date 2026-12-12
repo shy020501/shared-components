@@ -1,9 +1,12 @@
 {
   "name": "reading-list-web",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=24", "npm": ">=11" },
+  "engines": {
+    "node": ">=24",
+    "npm": ">=11"
+  },
   "scripts": {
     "build": "tsc -p check.json && vitest run --environment jsdom --maxWorkers=1 && esbuild main.tsx --bundle --tsconfig=check.json --minify --outdir=dist && node -e \"require('node:fs').copyFileSync('index.html', 'dist/index.html')\""
   },

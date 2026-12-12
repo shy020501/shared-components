@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import os
+import sys
 import time
 from pathlib import Path
 
@@ -10,6 +11,7 @@ import uvicorn
 from server import application, migrate
 from shared_database import Database
 from sqlalchemy import URL
+from sqlalchemy.exc import SQLAlchemyError
 
 
 async def run():
@@ -25,7 +27,11 @@ async def run():
         )
     )
     try:
-        await migrate(db, int(os.environ["SCHEMA_VERSION"]))
+        try:
+            await migrate(db, int(os.environ["SCHEMA_VERSION"]))
+        except SQLAlchemyError:
+            print("Schema migration failed", file=sys.stderr)
+            raise SystemExit(78) from None
         # Compose assigns the external loopback port only when it starts this service.
         deadline = time.monotonic() + 60
         while not (config / "origin").exists():

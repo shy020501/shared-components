@@ -14,3 +14,5 @@
 !runtime.py
 !server.py
 !init.sql
+!verify.py
+!isolation.sh
