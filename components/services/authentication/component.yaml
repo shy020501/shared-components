@@ -1,7 +1,7 @@
 schema_version: 1
 id: authentication
 name: Authentication
-version: "0.1.0"
+version: "1.0.0"
 category: services
 summary: 동일 출처 FastAPI 앱에 서버 세션 쿠키와 CSRF 검증을 제공한다.
 tags: [authentication, session, csrf, fastapi, sqlalchemy]
@@ -19,6 +19,7 @@ requirements:
   - 동일 출처 HTTPS와 신뢰할 클라이언트 IP, 본문 크기 제한 및 민감값 로그 차단이 필요하다.
   - 호스트가 SQLAlchemy 비동기 세션 팩토리와 원자적 공유 로그인 제한기를 제공한다.
   - OS·CPU에 맞는 greenlet, argon2-cffi, pydantic-core 및 DB 드라이버가 필요하다.
+  - "기본 설치에는 DB 드라이버가 없다. SQLite는 [sqlite] 또는 aiosqlite>=0.22.1,<1, PostgreSQL은 호스트가 선택한 비동기 드라이버가 필요하다. 0.1.0에서 이전하는 절차는 MIGRATION.md에 있다."
   - non-root 계정에 인증 테이블 읽기·쓰기 권한을 주고 영속 저장소와 마이그레이션을 관리한다.
 dependencies:
   external:
@@ -30,7 +31,6 @@ dependencies:
     - {ecosystem: pypi, name: argon2-cffi, version: ">=25.1,<26"}
     - {ecosystem: pypi, name: SQLAlchemy, version: ">=2.0.59,<2.1"}
     - {ecosystem: pypi, name: greenlet, version: ">=3.3,<4"}
-    - {ecosystem: pypi, name: aiosqlite, version: ">=0.22.1,<1"}
     - {ecosystem: pypi, name: email-validator, version: ">=2.3,<2.4"}
     - {ecosystem: pypi, name: pydantic, version: ">=2.12,<3"}
   components: []
@@ -38,10 +38,14 @@ public_api:
   - name: shared_authentication.create_auth
     signature: >-
       create_auth(sessions: async_sessionmaker[AsyncSession], *, origin: str, limiter: Limiter,
-      lifetime_seconds: int = 28800, idle_seconds: int = 1800) -> Auth
-    description: HTTPS 출처와 세션 기한을 검증하고 앱별 라우터와 의존성을 구성한다.
+      lifetime_seconds: int = 28800, idle_seconds: int = 1800,
+      window_seconds: int = 600, identifier_limit: int = 5, ip_limit: int = 30) -> Auth
+    description: HTTPS 출처와 세션 기한을 검증한다. 로그인 창(초)과 식별자·IP 한도(회)는 각각 1~2147483647 정수만 허용하며 위반 시 ValueError다.
   - name: shared_authentication.Auth
-    signature: "Auth(sessions: async_sessionmaker[AsyncSession], origin: str, limiter: Limiter, lifetime_seconds: int, idle_seconds: int)"
+    signature: >-
+      Auth(sessions: async_sessionmaker[AsyncSession], origin: str, limiter: Limiter,
+      lifetime_seconds: int, idle_seconds: int, *, window_seconds: int = 600,
+      identifier_limit: int = 5, ip_limit: int = 30)
     description: "create_auth로 생성한다. router: APIRouter가 /auth 아래 다섯 경로를 제공한다."
   - name: shared_authentication.Auth.current_user
     signature: "async current_user(request: Request) -> User"
@@ -74,18 +78,21 @@ integration:
   package:
     name: shared-components-authentication
     manifest: pyproject.toml
-    install: python -m pip install .
+    install: |
+      python -m pip install .
+      # SQLite 사용 시 위 명령 대신 python -m pip install '.[sqlite]'
   source_copy:
     include: [src/shared_authentication]
     install: |
       src/shared_authentication 전체를 호스트의 Python import 경로에 복사한다.
-      python -m pip install 'fastapi>=0.163.2,<1' 'starlette>=1.7,<2' 'fastapi-users==15.0.5' 'fastapi-csrf-protect==1.0.7' 'pwdlib==0.3.0' 'argon2-cffi>=25.1,<26' 'SQLAlchemy>=2.0.59,<2.1' 'greenlet>=3.3,<4' 'aiosqlite>=0.22.1,<1' 'email-validator>=2.3,<2.4' 'pydantic>=2.12,<3'
+      python -m pip install 'fastapi>=0.163.2,<1' 'starlette>=1.7,<2' 'fastapi-users==15.0.5' 'fastapi-csrf-protect==1.0.7' 'pwdlib==0.3.0' 'argon2-cffi>=25.1,<26' 'SQLAlchemy>=2.0.59,<2.1' 'greenlet>=3.3,<4' 'email-validator>=2.3,<2.4' 'pydantic>=2.12,<3'
+      # SQLite 사용 시 추가로 python -m pip install 'aiosqlite>=0.22.1,<1'
 usage: |
   from shared_authentication import create_auth
   auth = create_auth(sessions, origin=origin, limiter=limiter)
   app.include_router(auth.router)
 verification: |
-  python -m pip install . 'pytest>=8,<10' -r tests/requirements.txt
+  python -m pip install '.[sqlite]' 'pytest>=8,<10' -r tests/requirements.txt
   python -m pytest -q tests
   python examples/basic.py
 paths:

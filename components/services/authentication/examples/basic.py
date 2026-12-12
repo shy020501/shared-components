@@ -8,6 +8,7 @@ import time
 from collections import defaultdict
 from contextlib import asynccontextmanager
 from http.cookies import SimpleCookie
+from importlib.util import find_spec
 
 from fastapi import FastAPI
 from shared_authentication import Attempt, create_auth, metadata
@@ -41,8 +42,8 @@ class DemoLimiter:
 
 async def main():
     origin = "https://example.org"
-    engine = create_async_engine("sqlite+aiosqlite://", hide_parameters=True)
-    auth = create_auth(async_sessionmaker(engine), origin=origin, limiter=DemoLimiter())
+    sessions = async_sessionmaker()
+    auth = create_auth(sessions, origin=origin, limiter=DemoLimiter())
     app = FastAPI()
     app.include_router(auth.router)
 
@@ -80,7 +81,18 @@ async def main():
             jar.load(cookie)
         return json.loads(body["body"]) if body["body"] else None
 
+    if find_spec("aiosqlite") is None:
+        # These requests must be rejected even before the first database query.
+        await call("me", 401)
+        await call("login", 403, "invalid", {})
+        if jar:
+            raise RuntimeError("unexpected session cookie")
+        print("me 401 | login 403 | SQLite demo requires [sqlite] or aiosqlite>=0.22.1,<1")
+        return
+
+    engine = create_async_engine("sqlite+aiosqlite://", hide_parameters=True)
     try:
+        sessions.configure(bind=engine)
         async with engine.begin() as connection:
             await connection.run_sync(metadata.create_all)
         credentials = {"email": "reader@example.org", "password": secrets.token_urlsafe()}

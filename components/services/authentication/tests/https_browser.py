@@ -96,7 +96,7 @@ async def cookie(page):
     return value
 
 
-async def exercise(browser, origin, wrong, auth, clock):
+async def exercise(browser, origin, wrong, auth, clock, limiter, custom):
     page = await browser.new_page()
     other = await browser.new_page()
     await page.goto(origin)
@@ -117,6 +117,16 @@ async def exercise(browser, origin, wrong, auth, clock):
         await call(page, route, 403, foreign, credentials)
     await call(page, "register", 202, pre, credentials)
     await call(page, "register", 202, pre, credentials)
+    if custom:
+        bad = PrivateFields(credentials, password=secrets.token_urlsafe())
+        await call(page, "login", 401, pre, bad)
+        await call(page, "login", 429, pre, credentials)
+        limiter.now = 900
+        limiter.outage = "write"
+        await call(page, "login", 503, pre, credentials)
+        limiter.outage = None
+        if (await cookie(page))["value"] != before["value"]:
+            pytest.fail("rejected login replaced the session", pytrace=False)
     user = await call(page, "login", 200, pre, credentials)
     if user != {"id": 1, "email": "user@example.org"}:
         pytest.fail("unexpected login response", pytrace=False)
@@ -189,34 +199,41 @@ async def exercise(browser, origin, wrong, auth, clock):
 
 
 @pytest.mark.asyncio
-async def test_https(tmp_path, monkeypatch):
-    clock = [datetime(2026, 1, 1)]
-    monkeypatch.setattr("shared_authentication._store.now", lambda: clock[0])
+@pytest.mark.parametrize("custom", [False, True])
+async def test_https(tmp_path, monkeypatch, custom):
     engine = create_async_engine("sqlite+aiosqlite://", hide_parameters=True)
     try:
-        async with engine.begin() as db:
-            await db.run_sync(metadata.create_all)
-        with socket.socket() as listener, socket.socket() as alternate:
-            alternate.bind(("127.0.0.1", 0))
-            wrong = f"https://127.0.0.1:{alternate.getsockname()[1]}"
-            listener.bind(("127.0.0.1", 0))
-            origin = f"https://127.0.0.1:{listener.getsockname()[1]}"
-            app = FastAPI()
-
-            @app.get("/")
-            async def index():
-                return HTMLResponse("<title>Authentication test</title>")
-
-            auth = create_auth(async_sessionmaker(engine), origin=origin, limiter=Window())
-            app.include_router(auth.router)
-            async with serve(app, [listener, alternate], tmp_path) as pin, async_playwright() as pw:
-                browser = await pw.chromium.launch(
-                    args=[f"--ignore-certificate-errors-spki-list={pin}"]
-                )
-                try:
-                    print("Chromium", browser.version)
-                    await exercise(browser, origin, wrong, auth, clock)
-                finally:
-                    await browser.close()
+        await check_https(engine, tmp_path, monkeypatch, custom)
     finally:
         await engine.dispose()
+
+
+async def check_https(engine, tmp_path, monkeypatch, custom):
+    clock = [datetime(2026, 1, 1)]
+    monkeypatch.setattr("shared_authentication._store.now", lambda: clock[0])
+    async with engine.begin() as db:
+        await db.run_sync(metadata.create_all)
+    with socket.socket() as listener, socket.socket() as alternate:
+        alternate.bind(("127.0.0.1", 0))
+        wrong = f"https://127.0.0.1:{alternate.getsockname()[1]}"
+        listener.bind(("127.0.0.1", 0))
+        origin = f"https://127.0.0.1:{listener.getsockname()[1]}"
+        app = FastAPI()
+
+        @app.get("/")
+        async def index():
+            return HTMLResponse("<title>Authentication test</title>")
+
+        limiter = Window()
+        options = dict(window_seconds=900, identifier_limit=1, ip_limit=2) if custom else {}
+        auth = create_auth(async_sessionmaker(engine), origin=origin, limiter=limiter, **options)
+        app.include_router(auth.router)
+        async with serve(app, [listener, alternate], tmp_path) as pin, async_playwright() as pw:
+            browser = await pw.chromium.launch(
+                args=[f"--ignore-certificate-errors-spki-list={pin}"]
+            )
+            try:
+                print("Chromium", browser.version)
+                await exercise(browser, origin, wrong, auth, clock, limiter, custom)
+            finally:
+                await browser.close()
