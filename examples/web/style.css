@@ -12,3 +12,17 @@ body { margin: 0; background: #f4f4eb; color: #16392f; font: 1rem/1.6 system-ui,
 .reader :focus-visible { outline: 3px solid #bd4b28; outline-offset: 2px; }
 .reader form { margin: 1.5rem 0; padding: .35rem; }
 .reader .account { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; margin-bottom: 2rem; }
+.reader button:disabled { opacity: .55; cursor: default; }
+.reader .entry { display: grid; gap: .75rem; }
+.masthead, .paging { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .75rem; padding: .4rem; }
+.reader.gallery { max-width: 68rem; --sc-app-layout-nav-gap: 1rem; }
+.gallery .tools { display: flex; align-items: end; flex-wrap: wrap; gap: .75rem; }
+.gallery .tools label { flex: 1 1 12rem; min-width: 0; }
+.gallery .tools small { flex-basis: 100%; }
+.gallery .entry { background: #f4f4eb; padding: 1rem; border-radius: .75rem; }
+.gallery .covers { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); padding: 0; }
+.gallery .covers li { display: flex; align-items: end; min-height: 7rem; padding: 1rem; background: #e2efeb; border-inline-start: .45rem solid #175546; border-radius: .25rem .8rem .8rem .25rem; font-size: 1.15rem; font-weight: 650; }
+.gallery .covers li:nth-child(3n + 2) { background: #fff0da; border-color: #bd4b28; }
+.gallery .covers li:nth-child(3n) { background: #efecf8; border-color: #665399; }
+.receipts { --sc-feedback-surface: #f2fff9; --sc-feedback-accent: #175546; }
+.receipts span { flex: 1; }

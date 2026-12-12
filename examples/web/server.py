@@ -4,6 +4,7 @@ import asyncio
 import math
 import time
 from contextlib import asynccontextmanager
+from enum import Enum
 from pathlib import Path
 
 from asyncpg import PostgresError
@@ -14,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from shared_authentication import Attempt, User, create_auth, metadata
 from shared_database import Database
 from sqlalchemy import (
+    URL,
     Column,
     Float,
     Integer,
@@ -160,8 +162,23 @@ class NewBook(BaseModel):
     title: str = Field(min_length=1, max_length=100, pattern=r"^[^\x00]+$")
 
 
-def application(db: Database, origin: str, assets: Path, *, idle=1800):
-    auth = create_auth(db.sessions, origin=origin, limiter=Limiter(db), idle_seconds=idle)
+class Policy(Enum):
+    DEFAULT = "default"
+    LIMITED = "limited"
+
+    def database(self, url: URL) -> Database:
+        if self is Policy.LIMITED:
+            return Database(url, pool_size=2, max_overflow=0, pool_timeout=2, pool_pre_ping=True)
+        return Database(url)
+
+
+def application(db: Database, origin: str, assets: Path, *, idle=1800, policy=Policy.DEFAULT):
+    limits = (
+        dict(window_seconds=900, identifier_limit=3, ip_limit=10)
+        if policy is Policy.LIMITED
+        else {}
+    )
+    auth = create_auth(db.sessions, origin=origin, limiter=Limiter(db), idle_seconds=idle, **limits)
 
     @asynccontextmanager
     async def lifespan(app):

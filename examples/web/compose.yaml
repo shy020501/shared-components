@@ -53,6 +53,7 @@ services:
       WEB_STATIC: /app/static
       SCHEMA_VERSION: ${SCHEMA_VERSION:-2}
       IDLE_SECONDS: ${IDLE_SECONDS:-1800}
+      WEB_POLICY: ${WEB_POLICY:-default}
     secrets: [web_password]
     volumes:
       - ${WEB_RUN:?}/config:/run/config:ro
