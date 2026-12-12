@@ -1,6 +1,7 @@
 """Convert exceptions to public error bodies without a web framework."""
 
 import re
+from collections.abc import Iterator
 from types import MemberDescriptorType
 from typing import NamedTuple, cast
 
@@ -65,7 +66,36 @@ class AppError(Exception):
     def __reduce__(self):
         # Subclasses may have their own constructor signature or derive status themselves.
         cls, args, *state = super().__reduce__()
+        # BaseException includes the instance dictionary but omits subclass slots.
+        # Keep both in the state so pickle/deepcopy can memoize the new error first.
+        slots = {}
+        for key, descriptor in _host_slots(cls):
+            try:
+                slots[key] = descriptor.__get__(self)
+            except AttributeError:
+                continue  # Leave uninitialized slots unset.
+        if slots:
+            state = [(state[0] if state else {}, slots)]
         return (_restore_error, (cls, AppError._validated(self), args), *state)
+
+    def __setstate__(self, state) -> None:
+        attributes, slots = state if isinstance(state, tuple) else (state, {})
+        object.__getattribute__(self, "__dict__").update(attributes)
+        if slots:
+            for key, descriptor in _host_slots(type(self)):
+                if key in slots:
+                    descriptor.__set__(self, slots[key])
+
+
+def _host_slots(cls: type[AppError]) -> Iterator[tuple[tuple[type, str], MemberDescriptorType]]:
+    # Look up the real descriptors, including mangled private names and shadowed slots.
+    # AppError's own slot is always reconstructed separately from validated fields.
+    for owner in cls.__mro__:
+        if owner is AppError or "__slots__" not in vars(owner):
+            continue
+        for name, member in vars(owner).items():
+            if type(member) is MemberDescriptorType and member.__objclass__ is owner:
+                yield (owner, name), member
 
 
 def _restore_error(cls: type[AppError], fields: _Fields, args: tuple) -> AppError:

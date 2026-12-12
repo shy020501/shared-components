@@ -271,3 +271,91 @@ def test_subclass_crosses_process_boundary_without_breaking_pool():
             {"error": {"code": "missing", "message": "Missing."}},
         )
         assert pool.submit(abs, -17).result(timeout=30) == 17
+
+
+class _OrderError(AppError):
+    __slots__ = ("__details", "metadata", "unset")
+
+    def __init__(self, order_id):
+        super().__init__("missing", "Missing.", status=404)
+        self.__details = [order_id]
+        self.metadata = self.__details
+
+    def details(self):
+        return self.__details
+
+
+class _MissingOrder(_OrderError):
+    __slots__ = ("order_id", "__region")
+
+    def __init__(self, order_id):
+        super().__init__(order_id)
+        self.args = (order_id,)
+        self.order_id = order_id
+        self.__region = "west"
+        self.lookup = self.metadata
+
+    def region(self):
+        return self.__region
+
+
+def _assert_missing_order(error):
+    assert type(error) is _MissingOrder
+    assert error.order_id == "order-17"
+    assert error.args == (error.order_id,)
+    assert error.region() == "west"
+    assert error.lookup == ["order-17"]
+    assert error.lookup is error.metadata is error.details()
+    assert not hasattr(error, "unset")
+    assert to_response(error) == (404, {"error": {"code": "missing", "message": "Missing."}})
+
+
+@pytest.mark.parametrize("restore", [copy.copy, copy.deepcopy, pytest.param(None, id="pickle")])
+def test_inherited_slots_and_instance_dictionary_round_trip(restore):
+    error = _MissingOrder("order-17")
+    error.metadata.append(error)
+    restored = restore(error) if restore else pickle.loads(pickle.dumps(error))
+    assert restored is not error
+    assert (restored.metadata is error.metadata) == (restore is copy.copy)
+    assert restored.metadata.pop() is (error if restore is copy.copy else restored)
+    _assert_missing_order(restored)
+
+
+class _RetryError(AppError):
+    __slots__ = ("retryable",)
+
+    def __init__(self, code, message, *, status=503):
+        super().__init__(code, message, status=status)
+        self.retryable = status == 503
+
+
+def test_slots_without_instance_attributes_preserve_false_values():
+    error = _RetryError("busy", "Busy.", status=429)
+    for restored in (copy.copy(error), copy.deepcopy(error), pickle.loads(pickle.dumps(error))):
+        assert restored.retryable is False
+        assert to_response(restored) == (429, {"error": {"code": "busy", "message": "Busy."}})
+
+
+def _raise_retry_error():
+    raise _RetryError("unavailable", "Try later.")
+
+
+def _raise_missing_order():
+    raise _MissingOrder("order-17")
+
+
+def test_process_pool_consumer_can_look_up_missing_order():
+    with ProcessPoolExecutor(
+        max_workers=1, mp_context=multiprocessing.get_context("spawn")
+    ) as pool:
+        with pytest.raises(_MissingOrder) as caught:
+            pool.submit(_raise_missing_order).result(timeout=30)
+        _assert_missing_order(caught.value)
+        with pytest.raises(_RetryError) as retry:
+            pool.submit(_raise_retry_error).result(timeout=30)
+        assert retry.value.retryable is True
+        assert to_response(retry.value) == (
+            503,
+            {"error": {"code": "unavailable", "message": "Try later."}},
+        )
+        assert pool.submit(str.upper, caught.value.order_id).result(timeout=30) == "ORDER-17"
