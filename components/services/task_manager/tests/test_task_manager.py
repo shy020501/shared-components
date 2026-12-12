@@ -1,4 +1,5 @@
 import asyncio
+import gc
 import subprocess
 import sys
 from dataclasses import FrozenInstanceError
@@ -360,7 +361,6 @@ async def test_cancel_competes_with_a_ready_result(cancel_first):
 
 @async_test
 async def test_close_releases_factories_and_leaves_no_background_jobs():
-    import gc
     import weakref
 
     manager = LocalTaskManager(1)
@@ -386,3 +386,97 @@ def test_restart_loses_previous_id():
     assert key
     result = subprocess.check_output(command, input=key + "\n", text=True, timeout=10)
     assert result.strip() == "missing"
+
+
+class JobAbort(BaseException):
+    pass
+
+
+def failure_types():
+    import builtins
+
+    yield JobAbort
+    if hasattr(builtins, "BaseExceptionGroup"):
+        yield lambda message: builtins.BaseExceptionGroup(
+            message, [asyncio.CancelledError(), ValueError(message)]
+        )
+
+
+@pytest.mark.parametrize("make_error", list(failure_types()))
+@pytest.mark.parametrize("wait_for_callback", [False, True])
+@async_test
+async def test_runner_failures_are_retrieved_and_retryable(make_error, wait_for_callback, caplog):
+    manager = LocalTaskManager(1)
+    loop = asyncio.get_running_loop()
+    unexpected = []
+    loop.set_exception_handler(lambda _, context: unexpected.append(context.get("message")))
+    finished = asyncio.Event()
+    callbacks = []
+
+    async def job(report):
+        callbacks.append(report)
+        report(21)
+        finished.set()
+        if len(callbacks) == 1:
+            raise make_error("private diagnostic")
+        return 42
+
+    key = manager.submit(job)
+    await finished.wait()
+    # Check both sides of the done callback, including an unobserved failure.
+    if wait_for_callback:
+        await asyncio.sleep(0)
+        gc.collect()
+        assert not unexpected
+    expected = Snapshot(key, "failed", 21, error_code="task_failed")
+    assert manager.get(key) == expected
+    with pytest.raises(RuntimeError):
+        callbacks[0](22)
+    assert not manager.cancel(key)
+    finished.clear()
+    other = manager.retry(key)
+    await finished.wait()
+    await manager.close()
+    assert manager.get(key) == expected
+    assert manager.get(other) == Snapshot(other, "succeeded", 100, 42)
+    gc.collect()
+    assert not unexpected
+    assert "private diagnostic" not in caplog.text
+
+
+@pytest.mark.parametrize("handle_cancel", [False, True])
+@async_test
+async def test_self_cancel_matches_actual_task_outcome(handle_cancel):
+    manager = LocalTaskManager(1)
+    attempts = []
+    returned = asyncio.Event()
+
+    async def job(report):
+        attempts.append(asyncio.current_task())
+        report(25)
+        if len(attempts) == 1:
+            assert manager.cancel(key)
+            if handle_cancel:
+                try:
+                    await asyncio.sleep(0)
+                except asyncio.CancelledError:
+                    pass
+        returned.set()
+        return 42
+
+    key = manager.submit(job)
+    await returned.wait()
+    assert attempts[0].cancelled() is not handle_cancel
+    if handle_cancel:
+        expected = Snapshot(key, "succeeded", 100, 42, cancel_requested=True)
+        with pytest.raises(ValueError):
+            manager.retry(key)
+    else:
+        expected = Snapshot(key, "cancelled", 25, cancel_requested=True)
+        returned.clear()
+        other = manager.retry(key)
+        await returned.wait()
+        assert manager.get(other) == Snapshot(other, "succeeded", 100, 42)
+    assert not manager.cancel(key)
+    await manager.close()
+    assert manager.get(key) == expected

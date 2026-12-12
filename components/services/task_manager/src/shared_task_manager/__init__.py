@@ -38,7 +38,7 @@ class LocalTaskManager:
         self._closed = False
         self._snapshots: dict[str, Snapshot] = {}
         self._factories: dict[str, _Factory] = {}
-        self._tasks: dict[str, asyncio.Task[None]] = {}
+        self._tasks: dict[str, asyncio.Task[object]] = {}
 
     def _check_loop(self) -> None:
         loop = asyncio.get_running_loop()
@@ -67,19 +67,19 @@ class LocalTaskManager:
         self._snapshots[task_id] = Snapshot(task_id, "queued")
         self._factories[task_id] = factory
         self._tasks[task_id] = task
-        task.add_done_callback(lambda _: self._tasks.pop(task_id))
+        task.add_done_callback(lambda _: self._snapshot(task_id))
         return task_id
 
     def get(self, id: str) -> Snapshot:
         """Return a detached result so that later reads cannot be modified."""
         self._check_loop()
-        snapshot = self._snapshots[id]
+        snapshot = self._snapshot(id)
         return replace(snapshot, result=deepcopy(snapshot.result))
 
     def cancel(self, id: str) -> bool:
         """Return True only for the first accepted request."""
         self._check_loop()
-        snapshot = self._snapshots[id]
+        snapshot = self._snapshot(id)
         if snapshot.cancel_requested or snapshot.status not in ("queued", "running"):
             return False
         status = "cancelled" if snapshot.status == "queued" else "running"
@@ -90,7 +90,7 @@ class LocalTaskManager:
     def retry(self, id: str) -> str:
         """Reuse only the factory, leaving the previous attempt intact."""
         self._check_open()
-        if self._snapshots[id].status not in ("failed", "cancelled"):
+        if self._snapshot(id).status not in ("failed", "cancelled"):
             raise ValueError("only failed or cancelled jobs can be retried")
         return self.submit(self._factories[id])
 
@@ -110,31 +110,37 @@ class LocalTaskManager:
 
     def _report(self, task_id: str, value: int) -> None:
         self._check_loop()
-        snapshot = self._snapshots[task_id]
+        snapshot = self._snapshot(task_id)
         if snapshot.status != "running":
             raise RuntimeError("job is no longer running")
         if type(value) is not int or not snapshot.progress <= value <= 100:
             raise ValueError("progress must be a non-decreasing integer in 0..100")
         self._snapshots[task_id] = replace(snapshot, progress=value)
 
-    async def _run(self, task_id: str, factory: _Factory) -> None:
+    async def _run(self, task_id: str, factory: _Factory) -> object:
         # Eager task factories may enter the coroutine before submit stores the ID.
         if task_id not in self._tasks:
             await asyncio.sleep(0)
-        try:
-            async with self._slots:
-                self._snapshots[task_id] = Snapshot(task_id, "running")
-                result = await factory(lambda value: self._report(task_id, value))
-                saved = deepcopy(result)
-        except asyncio.CancelledError:
-            self._snapshots[task_id] = replace(self._snapshots[task_id], status="cancelled")
-            raise
-        except Exception:
-            self._snapshots[task_id] = replace(
-                self._snapshots[task_id], status="failed", error_code="task_failed"
-            )
+        async with self._slots:
+            self._snapshots[task_id] = Snapshot(task_id, "running")
+            result = await factory(lambda value: self._report(task_id, value))
+            return deepcopy(result)
+
+    def _snapshot(self, task_id: str) -> Snapshot:
+        # A consumer can wake before the done callback. Settle once from the
+        # actual Task outcome: a self-cancelled coroutine can still return a value.
+        snapshot = self._snapshots[task_id]
+        task = self._tasks.get(task_id)
+        if task is None or not task.done():
+            return snapshot
+
+        if task.cancelled():
+            snapshot = replace(snapshot, status="cancelled")
+        elif task.exception() is not None:
+            snapshot = replace(snapshot, status="failed", error_code="task_failed")
         else:
-            self._snapshots[task_id] = replace(
-                self._snapshots[task_id], status="succeeded", progress=100, result=saved
-            )
+            snapshot = replace(snapshot, status="succeeded", progress=100, result=task.result())
             self._factories.pop(task_id, None)
+        self._snapshots[task_id] = snapshot
+        del self._tasks[task_id]
+        return snapshot

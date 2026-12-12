@@ -40,7 +40,10 @@ public_api:
       Snapshot(id: str, status: Literal["queued", "running", "succeeded", "failed", "cancelled"],
       progress: int = 0, result: object = None, error_code: Literal["task_failed"] | None = None,
       cancel_requested: bool = False)
-    description: 성공 시 진행률 100과 반환값, 실패 시 task_failed를 담는다. 취소 요청과 최종 상태는 별개다.
+    description: |
+      성공 시 진행률 100과 반환값, 실패 시 task_failed를 담는다. 취소 요청과 최종 상태는 별개다.
+      실제 asyncio 작업이 취소로 종료되면 결과 없이 마지막 진행률을 유지한다.
+      예외 그룹도 실패로 처리하며 KeyboardInterrupt와 SystemExit의 asyncio 전파는 차단하지 않는다.
 integration:
   default: package
   package:
