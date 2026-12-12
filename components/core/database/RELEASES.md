@@ -2,9 +2,9 @@
 
 ## database 0.1.0 · 2026-12-12
 
-- 원본은 `shy020501/shared-components`의 `components/core/database`, 배포 기준 커밋은 `dab66939f80fce100ce71c8cd46d616f6e7ba7f7`이다. 로컬 기준본이며 외부에 발행하지 않았다. Git에 소스와 빌드 제약을 보존한다.
+- 원본은 `shy020501/shared-components`의 `components/core/database`, 배포 기준 커밋은 `dbb274fd3ed4a162fecc690f481ef3a882b96469`이다. 로컬 기준본이며 외부에 발행하지 않았다. Git에 소스와 빌드 제약을 보존한다.
 - 소스 복사 대상은 `src/shared_database`의 `__init__.py`, `py.typed`다. 이 디렉터리의 Git tree ID는 `fbcb06195a8699be11c93598778940415c227c97`이다.
-- wheel은 `shared_components_database-0.1.0-py3-none-any.whl`, SHA-256은 `5137fc8f82461ae9bf386bd7acd4ffba572213a1c1f30e3deb18a12c416a5cea`다. Ubuntu 22.04 x86-64, CPython 3.10.12, build 1.6.1, Hatchling 1.33.0으로 빌드했다. 빌드 제약은 기준 커밋 루트의 `requirements-dev.txt`에 있다. 호스트는 검증한 wheel과 런타임 잠금 파일을 함께 보관한다.
+- wheel은 `shared_components_database-0.1.0-py3-none-any.whl`, SHA-256은 `e530bcdbb951ac345ee2d4199921cf349dcb02240573a4332817d3451e73200d`다. Ubuntu 22.04 x86-64, CPython 3.10.12, build 1.6.1, Hatchling 1.33.0으로 빌드했다. 빌드 제약은 기준 커밋 루트의 `requirements-dev.txt`에 있다. 호스트는 검증한 wheel과 런타임 잠금 파일을 함께 보관한다.
 
 최초 공개 계약은 [Database](README.md#공개-계약과-수명)의 엔진, 독립 세션 팩토리, 자동 커밋·롤백 및 풀 정리다. 커밋 후 필드 만료와 종료한 세션 재사용을 끈다. 미지원 URL은 ValueError, 드라이버 누락은 ModuleNotFoundError이며 DB 오류를 전파한다. Python 3.10 이상과 [명세](component.yaml)의 SQLAlchemy 2.0 및 greenlet 3을 사용한다. 드라이버와 Alembic은 선택 설치하며 다른 Component 의존성은 없다. 이전 배포본이나 필수 데이터 마이그레이션은 없다.
 
@@ -16,7 +16,7 @@
 
 ```sh
 set -e
-revision=dab66939f80fce100ce71c8cd46d616f6e7ba7f7
+revision=dbb274fd3ed4a162fecc690f481ef3a882b96469
 test "$(git rev-parse "$revision:components/core/database/src/shared_database")" = fbcb06195a8699be11c93598778940415c227c97
 restore=$(mktemp -d)
 mkdir "$restore/source"
@@ -27,7 +27,7 @@ git show "$revision:requirements-dev.txt" > "$restore/constraints.txt"
   python3 -m venv buildenv
   buildenv/bin/python -m pip install -c constraints.txt build hatchling
   buildenv/bin/python -m build --wheel --no-isolation -o . source
-  printf '%s  %s\n' 5137fc8f82461ae9bf386bd7acd4ffba572213a1c1f30e3deb18a12c416a5cea \
+  printf '%s  %s\n' e530bcdbb951ac345ee2d4199921cf349dcb02240573a4332817d3451e73200d \
     shared_components_database-0.1.0-py3-none-any.whl | sha256sum -c -
 )
 ```
