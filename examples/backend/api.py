@@ -1,0 +1,69 @@
+"""Private HTTP API for one trusted caller. No user-supplied filesystem paths."""
+
+import hashlib
+from contextlib import asynccontextmanager
+from pathlib import Path
+from tempfile import NamedTemporaryFile, TemporaryDirectory
+
+from aiohttp import web
+from backend import CHUNK, Backend, file_io
+
+
+@asynccontextmanager
+async def serve(backend: Backend):
+    async def upload(request):
+        digest = hashlib.sha256()
+        size = 0
+        output = NamedTemporaryFile(dir=backend.scratch, delete=False)
+        source = Path(output.name)
+        try:
+            with output:
+                async for chunk in request.content.iter_chunked(CHUNK):
+                    await file_io(output.write, chunk)
+                    digest.update(chunk)
+                    size += len(chunk)
+            task = backend.submit(request.match_info["request"], source, size, digest.hexdigest())
+        except BaseException:
+            source.unlink(missing_ok=True)
+            raise
+        return web.json_response({"task": task}, status=202)
+
+    async def inspect_task(request):
+        task = request.match_info["task"]
+        try:
+            if request.method == "DELETE":
+                return web.json_response({"accepted": backend.cancel(task)})
+            view = backend.tasks.get(task)
+        except KeyError:
+            raise web.HTTPNotFound() from None
+        return web.json_response({"status": view.status, "progress": view.progress})
+
+    async def download(request):
+        row = await backend.result(request.match_info["request"])
+        if not row:
+            raise web.HTTPNotFound()
+        with TemporaryDirectory(dir=backend.scratch) as folder:
+            copy = Path(folder) / "download"
+            await file_io(backend.store.download_to, row.object_key, copy)
+            response = web.StreamResponse(headers={"X-SHA256": row.digest})
+            response.content_length = row.size_bytes
+            await response.prepare(request)
+            with copy.open("rb") as stream:
+                while chunk := await file_io(stream.read, CHUNK):
+                    await response.write(chunk)
+            await response.write_eof()
+            return response
+
+    app = web.Application()
+    path = "/results/{request:[A-Za-z0-9_-]{1,64}}"
+    app.router.add_put(path, upload)
+    app.router.add_get(path, download, allow_head=False)
+    app.router.add_get("/tasks/{task}", inspect_task, allow_head=False)
+    app.router.add_delete("/tasks/{task}", inspect_task)
+    runner = web.AppRunner(app, access_log=None)
+    await runner.setup()
+    try:
+        await web.TCPSite(runner, "127.0.0.1", 0).start()
+        yield f"http://127.0.0.1:{runner.addresses[0][1]}"
+    finally:
+        await runner.cleanup()
