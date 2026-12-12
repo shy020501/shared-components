@@ -6,27 +6,29 @@
 
 | 기준 | 값 |
 | --- | --- |
-| 구현 커밋 | `b51175e354e14405ab529fd90f8521a9bcd3e1cf` |
-| `src/shared_http_client` Git tree | `d893863520ab1e57eb5fa4312f60821b4d84a83e` |
+| 구현 커밋 | `4b7d1747aa6f72269708e55b4e25400d3f2025c4` |
+| `src/shared_http_client` Git tree | `abefa71ab405d3f165f4ffa1747730044f4f4ffb` |
 | wheel | `shared_components_http_client-0.1.0-py3-none-any.whl` |
-| SHA-256 | `b0c54d835263d9b4504fb121ae3b0ec3d5f735c567e8a6cf2f704c43b00d4a66` |
+| SHA-256 | `7e35019c528afef67e5d2295cd316e0404e2c8f65fb75dfd7be496e9f67a51de` |
 | 빌드 | Ubuntu 22.04 x86-64, CPython 3.10.12, build 1.6.1, Hatchling 1.33.0, 기준 커밋의 `requirements-dev.txt` |
 | 런타임 | Python >=3.10, HTTPX >=0.28.1,<0.29, HTTPcore ==1.0.9, 필수 Component 없음 |
 
 `HttpClient`와 `AsyncHttpClient`는 필수 `timeout`과 기본 `max_attempts=1`을 사용한다. 선택 인자 `headers`와 `transport`는 기본 `None`이다. 실패는 `HttpClientError`의 `timeout`, `transport`, `status`로 구분한다. 최초 도입 시 [공개 계약과 제약](README.md#공개-계약)을 확인한다. 이전 버전에서 이행할 사항은 없다.
 
+첫 배포 전 검토에서 반복 취소 중 풀 반환, 호출자 예외 연결, 읽기 실패와 종료 실패의 우선순위를 수정했다. 두 모델의 단계별 제한을 최대 2,147,483초로 통일하고 성공 응답에 마지막 전송의 `elapsed`를 제공한다. 검토 전 후보의 해시와 소스 정보는 Git 이력 `a8a4f3ea8cba01420453deb3dd0b7862e1ab155c`에 남아 있다. 복원에는 위 수정본을 사용한다.
+
 ### 검증과 복원
 
-HTTPX 0.28.1과 HTTPcore 1.0.9에서 기준 wheel을 두 번 빌드해 바이트 단위로 대조했다. CPython 3.10.12에서 복원한 wheel의 모의 시험 140건과 별도 루프백 시험 9건이 통과했다. Docker Linux amd64, CPython 3.13.18에서 UID/GID 10001, 읽기 전용 루트, 네트워크·마운트 없이 wheel 예제를 확인했다. 다른 OS와 실제 외부 서비스는 검증하지 않았다.
+HTTPX 0.28.1과 HTTPcore 1.0.9에서 기준 wheel을 두 번 빌드해 바이트 단위로 대조했다. CPython 3.10.12에서 복원한 wheel의 모의 시험 166건과 별도 루프백 시험 13건이 통과했다. Docker Linux amd64, CPython 3.13.18에서 UID/GID 10001, 읽기 전용 루트, 네트워크·마운트 없이 wheel 예제를 확인했다. 다른 OS와 실제 외부 서비스는 검증하지 않았다.
 
 저장소 루트의 POSIX 셸에서 기준 커밋을 새 디렉터리로 추출한다. 빌드 제약은 도구에만 적용한다.
 
 ```sh
 set -eu
-revision=b51175e354e14405ab529fd90f8521a9bcd3e1cf
+revision=4b7d1747aa6f72269708e55b4e25400d3f2025c4
 component=components/core/http_client
 restore=$(mktemp -d)
-test "$(git rev-parse "$revision:$component/src/shared_http_client")" = d893863520ab1e57eb5fa4312f60821b4d84a83e
+test "$(git rev-parse "$revision:$component/src/shared_http_client")" = abefa71ab405d3f165f4ffa1747730044f4f4ffb
 mkdir "$restore/source"
 git archive "$revision:$component" | tar -xf - -C "$restore/source"
 git show "$revision:requirements-dev.txt" > "$restore/constraints.txt"
@@ -36,7 +38,7 @@ python3 -m venv "$restore/builder"
 (
   cd "$restore"
   wheel=shared_components_http_client-0.1.0-py3-none-any.whl
-  printf '%s  %s\n' b0c54d835263d9b4504fb121ae3b0ec3d5f735c567e8a6cf2f704c43b00d4a66 "$wheel" | sha256sum -c -
+  printf '%s  %s\n' 7e35019c528afef67e5d2295cd316e0404e2c8f65fb75dfd7be496e9f67a51de "$wheel" | sha256sum -c -
 )
 ```
 
