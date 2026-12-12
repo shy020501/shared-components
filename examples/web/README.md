@@ -1,0 +1,93 @@
+# 책갈피 · 독립 HTTPS 소비자 0.1.0
+
+한 출처에서 읽을 책을 저장하고 검색하는 예제다. [선택 목록](components.txt)의 6개 항목은 모두 0.1.0이다. [서버](server.py)는 [Database](../../components/core/database/README.md)의 세션 팩토리를 [Authentication](../../components/services/authentication/README.md)에 전달한다. [화면](App.tsx)은 App Layout, Form System, Data Table, Feedback의 공개 진입점만 사용한다. 가입 후 직접 로그인하고 책 제목을 추가한다. 검색은 서버가 돌려준 내 목록 안에서 수행한다. 중복된 제목을 제출하면 기존 입력과 오류가 함께 남는다.
+
+## 요청과 수명
+
+- 브라우저가 동일 출처에서 `GET /auth/csrf`를 호출한다. 비브라우저 시험은 이 GET에도 정확한 HTTPS Origin을 명시한다. 비밀번호는 가입·로그인 JSON 본문으로만 보낸다. 로그인 후 새 CSRF 값을 받아 메모리에서만 사용한다. 세션은 Secure, HttpOnly, SameSite=Strict인 `__Host-session` 쿠키로 전달한다.
+- `GET /api/books`는 인증된 계정의 이메일과 해당 계정이 소유한 책의 id·title을 최신 등록 순으로 반환한다. `POST /api/books`는 Origin과 현재 X-CSRF-Token을 검증한다. JSON에 title 문자열만 허용하며 앞뒤 공백을 뺀 1~100자다. 소유자는 서버에서 정한다. 성공은 201, 계정 내 중복은 409, 추가 필드나 잘못된 제목은 422다.
+- 미인증 조회는 401, CSRF 검증 실패는 403이다. 보호 요청에서 401·403을 받으면 화면에서 목록을 제거한다. 로그인 제한은 429, DB 장애는 503으로 처리한다. 기본 세션 기한은 절대 8시간, 유휴 30분이다. 로그아웃은 서버 세션을 폐기하고 쿠키를 지운다.
+- [실행 진입점](runtime.py)은 DB_HOST, DB_NAME, DB_USER, DB_PASSWORD_FILE, WEB_CONFIG, WEB_STATIC, SCHEMA_VERSION, IDLE_SECONDS를 읽는다. WEB_CONFIG에는 cert.pem, key.pem, 외부 포트를 포함한 origin 파일을 둔다. [Compose](compose.yaml)가 읽기 전용으로 전달한다. DB 초기화 전용 관리자 비밀번호는 DB에만 전달하고 앱은 별도 DB 소유자 reader로 접속한다. DB에는 호스트 포트를 열지 않는다.
+- 한 프로세스와 이벤트 루프에서 로그인 시도를 직렬화하고 제한 이력을 DB에 저장한다. 배포 전에는 다중 워커용 원자적 제한기, 가입·요청 크기 제한, 만료 세션 정리, 인증서 관리, 백업과 관측 정책을 별도로 준비한다. 같은 호스트의 HTTPS 포트들은 쿠키를 공유하므로 신뢰하는 서비스만 함께 둔다. 이 예제는 소규모 목록과 임시 데이터용이다.
+
+## 저장소 조합 검사
+
+[공통 도구](../../docs/development/VALIDATION.md)와 별도 캐시를 준비한다. Linux x86-64, CPython 3.13, Node 24, npm 11, bubblewrap, Chromium 또는 Google Chrome이 필요하다. 브라우저를 직접 지정하려면 CHROMIUM_PATH를 사용한다. 저장소 루트의 POSIX 셸에서 실행한다.
+
+```sh
+(
+  set -eu
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+  export TMPDIR="$work" SC_NPM_CACHE="$work/npm" PIP_CACHE_DIR="$work/pip"
+  python3.13 -m venv "$work/tools"
+  . "$work/tools/bin/activate"
+  python -m pip install -r requirements-dev.txt
+  python -m pip check
+  python scripts/verify_portability.py --integration web
+)
+```
+
+[verify.tsx](verify.tsx)는 네트워크를 가린 Chromium에서 요청 대역으로 중복 오류와 세션 거부를 확인한다. [verify.py](verify.py)는 같은 소비자의 정적 파일을 제공하는 실제 FastAPI 앱에 HTTPX ASGI 요청을 보내고 임시 파일 SQLite에서 두 계정, CSRF, 마이그레이션, 재기동, 로그인 제한과 폐기된 세션을 검사한다. [requirements.txt](requirements.txt)는 이 조합의 호스트 의존성 입력이다. 아래 독립 빌드는 별도의 해시 잠금을 쓴다.
+
+## 독립 빌드와 0.1.0 복원
+
+[공통 복원 절차](../../docs/usage/INTEGRATION_GUIDE.md#4-과거-버전-재현)를 따른다. 이력과 잠금을 포함하는 구현 커밋은 `5dc4cb0e4e785c95c61594a829dbb972bd8a79f0`이다. [반입 도구](prepare.py)는 `shy020501/shared-components`의 `654601718cc21c2ebbabbd7837635196100a76f4`에서 React 각 항목의 src 트리를 확인하고 copies 아래로 가져온다. 두 Python 항목은 wheel로 빌드한다. 로컬 패치는 없다. PostgreSQL 드라이버와 HTTPS 서버를 포함한 [Python 잠금](requirements.lock)은 CPython 3.13 Linux x86-64 wheel용이다. [npm 잠금](package-lock.json)은 React 한 쌍, React Hook Form 및 빌드·검사 도구를 고정한다.
+
+저장소 루트에서 아래 전체 블록을 실행한다. 현재 호스트를 검사하려면 revision을 `$(git rev-parse HEAD)`로 바꾸고 그 버전의 체크섬을 사용한다. 준비에는 PyPI, npm 공개 Registry, Docker 기본 이미지 공급원, OpenSSL 및 Docker Engine과 Compose 권한이 필요하다. 준비 후 원본과 입력 사본을 가리고 오프라인으로 재설치한다.
+
+```sh
+(
+  set -eu
+  repo=$PWD
+  revision=5dc4cb0e4e785c95c61594a829dbb972bd8a79f0
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+  umask 022
+  export TMPDIR="$work" PIP_CACHE_DIR="$work/pip" npm_config_cache="$work/cache"
+  export SC_NPM_CACHE="$work/npm" GOMAXPROCS=2
+  mkdir "$work/input"
+  git archive "$revision:examples/web" > "$work/host.tar"
+  tar -xf "$work/host.tar" -C "$work/input"
+  git show "$revision:requirements-dev.txt" > "$work/tools.txt"
+  cd "$work/input"
+  sha256sum -c <<'SUMS'
+95acc3fb96648dc28211497eddbe2c099bb68dcd65be4241013c97632dccf386  package-lock.json
+43a0f964d6b2544ffac950c8d7263de56c5f6ce624f94e863a84d0b04349fd4b  requirements.lock
+SUMS
+  python3.13 -m venv "$work/tools"
+  "$work/tools/bin/python" -m pip install -r "$work/tools.txt"
+  "$work/tools/bin/python" prepare.py "$repo" "$work/host"
+  cd "$work/host"
+  npm ci --ignore-scripts --strict-peer-deps --no-audit --no-fund
+  cp -R "$work/cache/_cacache" npm-cache
+  python3.13 -m venv "$work/runtime"
+  bwrap --die-with-parent --unshare-net --ro-bind / / --dev /dev --proc /proc \
+    --bind "$work" "$work" --tmpfs "$repo" --tmpfs "$work/input" --chdir "$PWD" sh -ec '
+      export PATH="$TMPDIR/runtime/bin:$PATH" HOME="$TMPDIR"
+      python -m pip install --no-index --find-links wheels --require-hashes -r requirements.lock
+      python -m pip check
+      npm ci --offline --ignore-scripts --strict-peer-deps --no-audit --no-fund
+      npm ls --all > /dev/null
+      npm run build
+      mkdir -p web/dist
+      cp -R dist web/dist/host
+      python verify.py
+    '
+  node compose.mjs
+)
+```
+
+빌드 실패나 체크섬 불일치가 있으면 반입을 중지한다. 이전 빌드를 배포할 때는 해당 버전의 입력, 소비자 패치와 잠금을 함께 복원한다. 최초 버전이므로 더 오래된 호스트 배포본은 없다. 후속 버전에서는 기존 DB의 별도 백업을 확보하고 복제본에서 업그레이드와 세션 폐기 상태를 확인한다. 스키마 2는 조회 인덱스만 추가한다. 앱을 되돌릴 때도 버전 2를 유지하며 낮은 스키마 버전 지정은 거부한다. 이전 백업에서 폐기했던 세션을 되살리지 않는다.
+
+## 실제 HTTPS 및 장애 복구 시험
+
+[compose.mjs](compose.mjs)는 매번 임의 프로젝트 이름과 전용 이미지·네트워크·볼륨, 임시 인증서, 비밀번호, 루프백 동적 포트를 사용한다. [Dockerfile](Dockerfile)은 non-root로 타입 검사, [사용자 이벤트](App.test.tsx), 번들링과 wheel 설치를 수행한다. 최종 웹 이미지에는 Python 환경, 서버와 정적 결과물만 추가한다. 비밀은 빌드 컨텍스트 밖의 비공개 임시 디렉터리에서 생성한다. 브라우저에는 해당 인증서의 공개 키만 예외로 허용한다.
+
+[브라우저 시험](https.mjs)은 가입, 잘못된 로그인과 재시도, 키보드 입력, 저장, 중복 오류, 검색, 새로고침, 별도 계정의 빈 목록을 검사한다. 준비 확인을 마친 DB에 스키마 1을 생성한 뒤 컨테이너를 교체한다. 시험용 인덱스 충돌로 스키마 2 이행이 실패하면 버전 1로 롤백됐는지 확인하고 충돌을 제거해 재시도한다. 기존 계정과 세션별 목록을 다시 대조한다. 로그아웃 후 예전 쿠키를 재전송하고, 유휴 기한을 4초로 설정한 별도 기동에서 만료 후 조회와 제출이 모두 거부되는지 확인한다.
+
+마지막으로 독립·이미지 빌드의 HTML·JS·CSS, 브라우저 요청 URL·콘솔·Web Storage, Compose 로그에서 생성한 민감값을 검사한다. 성공하면 `HTTPS, PostgreSQL, migrations and sensitive data checks passed`를 출력한다. 정상·오류 종료 시 해당 시험 프로젝트의 컨테이너·볼륨·이미지와 임시 실행 파일을 정리한다. 실제 운영 DB에 연결하지 않는다.
+
+### 2026-12-12 검증 기록
+
+Ubuntu 22.04.5 x86-64, CPython 3.13.18, build 1.6.1, Hatchling 1.33.0, Node 24.23.0, npm 11.21.3, TypeScript 6.0.3, React 19.3.1, Chrome 158.0.8127.107에서 위 구현 커밋을 복원했다. 원본·네트워크를 가린 재설치와 타입·사용자 이벤트·번들·파일 SQLite 검사를 통과했다. Docker Engine 29.10.1, Compose 5.8.1, PostgreSQL 17.12에서 DB UID 70, 앱 UID 10001을 확인했다. 브라우저가 동일 출처에서 받은 CSRF 응답 19건과 위 HTTPS·복구·민감값 검사를 통과했다. 다른 OS·CPU·브라우저와 다중 워커 운영은 검증하지 않았다.
