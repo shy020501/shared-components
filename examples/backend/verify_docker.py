@@ -24,12 +24,13 @@ def prepare(context):
         "failures.py",
         "exercise.py",
         "postgres.py",
+        "streams.py",
         "Dockerfile",
         "runtime.lock",
         "SHA256SUMS",
     ):
         shutil.copyfile(HERE / name, context / name)
-    for component in ("core/database", "core/storage", "services/task_manager"):
+    for component in ("core/database", "core/http_client", "core/storage", "services/task_manager"):
         subprocess.run(
             [
                 sys.executable,
@@ -66,7 +67,7 @@ def prepare(context):
 
 
 def exercise(work):
-    project = "sc13-backend-" + secrets.token_hex(8)
+    project = "sc14-backend-" + secrets.token_hex(8)
     print(project, flush=True)
     shutil.copyfile(HERE / "compose.yaml", work / "compose.yaml")
     secret = work / "password"

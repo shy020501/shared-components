@@ -5,10 +5,12 @@ import hashlib
 from contextlib import asynccontextmanager
 from importlib.metadata import version
 from pathlib import Path
+from unittest import TestCase
+from unittest.mock import patch
 
 from aiohttp import ClientSession
 from api import serve
-from sqlalchemy import text
+from sqlalchemy import exc, text
 
 
 def check_lock():
@@ -54,6 +56,50 @@ async def check_result(http, name, data=b"sample"):
             assert await response.read() == data
 
 
+async def forget(http, task):
+    # A terminal snapshot can precede the manager's completion callback.
+    path = f"/tasks/{task}"
+    async with asyncio.timeout(10):
+        while True:
+            async with http.delete(path + "/record") as response:
+                assert response.status == 200
+                if (await response.json()) == {"forgotten": True}:
+                    break
+            await asyncio.sleep(0.01)
+    for call, url in ((http.get, path), (http.delete, path), (http.delete, path + "/record")):
+        async with call(url) as response:
+            assert response.status == 404
+
+
+async def retention(backend, http):
+    key = (await backend.result("basic")).object_key
+    with patch.object(backend.store, "put_file", wraps=backend.store.put_file) as save:
+        for _ in range(8):
+            for data, status in ((b"different", "failed"), (b"sample", "succeeded")):
+                task = await put(http, "basic", data)
+                await wait(http, task, status)
+                await forget(http, task)
+                assert not backend.queued and not list(backend.scratch.iterdir())
+        save.assert_not_called()
+    assert (await backend.result("basic")).object_key == key
+    await check_result(http, "basic")
+
+
+async def pool_limit(backend, http):
+    db = backend.db
+    async with asyncio.timeout(10), db.sessions() as first:
+        assert await first.scalar(text("SELECT 1")) == 1
+        async with db.sessions() as second:
+            assert await second.scalar(text("SELECT 2")) == 2
+            with TestCase().assertRaises(exc.TimeoutError):
+                await backend.lookup("basic")
+            with TestCase().assertLogs("api", level="ERROR"):
+                async with http.get("/results/basic") as response:
+                    assert response.status == 500 and await response.text() == "internal error"
+        await check_result(http, "basic")
+    assert db.engine.pool.checkedout() == 0
+
+
 async def audit(backend, expected):
     async with backend.db.sessions() as session:
         rows = (await session.execute(text("SELECT * FROM uploads"))).all()
@@ -81,5 +127,10 @@ async def basic(backend):
         await check_result(http, "basic")
         await wait(http, await put(http, "empty", b""))
         await check_result(http, "empty", b"")
+        await pool_limit(backend, http)
+        await retention(backend, http)
+        async with http.delete(f"/tasks/{task}") as response:
+            assert response.status == 200 and await response.json() == {"accepted": False}
+        await wait(http, task)
         await audit(backend, {"basic", "empty"})
         return task

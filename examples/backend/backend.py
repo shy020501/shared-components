@@ -19,6 +19,11 @@ from sqlalchemy import text
 CHUNK = 1024 * 1024
 
 
+def database(url) -> Database:
+    """Bound concurrent leases for the single writer and a reader."""
+    return Database(url, pool_size=2, max_overflow=0, pool_timeout=1, pool_pre_ping=True)
+
+
 async def migrate(db: Database):
     """Host migration 1. Run on an empty database before serving requests."""
     async with db.transaction() as session:

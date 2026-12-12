@@ -8,12 +8,12 @@ import sys
 from pathlib import Path
 from stat import S_IMODE
 
-from backend import CHUNK, migrate, open_backend
+from backend import CHUNK, database, migrate, open_backend
 from checks import audit, basic, check_lock, check_result, client, put, wait
 from failures import failures
 from postgres import Probe, commit_cases, crash, install_probe, instrument
-from shared_database import Database
 from sqlalchemy import URL, text
+from streams import streams
 
 MIB = 1024 * 1024
 MEMORY = Path("/sys/fs/cgroup")
@@ -134,7 +134,16 @@ async def transfer(db, root, mib):
             assert response.headers["X-SHA256"] == sent.hexdigest() == received.hexdigest()
         assert total == mib * MIB
         expected = STANDARD | set(CRASHES) | {"stream-64", name}
+        if mib == 1024:
+            expected.add("clients-64")
         await audit(backend, expected)
+    before = len(list(Path("/proc/self/fd").iterdir()))
+    async with open_backend(db, root) as backend:
+        replay = await streams(backend, mib, sent.hexdigest())
+        await audit(backend, expected | {replay})
+    after = len(list(Path("/proc/self/fd").iterdir()))
+    print("client descriptors before/after", before, after)
+    assert after <= before
 
     rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     peak = int((MEMORY / "memory.peak").read_text())
@@ -153,7 +162,7 @@ async def main(action):
     assert int((MEMORY / "memory.max").read_text()) == 256 * MIB
     print(sys.version.split()[0], "uid", os.getuid(), action)
     password = Path(os.environ["PASSWORD_FILE"]).read_text(encoding="ascii")
-    db = Database(
+    db = database(
         URL.create(
             "postgresql+asyncpg",
             username="postgres",
@@ -173,7 +182,9 @@ async def main(action):
         else:
             await transfer(db, root, int(action))
     finally:
+        pool = db.engine.pool
         await db.close()
+        assert pool.checkedout() == pool.checkedin() == 0
 
 
 if __name__ == "__main__":

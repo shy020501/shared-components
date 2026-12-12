@@ -6,7 +6,7 @@ import signal
 
 import asyncpg
 from backend import Backend, open_backend
-from checks import audit, check_result, client, put, wait
+from checks import audit, check_result, client, forget, put, wait
 from sqlalchemy import event, text
 
 
@@ -118,6 +118,7 @@ async def commit_cases(db, root, expected):
                 assert backend.cancel(task)
                 await wait(http, task, "cancelled")
 
+            await forget(http, task)
             row = await backend.lookup(name)
             if name == "body":
                 assert row.state == "failed"
