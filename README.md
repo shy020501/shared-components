@@ -1,23 +1,36 @@
 # Shared Components
 
-A reusable component library designed for AI agent-driven
-software development across multiple independent projects.
-
-독립 프로젝트에 필요한 Component만 가져간다. 현재 Foundation에는 **Configuration Manager v0.1.0** 한 개가 등록돼 있다.
+Shared Components는 여러 독립 프로젝트에서 재사용할 수 있는 Component를 지속적으로 개발하고 관리하는 라이브러리다. 개발자와 AI Coding Agent는 필요한 항목을 찾아 개별적으로 가져오고, 원본 저장소 없이 동작하는지 확인할 수 있다.
 
 ## Usage · 외부 프로젝트에서 사용하기
 
-[Registry](registry.yaml) → [Component 명세](components/core/configuration/component.yaml) → [Component README](components/core/configuration/README.md) → [실행 예제](components/core/configuration/examples/basic.py) 순으로 확인한다.
-
-| 제공 항목 | 지원 환경 | 기본 통합 | 선택 사항 |
-| --- | --- | --- | --- |
-| Configuration Manager | Python 3.10+, Pydantic 2.12 이상 3 미만 | wheel 설치 | 소스 복사 |
+[Registry](registry.yaml)에서 제공 중인 Component와 버전을 찾는다. 예를 들어 Configuration Manager를 사용할 때는 [component.yaml](components/core/configuration/component.yaml) → [Component README](components/core/configuration/README.md) → [실행 예제](components/core/configuration/examples/basic.py) 순으로 지원 환경, 설치 방법과 동작을 확인한다.
 
 [외부 프로젝트 통합 가이드](docs/usage/INTEGRATION_GUIDE.md)에서 설치, 검증, 이전 버전 복원과 업데이트 절차를 확인할 수 있다. [소비자 예제](examples/configuration_consumer/main.py)는 호스트가 설정 모델을 정의하는 작은 프로그램이다.
 
 ## Development · 저장소 개발하기
 
-[개발 규칙](AGENTS.md)과 [후속 작업 계약](docs/development/DEVELOPMENT_PLAN.md)을 먼저 확인한다. 병렬 개발의 공통 기준은 로컬 태그 `foundation-refinement-v1`이다. 모든 담당자가 같은 커밋에서 별도 worktree로 시작한다.
+**Foundation(MVP)은 완료됐다.** `foundation-v1`은 다음 기반을 갖춘 시점의 Git 태그다.
+
+- 저장소 아키텍처, Component 명세와 Metadata 스키마, Registry, 템플릿
+- 패키징, 의존성 관리, 독립적인 버전 관리와 이전 버전 재현 절차
+- 자동 검증과 이식성 검사, Configuration Manager 참조 구현
+- 외부 프로젝트 통합 가이드와 독립·병렬 개발 규칙
+
+### 작업 유형
+
+필요에 따라 아래 작업을 독립적으로 선택한다. 개발 순서나 필수 Component 수는 정해 두지 않는다.
+
+| 작업 유형 | 목적 |
+| --- | --- |
+| Component Development | 새로운 재사용 기능을 독립 Component로 제공한다. |
+| Component Enhancement | 기존 Component의 기능, 품질 또는 호환성을 개선한다. |
+| Foundation Enhancement | 공통 규격, 도구 또는 관리 절차를 개선한다. |
+| Agent Integration | 외부 프로젝트의 Agent가 Component를 탐색·선택·통합·검증하는 과정을 개선한다. |
+
+한 작업에서 하나 또는 여러 Component를 다룰 수 있다. 작업의 규모와 의존 관계에 따라 단일 Agent 또는 여러 Agent가 참여한다. 요구사항과 수용 기준은 해당 Task 또는 Mission에서 정하고 [개발 규칙](AGENTS.md)에 따라 진행한다.
+
+### 개발 자료
 
 | 위치 | 용도 |
 | --- | --- |
@@ -25,7 +38,7 @@ software development across multiple independent projects.
 | [docs/development/COMPONENT_SPEC.md](docs/development/COMPONENT_SPEC.md) · [공통 스키마](schemas/catalog.schema.json) | 언어 독립적인 Metadata, Registry, 배포 이력 규칙 |
 | [docs/development/VALIDATION.md](docs/development/VALIDATION.md) | 개별·전체 검증, 지원 범위와 실패 처리 |
 | [templates/component/](templates/component/) | 새 Component의 출발점 |
-| [components/](components/) | core, services, frontend의 독립 구현과 테스트 |
+| [components/](components/) | 각 Component의 실제 명세, 구현, 사용법, 테스트와 배포 이력 |
 | [scripts/](scripts/) · [tests/](tests/) | 공통 검사와 저장소 계약 테스트 |
 
 ### 검증
@@ -46,4 +59,4 @@ python -m ruff format --check .
 
 Docker Engine을 사용할 수 있으면 같은 환경에서 `python examples/configuration_consumer/verify_docker.py`로 [소비자 이미지](examples/configuration_consumer/Dockerfile)까지 검증한다. 이 검사는 위 명령과 별도로 실행한다.
 
-현재 공통 버전 검사는 등록된 단일 항목을 대상으로 한다. 여러 실제 Component를 쓰는 CLI·Backend API·Full-stack Web 검증은 [후속 수용 기준](docs/development/DEVELOPMENT_PLAN.md)에 있다.
+현재 자동 실행 검증은 Python을 지원한다. TypeScript·React는 Metadata 검사만 지원한다. 여러 실제 Component의 조합과 외부 서비스 연동 등 미검증 범위는 [검증 기록](docs/development/VALIDATION.md)에서 확인할 수 있다.
