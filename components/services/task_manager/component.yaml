@@ -1,0 +1,83 @@
+schema_version: 1
+id: task_manager
+name: Local Task Manager
+version: "0.1.0"
+category: services
+summary: 단일 asyncio 루프에서 동시 실행 수를 제한하고 작업 조회, 협력적 취소와 재시도를 제공한다.
+tags: [asyncio, tasks, concurrency, cancellation, retry]
+languages: [Python]
+frameworks: []
+features:
+  - 등록 즉시 ID를 발급하고 실행 슬롯이 생기면 팩토리를 호출한다.
+  - 불변 스냅샷으로 진행률과 결과, 공개 오류 코드, 취소 요청 여부를 조회한다.
+  - 실패 또는 취소 후 같은 팩토리를 새 ID로 다시 예약한다.
+runtime:
+  python: ">=3.10"
+requirements:
+  - 호스트가 단일 asyncio 이벤트 루프와 동기 진행률 콜백을 받는 비동기 팩토리를 제공한다.
+  - 표준 라이브러리만 사용한다. OS·CPU 추가 제약, 시스템 서비스, 드라이버, 쓰기 권한이나 관리자 권한은 필요 없다.
+dependencies:
+  external: []
+  components: []
+public_api:
+  - name: shared_task_manager.LocalTaskManager
+    signature: "LocalTaskManager(max_concurrency: int)"
+    description: |
+      양의 int가 아니면 ValueError. 첫 메서드 호출부터 같은 실행 중인 루프를 사용한다.
+      submit(factory: Callable[[Callable[[int], None]], Awaitable[object]]) -> str
+      새 작업 ID를 반환한다. 호출 불가능한 인자는 TypeError. 진행률은 0~100 사이 감소하지 않는 int다.
+      get(id: str) -> Snapshot
+      결과를 깊은 복사로 분리한다. get, cancel, retry에서 없는 ID는 KeyError다.
+      cancel(id: str) -> bool
+      최초 요청만 True다. 대기는 즉시 취소하고 실행 중에는 협력적 취소를 요청한다.
+      retry(id: str) -> str
+      실패·취소 상태에서 새 ID로 등록한다. 다른 상태는 ValueError다.
+      async close() -> None
+      등록과 재시도를 막고 취소 요청 후 정리를 기다린다. 재호출할 수 있다.
+      루프 위반, 닫힌 뒤의 등록·재시도와 작업 자신의 종료 대기는 RuntimeError다.
+  - name: shared_task_manager.Snapshot
+    signature: >-
+      Snapshot(id: str, status: Literal["queued", "running", "succeeded", "failed", "cancelled"],
+      progress: int = 0, result: object = None, error_code: Literal["task_failed"] | None = None,
+      cancel_requested: bool = False)
+    description: |
+      성공 시 진행률 100과 반환값, 실패 시 task_failed를 담는다. 취소 요청과 최종 상태는 별개다.
+      실제 asyncio 작업이 취소로 종료되면 결과 없이 마지막 진행률을 유지한다.
+      예외 그룹도 실패로 처리하며 KeyboardInterrupt와 SystemExit의 asyncio 전파는 차단하지 않는다.
+integration:
+  default: package
+  package:
+    name: shared-components-task-manager
+    manifest: pyproject.toml
+    install: python -m pip install .
+  source_copy:
+    include: [src/shared_task_manager]
+    install: src/shared_task_manager 전체를 py.typed와 함께 호스트의 Python import 경로에 복사한다. 추가 설치는 없다.
+usage: |
+  import asyncio
+  from shared_task_manager import LocalTaskManager
+
+  async def main():
+      manager = LocalTaskManager(max_concurrency=1)
+      try:
+          key = manager.submit(lambda report: asyncio.sleep(0, result=42))
+          while manager.get(key).status in ("queued", "running"):
+              await asyncio.sleep(0)
+          assert manager.get(key).result == 42
+      finally:
+          await manager.close()
+
+  asyncio.run(main())
+verification: |
+  python -m pip install . -r tests/requirements.txt
+  python -m pytest -q tests
+  python examples/basic.py
+paths:
+  readme: README.md
+  source: src
+  example: examples/basic.py
+  tests: tests
+limitations:
+  - 인스턴스 메모리에만 저장하며 프로세스·컨테이너 재시작 시 모든 작업과 상태가 소실된다.
+  - 분산 실행, 영속화, 강제 중단과 자동 만료를 제공하지 않는다. 호스트가 작업 수와 종료 유예 시간, 외부 부작용을 관리한다.
+  - 신뢰할 수 있는 팩토리와 깊은 복사가 가능한 작은 결과를 전제로 한다.

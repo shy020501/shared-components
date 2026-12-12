@@ -1,0 +1,25 @@
+[build-system]
+requires = ["hatchling>=1.26,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "shared-components-task-manager"
+version = "0.1.0"
+description = "Run local asyncio jobs with bounded concurrency and cooperative cancellation."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/shared_task_manager"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "/component.yaml",
+    "/RELEASES.md",
+    "/src/**/*.py",
+    "/src/**/py.typed",
+    "/examples/*.py",
+    "/tests/*.py",
+    "/tests/requirements.txt",
+]
