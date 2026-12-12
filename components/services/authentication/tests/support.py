@@ -6,6 +6,17 @@ from math import ceil
 from shared_authentication import Attempt
 
 
+class PrivateFields(dict):
+    # Pytest displays fixture and helper arguments on failures even without --showlocals.
+    def __repr__(self):
+        return "<private fields>"
+
+
+class PrivateToken(str):
+    def __repr__(self):
+        return "<private token>"
+
+
 class Window:
     """Host fixture, serialized for one event loop only."""
 

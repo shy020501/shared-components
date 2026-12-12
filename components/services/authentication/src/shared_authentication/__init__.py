@@ -6,6 +6,7 @@ from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from ipaddress import ip_address
+from string import ascii_lowercase, ascii_uppercase
 from typing import Protocol, TypeVar
 from urllib.parse import urlsplit
 
@@ -24,6 +25,7 @@ __all__ = ["Attempt", "Auth", "Limiter", "User", "create_auth", "metadata"]
 
 metadata = Base.metadata
 _Result = TypeVar("_Result")
+_ASCII_LOWER = str.maketrans(ascii_uppercase, ascii_lowercase)
 
 
 @dataclass(frozen=True)
@@ -69,7 +71,10 @@ async def _credentials(request: Request) -> tuple[str, str]:
         raise error(415)
     try:
         data = _Credentials.model_validate_json(await request.body())
-        email = validate_email(data.email.strip(), check_deliverability=False).normalized.casefold()
+        address = validate_email(data.email.strip(), check_deliverability=False)
+        # Keep the library's IDNA identity. Unicode casefold would merge distinct domains.
+        local = address.local_part.translate(_ASCII_LOWER)
+        email = f"{local}@{address.ascii_domain}"
         if len(email) > 254:
             raise ValueError
         return email, _password(data.password.get_secret_value())
@@ -219,13 +224,15 @@ class Auth:
         hashed = await self._hash(password)
         async with self._store() as store:
             await self._verified(request, store)
+            store.db.add(Account(email=email, hashed_password=hashed))
             try:
-                async with store.db.begin_nested():
-                    store.db.add(Account(email=email, hashed_password=hashed))
-                    await store.db.flush()
+                # A first SAVEPOINT can commit independently in SQLite legacy mode.
+                await store.db.flush()
             except IntegrityError:
-                if await store.db.scalar(select(Account.id).filter_by(email=email)) is None:
-                    raise
+                await store.db.rollback()
+                async with self._store() as check:
+                    if await check.db.scalar(select(Account.id).filter_by(email=email)) is None:
+                        raise error(503) from None
         return _json({"accepted": True}, 202)
 
     async def _authenticate(

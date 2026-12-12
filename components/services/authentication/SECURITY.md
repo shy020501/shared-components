@@ -8,8 +8,14 @@
 
 호스트는 배포 전 런타임과 전이 의존성을 잠그고 각 프로젝트 공지를 재확인한다. 보안 지원 중단 또는 미해결 취약점이 있으면 배포를 보류하고 수정판 또는 대체 라이브러리를 검증한다.
 
+## 계정과 트랜잭션 경계
+
+- [email-validator의 ascii_domain](https://pypi.org/project/email-validator/2.3.0/#return-value)으로 IDNA 도메인을 보존한다. [유니코드 매핑 차이](https://unicode.org/reports/tr46/#Deviations)로 인한 충돌을 막기 위해 주소 전체에 casefold를 적용하지 않는다.
+- [SQLite 드라이버의 기존 트랜잭션 모드](https://docs.sqlalchemy.org/en/20/dialects/sqlite.html#legacy-transaction-mode-with-the-sqlite3-driver)에서 첫 SAVEPOINT가 독립 커밋되지 않도록 가입에 중첩 트랜잭션을 쓰지 않는다.
+
 ## 브라우저와 작업 취소 경계
 
+- [쿠키 포트 공유](https://www.rfc-editor.org/rfc/rfc6265.html#section-8.5)를 고려해 호스트 이름 단위로 신뢰 경계를 정한다.
 - [쿠키 저장 규칙](https://datatracker.ietf.org/doc/html/draft-ietf-httpbis-rfc6265bis#section-5.7)에 따라 교차 사이트 최상위 탐색에서 기존 Strict 쿠키가 전송되지 않아도 새 쿠키가 저장될 수 있다. 사전 세션 발급 전에 [Sec-Fetch-Site](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Sec-Fetch-Site)와 Origin을 검사해 이 경로의 세션 교체를 막는다.
 - [이미 실행 중인 작업](https://docs.python.org/3/library/concurrent.futures.html#concurrent.futures.Future.cancel)은 요청 취소로 중단되지 않는다. [asyncio.shield](https://docs.python.org/3/library/asyncio-task.html#shielding-from-cancellation)로 해시 작업의 Future를 보호하고 완료 콜백이 실행 자리를 반환한다. 취소된 요청의 작업에서 발생한 예외도 회수한다.
 

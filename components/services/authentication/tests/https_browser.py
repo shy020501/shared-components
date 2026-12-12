@@ -19,7 +19,7 @@ from playwright.async_api import async_playwright
 from shared_authentication import create_auth, metadata
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from .support import Window
+from .support import PrivateFields, PrivateToken, Window
 
 
 @asynccontextmanager
@@ -81,14 +81,14 @@ async def call(page, path, status, token=None, data=None):
 
 
 async def csrf(page):
-    return (await call(page, "csrf", 200))["csrf_token"]
+    return PrivateToken((await call(page, "csrf", 200))["csrf_token"])
 
 
 async def cookie(page):
     cookies = await page.context.cookies()
     if len(cookies) != 1:
         pytest.fail("unexpected number of cookies", pytrace=False)
-    value = cookies[0]
+    value = PrivateFields(cookies[0])
     assert value["name"] == "__Host-session"
     assert value["httpOnly"] and value["secure"] and value["sameSite"] == "Strict"
     assert value["domain"] == "127.0.0.1" and value["path"] == "/"
@@ -101,7 +101,7 @@ async def exercise(browser, origin, wrong, auth, clock):
     other = await browser.new_page()
     await page.goto(origin)
     await other.goto(origin)
-    credentials = {"email": "user@example.org", "password": secrets.token_urlsafe()}
+    credentials = PrivateFields(email="user@example.org", password=secrets.token_urlsafe())
     pre = await csrf(page)
     before = await cookie(page)
     foreign = await csrf(other)
