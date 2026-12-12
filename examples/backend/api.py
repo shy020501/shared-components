@@ -84,6 +84,13 @@ async def serve(backend: Backend):
             raise web.HTTPNotFound() from None
         return web.json_response({"status": view.status, "progress": view.progress})
 
+    async def forget(request):
+        try:
+            forgotten = backend.tasks.forget(request.match_info["task"])
+        except KeyError:
+            raise web.HTTPNotFound() from None
+        return web.json_response({"forgotten": forgotten})
+
     async def download(request):
         row = await backend.result(request.match_info["request"])
         if not row:
@@ -107,6 +114,7 @@ async def serve(backend: Backend):
     app.router.add_get(path, download, allow_head=False)
     app.router.add_get("/tasks/{task}", inspect_task, allow_head=False)
     app.router.add_delete("/tasks/{task}", inspect_task)
+    app.router.add_delete("/tasks/{task}/record", forget)
     runner = web.AppRunner(app, access_log=None, auto_decompress=False)
     await runner.setup()
     try:

@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from backend import Backend, open_backend
 from boundaries import cancelled_shutdown, encoding, error_boundary, http_shutdown
-from checks import audit, check_result, client, put, wait
+from checks import audit, check_result, client, forget, put, wait
 from sqlalchemy import text
 
 
@@ -78,10 +78,19 @@ async def failures(db, root, expected):
         await asyncio.wait_for(backend.entered.wait(), 10)
         await check_result(http, "cancel", None)
         queued = await put(http, "queued")
+        for target, status in ((queued, "queued"), (task, "running")):
+            async with http.delete(f"/tasks/{target}/record") as response:
+                assert response.status == 200 and await response.json() == {"forgotten": False}
+            async with http.get(f"/tasks/{target}") as response:
+                assert await response.json() == {
+                    "status": status,
+                    "progress": 0 if target == queued else 80,
+                }
         for target in (queued, task):
             async with http.delete(f"/tasks/{target}") as response:
                 assert (await response.json())["accepted"]
             await wait(http, target, "cancelled")
+            await forget(http, target)
         assert await backend.lookup("queued") is None
         assert (await backend.lookup("cancel")).state == "failed"
         assert not list(backend.scratch.iterdir())
@@ -105,9 +114,11 @@ async def failures(db, root, expected):
                 assert backend.cancel(task)
                 await check_result(http, "worker", None)
                 assert backend.tasks.get(task).status == "running"
+                assert not backend.tasks.forget(task)
             finally:
                 resume.set()
             await wait(http, task, "cancelled")
+            await forget(http, task)
         await retry("worker")
 
         backend.fault = "rollback"
