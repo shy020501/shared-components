@@ -26,4 +26,4 @@ dependencies = [
 packages = ["src/shared_authentication"]
 
 [tool.hatch.build.targets.sdist]
-include = ["/component.yaml", "/SECURITY.md", "/src", "/examples", "/tests"]
+include = ["/component.yaml", "/SECURITY.md", "/src", "/examples", "/tests/*.py"]

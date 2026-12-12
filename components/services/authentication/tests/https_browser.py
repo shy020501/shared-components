@@ -24,7 +24,7 @@ from .support import Window
 
 @asynccontextmanager
 async def serve(app, listeners, tmp_path):
-    cert = trustme.CA().issue_cert("127.0.0.1")
+    cert = trustme.CA().issue_cert("127.0.0.1", "localhost")
     leaf = x509.load_pem_x509_certificate(cert.cert_chain_pems[0].bytes())
     key = leaf.public_key().public_bytes(Encoding.DER, PublicFormat.SubjectPublicKeyInfo)
     pin = base64.b64encode(hashlib.sha256(key).digest()).decode("ascii")
@@ -73,8 +73,10 @@ async def call(page, path, status, token=None, data=None):
     }""",
         [path, token, data],
     )
-    assert result[0] == status
-    assert result[1] == "no-store"
+    if result[0] != status:
+        pytest.fail(f"{path} returned {result[0]} instead of {status}", pytrace=False)
+    if result[1] != "no-store":
+        pytest.fail(f"{path} must disable caching", pytrace=False)
     return result[2]
 
 
@@ -84,7 +86,8 @@ async def csrf(page):
 
 async def cookie(page):
     cookies = await page.context.cookies()
-    assert len(cookies) == 1
+    if len(cookies) != 1:
+        pytest.fail("unexpected number of cookies", pytrace=False)
     value = cookies[0]
     assert value["name"] == "__Host-session"
     assert value["httpOnly"] and value["secure"] and value["sameSite"] == "Strict"
@@ -115,16 +118,34 @@ async def exercise(browser, origin, wrong, auth, clock):
     await call(page, "register", 202, pre, credentials)
     await call(page, "register", 202, pre, credentials)
     user = await call(page, "login", 200, pre, credentials)
-    assert user == {"id": 1, "email": "user@example.org"}
+    if user != {"id": 1, "email": "user@example.org"}:
+        pytest.fail("unexpected login response", pytrace=False)
     first = await cookie(page)
-    assert before["value"] != first["value"]
+    if before["value"] == first["value"]:
+        pytest.fail("login did not rotate session", pytrace=False)
     await call(page, "logout", 403, pre)
     current = await csrf(page)
     await call(page, "login", 200, current, credentials)
     second = await cookie(page)
-    assert first["value"] != second["value"]
+    if first["value"] == second["value"]:
+        pytest.fail("reauthentication did not rotate session", pytrace=False)
     await call(page, "logout", 403, current)
-    assert await call(page, "me", 200) == user
+    if await call(page, "me", 200) != user:
+        pytest.fail("unexpected user response", pytrace=False)
+
+    # A top-level navigation from another site omits the existing Strict cookie.
+    await page.goto(wrong.replace("127.0.0.1", "localhost"))
+    async with page.expect_navigation() as navigation:
+        await page.evaluate("(url) => location.assign(url)", origin + "/auth/csrf")
+    response = await navigation.value
+    assert response.status == 403
+    assert await response.request.header_value("sec-fetch-site") == "cross-site"
+    if await response.header_value("set-cookie"):
+        pytest.fail("cross-site navigation issued a cookie", pytrace=False)
+    await page.goto(origin)
+    if (await cookie(page))["value"] != second["value"]:
+        pytest.fail("cross-site navigation replaced an authenticated session", pytrace=False)
+    await call(page, "me", 200)
     replay = await browser.new_page()
     await replay.goto(origin)
     for old, token in [(before, pre), (first, current)]:
@@ -133,7 +154,8 @@ async def exercise(browser, origin, wrong, auth, clock):
         await call(replay, "login", 403, token, credentials)
     await call(other, "login", 200, foreign, credentials)
     await call(page, "logout", 204, await csrf(page))
-    assert not await page.context.cookies()
+    if await page.context.cookies():
+        pytest.fail("logout did not delete cookie", pytrace=False)
     await replay.context.add_cookies([second])
     await call(replay, "me", 401)
     await call(other, "me", 200)

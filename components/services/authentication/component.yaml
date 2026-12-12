@@ -14,6 +14,7 @@ features:
 runtime:
   python: ">=3.11"
 requirements:
+  - GET /auth/csrf에는 Sec-Fetch-Site same-origin 또는 정확한 Origin이 필요하며 두 헤더 모두 있으면 각각 일치해야 한다.
   - 동일 출처 HTTPS와 신뢰할 클라이언트 IP, 본문 크기 제한 및 민감값 로그 차단이 필요하다.
   - 호스트가 SQLAlchemy 비동기 세션 팩토리와 원자적 공유 로그인 제한기를 제공한다.
   - OS·CPU에 맞는 greenlet, argon2-cffi, pydantic-core 및 DB 드라이버가 필요하다.
@@ -58,7 +59,7 @@ public_api:
     description: 읽기 전용 공개 사용자다.
   - name: shared_authentication.metadata
     signature: "metadata: sqlalchemy.MetaData"
-    description: 호스트가 마이그레이션에 사용하는 계정과 세션 테이블 정의다.
+    description: 호스트가 마이그레이션에 사용하는 계정과 세션 테이블 정의다. auth_accounts.credential_version은 명시적 자격 변경과 재해시를 구분한다.
   - name: shared_authentication.Limiter
     signature: >-
       Limiter.attempt(identifier: str, ip: str, *, window_seconds: int,

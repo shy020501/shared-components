@@ -78,6 +78,8 @@ def application(sessions: async_sessionmaker[AsyncSession], origin: str, limiter
 
 가입·로그인은 application/json 객체로 문자열 email과 password만 받는다. 이메일은 앞뒤 공백 제거 후 email-validator로 정규화하고 전체에 casefold를 적용한다. DNS나 소유권은 확인하지 않는다. 비밀번호는 공백을 유지한 8~1024자다. 로그인 성공 시 해시 매개변수가 변경되었으면 다시 해시한다.
 
+GET /auth/csrf는 `Sec-Fetch-Site: same-origin` 또는 설정과 일치하는 `Origin`이 필요하다. 둘 다 있으면 각각 일치해야 한다. 둘 다 없거나 어느 한쪽이 중복·불일치하면 세션을 조회하거나 쿠키를 발급하기 전에 403을 반환한다. 동일 출처 브라우저 fetch에서는 브라우저가 전송하는 Fetch Metadata를 프록시가 보존해야 한다. 비브라우저 클라이언트는 이 GET에도 정확한 Origin을 보낸다.
+
 모든 POST에는 설정한 Origin과 현재 세션의 X-CSRF-Token이 각각 한 번 필요하다. 브라우저는 Origin을 자동으로 보낸다. 로그인 직후 토큰을 다시 얻는다. 예시는 입력 폼에서 전달된 값을 사용한다.
 
 ```js
@@ -119,13 +121,23 @@ async function login(email, password) {
 
 - `shared_authentication.metadata`는 SQLAlchemy MetaData다. 호스트가 마이그레이션으로 auth_accounts와 auth_sessions를 먼저 준비한다. 빈 시험 DB에서는 `async with engine.begin() as conn:` 안에서 `await conn.run_sync(metadata.create_all)`을 사용할 수 있다. 세션은 식별자 SHA-256 조회 키, user_id(사전 세션은 0), UTC 발급·최근 활동 시각, 폐기 여부, CSRF 키와 토큰을 보관한다. 호스트가 만료·폐기 행을 주기적으로 삭제한다. 모든 워커의 시계와 정책을 일치시킨다.
 - 실제 검증은 SQLite와 aiosqlite다. 별도 DB 사용 시 호환 비동기 드라이버, 트랜잭션·유일성·조건부 갱신 행 수를 검증한다. DB와 공유 제한 기록은 재시작해도 보존한다. 서버의 메모리 SQLite는 예제 전용이다. non-root 계정에는 테이블 읽기·쓰기 권한, 파일 DB에는 전용 영속 볼륨과 디렉터리 쓰기 권한이 필요하다.
-- 이미지에 대상 OS·CPU·Python에 맞는 greenlet, argon2-cffi, pydantic-core와 드라이버 wheel을 설치한다. 동시 해시 작업은 Auth당 두 개까지 수행하므로 해시 메모리만 약 128 MiB의 여유가 필요하다. 프록시에서 요청 본문·헤더 크기와 가입·세션 발급 빈도를 제한한다.
+- 이미지에 대상 OS·CPU·Python에 맞는 greenlet, argon2-cffi, pydantic-core와 드라이버 wheel을 설치한다. 요청을 취소해도 이미 시작된 해시·검증·재해시 작업이 종료될 때까지 실행 자리를 유지한다. 동시 작업은 Auth당 두 개까지 수행하므로 해시 메모리만 약 128 MiB의 여유가 필요하다. 프록시에서 요청 본문·헤더 크기와 가입·세션 발급 빈도를 제한한다.
 - TLS 종료, Host 검증, 허용 프록시 제한, 안전한 DB 접속 정보 주입과 XSS 방지는 호스트가 맡는다. 엔진은 `echo=False, hide_parameters=True`로 설정한다. 디버그 화면, SQL·본문·헤더·쿠키·예외 지역 변수 로깅과 추적 도구의 민감 정보 수집을 차단한다. 비밀번호, 해시, 세션과 CSRF 값은 URL, Web Storage, 로그, 이미지나 빌드 인자에 남기지 않는다.
 - 교차 출처, OAuth, Bearer, 이메일 인증, 계정 복구, 역할 및 접근 권한 관리는 제공하지 않는다. 외부 DB·분산 제한기와 다른 브라우저의 운영 적합성은 별도 확인이 필요하다.
 
+### 최초 검토 후보에서 이전
+
+새 DB에는 현재 metadata를 사용한다. 최초 검토 후보(`5717713`)로 테이블을 이미 생성했다면 `create_all`만으로 기존 열이 변경되지 않는다. 호스트가 트래픽을 중지하고 계정·세션을 백업한 뒤 아래 SQLite 변경을 한 번 적용한다. 다른 DB는 같은 의미의 마이그레이션을 준비한다. 혼합 버전 워커를 실행하지 않는다.
+
+```sql
+ALTER TABLE auth_accounts ADD COLUMN credential_version INTEGER NOT NULL DEFAULT 0;
+```
+
+기존 행의 초깃값 0과 계정·세션 개수를 확인한 뒤 모든 워커를 함께 교체한다. 비밀번호 변경과 비활성화는 이 값을 증가시켜 진행 중인 이전 로그인도 무효화한다. 로그인에 따른 해시 비용 갱신은 값을 유지하므로 독립 세션에서 동시에 재해시할 수 있다. 이전 실패 시 서비스를 중지한 상태에서 스키마와 백업을 대조한다. 이전 스키마용 호스트는 기본값이 있는 추가 열을 그대로 둘 수 있다. 롤백 시 모든 세션을 폐기하고 변경 후 계정 정보를 보존한다. 보안 수정 전 검토 후보를 운영에 재배포하지 않는다.
+
 ## 검증
 
-새 가상환경에서 기본 시험과 예제를 실행한다. HTTPS 시험은 별도 명령으로 실행하며 Chromium과 해당 OS용 브라우저 시스템 라이브러리가 필요하다. 임시 인증서의 공개 키만 신뢰하고 루프백의 동적 포트 두 개로 Origin을 구분한다.
+새 가상환경에서 기본 시험과 예제를 실행한다. HTTPS 시험은 별도 명령으로 실행하며 Chromium과 해당 OS용 브라우저 시스템 라이브러리가 필요하다. 임시 인증서의 공개 키만 신뢰하고 루프백의 동적 포트 두 개로 Origin을 구분한다. localhost와 127.0.0.1을 사용해 교차 사이트 최상위 탐색도 검사한다. 소스 배포본에는 테스트 의존성 파일이 없으므로 해당 버전의 Git 원본에서 tests/requirements.txt를 별도로 확보한다.
 
 ```sh
 python -m pip install . 'pytest>=8,<10' -r tests/requirements.txt

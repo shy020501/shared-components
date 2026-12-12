@@ -8,6 +8,11 @@
 
 호스트는 배포 전 런타임과 전이 의존성을 잠그고 각 프로젝트 공지를 재확인한다. 보안 지원 중단 또는 미해결 취약점이 있으면 배포를 보류하고 수정판 또는 대체 라이브러리를 검증한다.
 
+## 브라우저와 작업 취소 경계
+
+- [쿠키 저장 규칙](https://datatracker.ietf.org/doc/html/draft-ietf-httpbis-rfc6265bis#section-5.7)에 따라 교차 사이트 최상위 탐색에서 기존 Strict 쿠키가 전송되지 않아도 새 쿠키가 저장될 수 있다. 사전 세션 발급 전에 [Sec-Fetch-Site](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Sec-Fetch-Site)와 Origin을 검사해 이 경로의 세션 교체를 막는다.
+- [이미 실행 중인 작업](https://docs.python.org/3/library/concurrent.futures.html#concurrent.futures.Future.cancel)은 요청 취소로 중단되지 않는다. [asyncio.shield](https://docs.python.org/3/library/asyncio-task.html#shielding-from-cancellation)로 해시 작업의 Future를 보호하고 완료 콜백이 실행 자리를 반환한다. 취소된 요청의 작업에서 발생한 예외도 회수한다.
+
 ## 검증한 환경
 
 Ubuntu 22.04 x86-64, CPython 3.11.18에서 FastAPI 0.168.0, Starlette 1.10.0, FastAPI Users 15.0.5, FastAPI CSRF Protect 1.0.7, ItsDangerous 2.2.0, pwdlib 0.3.0, argon2-cffi 25.1.0, SQLAlchemy 2.0.59, greenlet 3.5.6, aiosqlite 0.22.1, email-validator 2.3.0, Pydantic 2.14.4를 사용했다. 이 환경에서 임의 비밀번호로 해시와 검증을 각각 5회 순차 실행한 중앙값은 113.09 ms와 90.35 ms였다. 운영 처리량 보장은 아니다.

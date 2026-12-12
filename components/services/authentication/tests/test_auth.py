@@ -1,5 +1,6 @@
 import asyncio
 import secrets
+import threading
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 
@@ -53,16 +54,27 @@ async def browser(host):
         yield http
 
 
+class _Credentials(dict):
+    # Pytest displays fixture arguments on failures even without --showlocals.
+    def __repr__(self):
+        return "<test credentials>"
+
+
 @pytest.fixture
 def data():
-    return {"email": "Login@Example.org", "password": secrets.token_urlsafe()}
+    return _Credentials(email="Login@Example.org", password=secrets.token_urlsafe())
+
+
+def no_cookie(response):
+    if "set-cookie" in response.headers:
+        pytest.fail("unexpected session cookie", pytrace=False)
 
 
 async def csrf(http):
-    response = await http.get("/auth/csrf")
+    response = await http.get("/auth/csrf", headers={"Origin": ORIGIN})
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-store"
-    return {"Origin": ORIGIN, "X-CSRF-Token": response.json()["csrf_token"]}
+    return _Credentials({"Origin": ORIGIN, "X-CSRF-Token": response.json()["csrf_token"]})
 
 
 async def login(http, data, register=True):
@@ -71,7 +83,8 @@ async def login(http, data, register=True):
         assert (await http.post("/auth/register", headers=headers, json=data)).status_code == 202
     result = await http.post("/auth/login", headers=headers, json=data)
     assert result.status_code == 200
-    assert result.json() == {"id": 1, "email": "login@example.org"}
+    if result.json() != {"id": 1, "email": "login@example.org"}:
+        pytest.fail("unexpected public user fields", pytrace=False)
     return await csrf(http)
 
 
@@ -111,12 +124,15 @@ async def test_registration_and_rehash(host, browser, data, caplog):
         json={"email": " login@example.org ", "password": secrets.token_urlsafe()},
     )
     assert first.status_code == duplicate.status_code == 202
-    assert first.json() == duplicate.json() == {"accepted": True}
+    if not first.json() == duplicate.json() == {"accepted": True}:
+        pytest.fail("unexpected registration response", pytrace=False)
     assert (await browser.get("/auth/me")).status_code == 401
     async with sessions.begin() as db:
         hashed = (await db.scalars(select(ACCOUNTS.c.hashed_password))).one()
-        assert hashed.startswith("$argon2id$v=19$m=65536,t=3,p=2$")
-        assert PasswordHasher().verify(hashed, data["password"])
+        if not hashed.startswith("$argon2id$v=19$m=65536,t=3,p=2$"):
+            pytest.fail("unexpected registration hash parameters", pytrace=False)
+        if not PasswordHasher().verify(hashed, data["password"]):
+            pytest.fail("password did not verify", pytrace=False)
         legacy = PasswordHasher(time_cost=2, parallelism=2).hash(data["password"])
         await db.execute(update(ACCOUNTS).values(hashed_password=legacy))
     responses = [first, duplicate]
@@ -151,14 +167,17 @@ async def test_registration_and_rehash(host, browser, data, caplog):
         "/auth/login", headers=headers, json={**data, "email": "new@example.org"}
     )
     assert failed.status_code == unknown.status_code == 401
-    assert failed.content == unknown.content
+    if failed.content != unknown.content:
+        pytest.fail("authentication failure responses differ", pytrace=False)
     responses.extend([failed, unknown])
     old = browser.cookies[COOKIE]
     await login(browser, data, False)
     async with sessions() as db:
         upgraded = await db.scalar(select(ACCOUNTS.c.hashed_password))
-        assert upgraded.startswith("$argon2id$v=19$m=65536,t=3,p=2$")
-        assert PasswordHasher().verify(upgraded, data["password"])
+        if not upgraded.startswith("$argon2id$v=19$m=65536,t=3,p=2$"):
+            pytest.fail("unexpected rehash parameters", pytrace=False)
+        if not PasswordHasher().verify(upgraded, data["password"]):
+            pytest.fail("password did not verify", pytrace=False)
         rows = (await db.execute(select(SESSIONS))).all()
         assert all(old not in str(r) and browser.cookies[COOKIE] not in str(r) for r in rows)
     observed = caplog.text + "".join(r.text + str(r.headers) for r in responses)
@@ -200,16 +219,21 @@ async def test_rotation_and_replay(host, browser, data):
     first = browser.cookies[COOKIE]
     current = await login(browser, data)
     second = browser.cookies[COOKIE]
-    assert first != second and current != pre
+    if first == second or current == pre:
+        pytest.fail("login did not rotate session and CSRF", pytrace=False)
     fresh = await login(browser, data, False)
     third = browser.cookies[COOKIE]
-    assert second != third and fresh != current
+    if second == third or fresh == current:
+        pytest.fail("reauthentication did not rotate session and CSRF", pytrace=False)
     for invalid in [pre, current]:
         assert (await browser.post("/auth/logout", headers=invalid)).status_code == 403
     assert (await browser.get("/auth/me")).status_code == 200
     out = await browser.post("/auth/logout", headers=fresh)
-    assert out.status_code == 204 and not out.content
-    assert COOKIE not in browser.cookies
+    assert out.status_code == 204
+    if out.content:
+        pytest.fail("unexpected logout body", pytrace=False)
+    if COOKIE in browser.cookies:
+        pytest.fail("logout did not clear the session cookie", pytrace=False)
     for token, headers in [(first, pre), (second, current), (third, fresh)]:
         async with client(host[0]) as other:
             other.cookies.set(COOKIE, token)
@@ -237,7 +261,9 @@ async def test_concurrent_sessions(host, browser, data):
         for http in (browser, other):
             assert (await http.get("/auth/me")).status_code == 401
         denied = await browser.post("/auth/login", headers=await csrf(browser), json=new)
-        assert denied.status_code == 401 and denied.content == rejected.content
+        assert denied.status_code == 401
+        if denied.content != rejected.content:
+            pytest.fail("disabled account response differs", pytrace=False)
         with pytest.raises(LookupError):
             await auth.deactivate(10)
         with pytest.raises(ValueError):
@@ -334,14 +360,15 @@ async def test_fail_closed(host, browser, data, phase):
     await browser.post("/auth/register", headers=headers, json=data)
     host[3].outage = phase
     result = await browser.post("/auth/login", headers=headers, json=data)
-    assert result.status_code == 503 and "set-cookie" not in result.headers
+    assert result.status_code == 503
+    no_cookie(result)
     assert (await browser.get("/auth/me")).status_code == 401
 
 
 async def test_database_failure(host, browser):
     async with host[2].begin() as db:
         await db.run_sync(lambda s: metadata.drop_all(s.connection()))
-    assert (await browser.get("/auth/csrf")).status_code == 503
+    assert (await browser.get("/auth/csrf", headers={"Origin": ORIGIN})).status_code == 503
     with pytest.raises(HTTPException) as failure:
         await host[1].deactivate(1)
     assert failure.value.status_code == 503
@@ -354,15 +381,17 @@ async def test_verified_account_limit_and_release(host, browser, data):
     for _ in range(5):
         assert (await browser.post("/auth/login", headers=headers, json=bad)).status_code == 401
     blocked = await browser.post("/auth/login", headers=headers, json=data)
-    assert blocked.status_code == 429 and "set-cookie" not in blocked.headers
+    assert blocked.status_code == 429
+    no_cookie(blocked)
     host[3].now = 600
     await login(browser, data, False)
 
 
 async def test_cookie_scope_and_tampered_signature(host, browser, data):
-    response = await browser.get("/auth/csrf")
+    response = await browser.get("/auth/csrf", headers={"Origin": ORIGIN})
     attrs = {item.strip().lower() for item in response.headers["set-cookie"].split(";")[1:]}
-    assert attrs == {"path=/", "secure", "httponly", "samesite=strict"}
+    if attrs != {"path=/", "secure", "httponly", "samesite=strict"}:
+        pytest.fail("unexpected cookie scope", pytrace=False)
     headers = await csrf(browser)
     async with host[2].begin() as db:
         await db.execute(update(SESSIONS).values(signed_token="invalid"))
@@ -377,22 +406,168 @@ async def test_invalid_client_address(host, data):
         assert not host[3].history
 
 
-async def test_password_change_during_login(host, browser, data):
+@pytest.mark.parametrize("change", ["password", "deactivate"])
+async def test_password_change_during_login(host, browser, data, change):
     _, auth, sessions, limiter = host
     headers = await csrf(browser)
     await browser.post("/auth/register", headers=headers, json=data)
+
+    await login(browser, data, False)
+    async with sessions.begin() as db:
+        legacy = PasswordHasher(time_cost=2, parallelism=2).hash(data["password"])
+        await db.execute(update(ACCOUNTS).values(hashed_password=legacy))
+    new_password = secrets.token_urlsafe()
 
     class ChangeOnExit:
         @asynccontextmanager
         async def attempt(self, *args, **kwargs):
             async with limiter.attempt(*args, **kwargs) as attempt:
                 yield attempt
-            await auth.change_password(1, secrets.token_urlsafe())
+            if change == "password":
+                await auth.change_password(1, new_password)
+            else:
+                await auth.deactivate(1)
 
     racing = create_auth(sessions, origin=ORIGIN, limiter=ChangeOnExit())
     app = FastAPI()
     app.include_router(racing.router)
     async with client(app) as other:
-        other.cookies.set(COOKIE, browser.cookies[COOKIE])
+        headers = await csrf(other)
         failed = await other.post("/auth/login", headers=headers, json=data)
-        assert failed.status_code == 401 and "set-cookie" not in failed.headers
+        assert failed.status_code == 401
+        no_cookie(failed)
+    assert (await browser.get("/auth/me")).status_code == 401
+    headers = await csrf(browser)
+    rejected = await browser.post("/auth/login", headers=headers, json=data)
+    assert rejected.status_code == 401
+    if change == "password":
+        await login(browser, {**data, "password": new_password}, False)
+
+
+async def test_csrf_bootstrap_requires_trusted_origin(host, browser, data):
+    await login(browser, data)
+    cookie = browser.cookies[COOKIE]
+    for headers in [
+        {},
+        {"Origin": "null"},
+        {"Origin": ORIGIN + ".invalid"},
+        {"Sec-Fetch-Site": "none"},
+        {"Sec-Fetch-Site": "same-site"},
+        {"Sec-Fetch-Site": "cross-site", "Origin": ORIGIN},
+        {"Sec-Fetch-Site": "same-origin", "Origin": "https://other.example"},
+        [("Origin", ORIGIN), ("Origin", ORIGIN)],
+        [("Sec-Fetch-Site", "same-origin"), ("Sec-Fetch-Site", "same-origin")],
+    ]:
+        result = await browser.get("/auth/csrf", headers=headers)
+        assert result.status_code == 403
+        no_cookie(result)
+        async with client(host[0]) as empty:
+            result = await empty.get("/auth/csrf", headers=headers)
+            assert result.status_code == 403
+            no_cookie(result)
+    for headers in [
+        {"Sec-Fetch-Site": "same-origin"},
+        {"Origin": ORIGIN},
+        {"Origin": ORIGIN, "Sec-Fetch-Site": "same-origin"},
+    ]:
+        result = await browser.get("/auth/csrf", headers=headers)
+        assert result.status_code == 200
+        no_cookie(result)
+    if browser.cookies[COOKIE] != cookie:
+        pytest.fail("CSRF bootstrap replaced the active session", pytrace=False)
+    assert (await browser.get("/auth/me")).status_code == 200
+
+
+async def test_parallel_password_upgrade(host, browser, data):
+    _, _, sessions, limiter = host
+    await browser.post("/auth/register", headers=await csrf(browser), json=data)
+    async with sessions.begin() as db:
+        legacy = PasswordHasher(time_cost=2, parallelism=2).hash(data["password"])
+        await db.execute(update(ACCOUNTS).values(hashed_password=legacy))
+
+    class MeetAfterVerification:
+        barrier = asyncio.Barrier(2)
+
+        @asynccontextmanager
+        async def attempt(self, *args, **kwargs):
+            async with limiter.attempt(*args, **kwargs) as attempt:
+                yield attempt
+            await asyncio.wait_for(self.barrier.wait(), timeout=10)
+
+    app = FastAPI()
+    app.include_router(create_auth(sessions, origin=ORIGIN, limiter=MeetAfterVerification()).router)
+    async with client(app) as first, client(app) as second:
+        headers = [await csrf(http) for http in (first, second)]
+        responses = await asyncio.gather(
+            *(
+                http.post("/auth/login", headers=token, json=data)
+                for http, token in zip((first, second), headers, strict=True)
+            )
+        )
+        assert [r.status_code for r in responses] == [200, 200]
+        for http in (first, second):
+            assert (await http.get("/auth/me")).status_code == 200
+    async with sessions() as db:
+        upgraded = await db.scalar(select(ACCOUNTS.c.hashed_password))
+        if upgraded == legacy or not PasswordHasher().verify(upgraded, data["password"]):
+            pytest.fail("password upgrade was not retained", pytrace=False)
+
+
+@pytest.mark.parametrize("operation", ["register", "login", "unknown", "change_password"])
+async def test_cancelled_hash_workers(host, browser, data, monkeypatch, caplog, operation):
+    from shared_authentication._store import passwords
+
+    headers = await csrf(browser)
+    await browser.post("/auth/register", headers=headers, json=data)
+    attempted = {**data, "email": "missing@example.org"} if operation == "unknown" else data
+
+    async def run():
+        if operation == "change_password":
+            return await host[1].change_password(1, data["password"])
+        path = "register" if operation == "register" else "login"
+        return await browser.post(f"/auth/{path}", headers=headers, json=attempted)
+
+    # Hold actual executor threads open after the requesting tasks have been cancelled.
+    loop = asyncio.get_running_loop()
+    entered = asyncio.Queue()
+    release = threading.Event()
+    failure = "worker-error-must-be-retrieved"
+
+    def blocked(*args):
+        loop.call_soon_threadsafe(entered.put_nowait, True)
+        if not release.wait(timeout=10):
+            raise TimeoutError
+        raise RuntimeError(failure)
+
+    unhandled = []
+    original = loop.get_exception_handler()
+    loop.set_exception_handler(lambda _, context: unhandled.append(context.get("message")))
+    pending = []
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(passwords, "hash", blocked)
+            patch.setattr(passwords, "verify_and_update", blocked)
+            for _ in range(2):
+                task = asyncio.create_task(run())
+                pending.append(task)
+                await asyncio.wait_for(entered.get(), timeout=5)
+                task.cancel()
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+            # This call uses the same slots but never needs a limiter reservation.
+            pending.append(asyncio.create_task(host[1].change_password(1, data["password"])))
+            with pytest.raises(TimeoutError):
+                await asyncio.wait_for(entered.get(), timeout=0.2)
+            release.set()
+            with pytest.raises(RuntimeError, match=failure):
+                await asyncio.wait_for(pending[-1], timeout=5)
+            await asyncio.wait_for(entered.get(), timeout=5)
+        await asyncio.wait_for(login(browser, data, False), timeout=5)
+        assert not unhandled
+        if failure in caplog.text:
+            pytest.fail("cancelled worker failure was logged", pytrace=False)
+    finally:
+        release.set()
+        await asyncio.gather(*pending, return_exceptions=True)
+        loop.set_exception_handler(original)

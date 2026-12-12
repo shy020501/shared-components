@@ -44,6 +44,8 @@ class Account(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     email: Mapped[str] = mapped_column(String(254), unique=True)
     hashed_password: Mapped[str] = mapped_column(String(512))
+    # Explicit credential changes invalidate in-flight logins. Cost upgrades do not.
+    credential_version: Mapped[int] = mapped_column(default=0, server_default="0")
     is_active: Mapped[bool] = mapped_column(default=True)
     is_superuser = False
     is_verified = False

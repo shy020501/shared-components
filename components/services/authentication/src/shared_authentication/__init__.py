@@ -2,10 +2,11 @@
 
 import asyncio
 import re
+from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from ipaddress import ip_address
-from typing import Protocol
+from typing import Protocol, TypeVar
 from urllib.parse import urlsplit
 
 from email_validator import EmailNotValidError, validate_email
@@ -22,6 +23,7 @@ from ._store import COOKIE, Account, Base, Session, Store, anonymous, error, pas
 __all__ = ["Attempt", "Auth", "Limiter", "User", "create_auth", "metadata"]
 
 metadata = Base.metadata
+_Result = TypeVar("_Result")
 
 
 @dataclass(frozen=True)
@@ -136,6 +138,15 @@ class Auth:
         return cookie.headers["set-cookie"]
 
     async def _csrf(self, request: Request) -> Response:
+        # Cross-site navigations can omit an existing Strict cookie but still store a new one.
+        sites = request.headers.getlist("sec-fetch-site")
+        origins = request.headers.getlist("origin")
+        if (
+            not (sites or origins)
+            or (sites and sites != ["same-origin"])
+            or (origins and origins != [self._origin])
+        ):
+            raise error(403)
         async with self._store() as store:
             user = await store.strategy.read_token(request.cookies.get(COOKIE), store.manager)
             cookie = await self._issue(store, anonymous()) if user is None else None
@@ -182,9 +193,25 @@ class Auth:
         user = await self.current_user(request)
         return _json({"id": user.id, "email": user.email})
 
+    async def _password_job(self, operation: Callable[..., _Result], *args: str) -> _Result:
+        # Cancellation of the waiter cannot stop an already-running Argon2 worker.
+        # The executor future owns the permit until the thread has actually returned.
+        def finished(future: asyncio.Future[_Result]) -> None:
+            self._workers.release()
+            if not future.cancelled():
+                future.exception()  # also observe failures when the waiter is gone
+
+        await self._workers.acquire()
+        try:
+            job = asyncio.get_running_loop().run_in_executor(None, operation, *args)
+        except BaseException:
+            self._workers.release()
+            raise
+        job.add_done_callback(finished)
+        return await asyncio.shield(job)
+
     async def _hash(self, password: str) -> str:
-        async with self._workers:
-            return await asyncio.to_thread(passwords.hash, password)
+        return await self._password_job(passwords.hash, password)
 
     async def _register(self, request: Request) -> Response:
         await self.csrf(request)
@@ -203,7 +230,7 @@ class Auth:
 
     async def _authenticate(
         self, email: str, password: str, ip: str
-    ) -> tuple[int, str, str | None]:
+    ) -> tuple[int, int, str | None]:
         verified = None
         complete = False
         try:
@@ -219,12 +246,11 @@ class Auth:
                     if account is None:
                         await self._hash(password)
                     else:
-                        async with self._workers:
-                            valid, replacement = await asyncio.to_thread(
-                                passwords.verify_and_update, password, account.hashed_password
-                            )
+                        valid, replacement = await self._password_job(
+                            passwords.verify_and_update, password, account.hashed_password
+                        )
                         if valid and account.is_active:
-                            verified = account.id, account.hashed_password, replacement
+                            verified = account.id, account.credential_version, replacement
                     attempt.failed = verified is None
                 complete = True
         except Exception:
@@ -248,13 +274,13 @@ class Auth:
         except ValueError:
             raise error(503) from None
         client = str(getattr(ip, "ipv4_mapped", None) or ip)
-        uid, previous, replacement = await self._authenticate(email, password, client)
+        uid, version, replacement = await self._authenticate(email, password, client)
         async with self._store() as store:
             # Serialize against password changes and deactivation, including on SQLite.
             result = await store.db.execute(
                 update(Account)
-                .where(Account.id == uid, Account.is_active, Account.hashed_password == previous)
-                .values(hashed_password=replacement or previous)
+                .where(Account.id == uid, Account.is_active, Account.credential_version == version)
+                .values(hashed_password=replacement or Account.hashed_password)
             )
             if result.rowcount != 1:
                 raise error(401)
@@ -276,7 +302,11 @@ class Auth:
 
     async def _invalidate(self, user_id: int, **changes) -> None:
         async with self._store() as store:
-            result = await store.db.execute(update(Account).filter_by(id=user_id).values(**changes))
+            result = await store.db.execute(
+                update(Account)
+                .filter_by(id=user_id)
+                .values(credential_version=Account.credential_version + 1, **changes)
+            )
             if result.rowcount != 1:
                 raise LookupError("unknown user")
             await store.db.execute(update(Session).filter_by(user_id=user_id).values(revoked=True))
