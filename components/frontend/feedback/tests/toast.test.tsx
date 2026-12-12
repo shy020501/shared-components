@@ -281,6 +281,7 @@ test("changing the layout of a focused notice preserves pause, dismissal and ret
   rerender(<ToastProvider renderToast={({ message, dismissButton }) =>
     <article>{dismissButton}{message}</article>}>{publisher}</ToastProvider>);
   const button = screen.getByRole("button", { name: "알림 닫기 내용" });
+  expect(screen.getByRole("article").contains(button)).toBe(true);
   expect(document.activeElement).toBe(button);
   act(() => vi.advanceTimersByTime(20));
   fireEvent.click(button);

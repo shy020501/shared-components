@@ -138,6 +138,7 @@ test("custom confirmation keeps the description, cancel and non-submitting confi
     </form>
   );
   const dialog = screen.getByRole("dialog", { name: "변경", description: "변경합니다" });
+  expect(dialog.contains(screen.getByRole("article"))).toBe(true);
   expect(document.activeElement).toBe(screen.getByRole("button", { name: "보류" }));
   await user.keyboard(" ");
   fireEvent(dialog, new Event("cancel", { cancelable: true }));
