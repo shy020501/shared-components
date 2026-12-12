@@ -80,11 +80,15 @@ def test_mixed_repository_and_consumers(tmp_path, candidate):
     write(host / "components.txt", "integer\nsample\n")
     # Keep both the host's sibling import and its nested web assets.
     write(host / "verify.tsx", 'export { verify } from "./verify-counter";')
-    write(host / "web/style.css", '.sc-counter { background-image: url("./test icon.svg?v=1"); }')
-    shutil.copyfile(base / "src/dot.svg", host / "web/test icon.svg")
+    write(
+        host / "web/build/style.css",
+        '.sc-counter { background-image: url("../dist/test icon.svg?v=1"); }',
+    )
+    (host / "web/dist").mkdir()
+    shutil.copyfile(base / "src/dot.svg", host / "web/dist/test icon.svg")
     write(
         host / "verify-counter.tsx",
-        (base / "examples/basic.tsx").read_text() + '\nimport "./web/style.css";',
+        (base / "examples/basic.tsx").read_text() + '\nimport "./web/build/style.css";',
     )
     write(
         host / "verify.py",
@@ -364,3 +368,73 @@ def test_transitive_types_are_not_direct_dependencies(tmp_path, candidate):
     write(entry, entry.read_text() + 'export type {Properties} from "csstype";\n')
     output = invoke(tmp_path, "verify_components.py", "--component", "sample", success=False)
     assert "undeclared dependency csstype" in output
+
+
+@pytest.mark.parametrize("script", ["verify_components.py", "verify_portability.py"])
+@pytest.mark.parametrize("keep_counter", [False, True])
+def test_declared_component_needs_runtime_value(tmp_path, candidate, script, keep_counter):
+    base, item = candidate
+    if not keep_counter:
+        item["public_api"].pop(0)
+    item["public_api"].append(
+        dict(name="Badge", signature="Badge: React.FC<CounterProps>", description="Preview")
+    )
+    dump(base / "component.yaml", item)
+    entry = base / "src/index.ts"
+    write(
+        entry,
+        entry.read_text()
+        + 'export declare const Badge: import("react").FC<import("./Counter").CounterProps>;\n',
+    )
+    output = invoke(tmp_path, script, "--component", "sample", success=False)
+    assert "matching export" in output and "Badge" in output
+
+
+def test_relative_root_type_and_real_component(tmp_path, candidate):
+    base, item = candidate
+    item["public_api"][0]["signature"] = "React.FC<CounterProps>"
+    dump(base / "component.yaml", item)
+    entry = base / "src/index.ts"
+    write(
+        entry,
+        entry.read_text().replace("Counter, type CounterProps", "Counter")
+        + "export type CounterProps = { label: string };\n",
+    )
+    implementation = base / "src/Counter.tsx"
+    write(
+        implementation,
+        implementation.read_text().replace(
+            "export type CounterProps = { label: string };",
+            'import type { CounterProps } from ".";',
+        ),
+    )
+    result = invoke(tmp_path, "verify_portability.py", "--component", "sample")
+    assert result.count("bundle and Chromium") == 2
+
+
+@pytest.mark.parametrize("field", ["browser", "directories"])
+def test_reject_extra_pack_entry(tmp_path, candidate, field):
+    base, _ = candidate
+    path = base / "package.json"
+    manifest = json.loads(path.read_text())
+    manifest[field] = {"bin": "build"} if field == "directories" else "build/example.js"
+    write(path, json.dumps(manifest))
+    write(base / "build/example.js", "export const example = true;")
+    assert field in str(load_catalog(tmp_path, "sample")[1])
+
+
+def test_nested_source_assets_are_preserved(tmp_path, candidate):
+    base, _ = candidate
+    (base / "src/dist").mkdir()
+    (base / "src/dot.svg").rename(base / "src/dist/dot.svg")
+    style = base / "src/counter.css"
+    write(style, style.read_text().replace("dot.svg", "dist/dot.svg"))
+    result = invoke(tmp_path, "verify_portability.py", "--component", "sample")
+    assert result.count("bundle and Chromium") == 2
+
+
+def test_original_packlist_must_match_archive(tmp_path, candidate):
+    base, _ = candidate
+    write(base / "README.pyc", "Not a deliverable")
+    output = invoke(tmp_path, "verify_portability.py", "--component", "sample", success=False)
+    assert "README.pyc" in output and "npm pack" in output

@@ -17,7 +17,34 @@ assert.notEqual(readlinkSync("/proc/self/ns/net"), network);
 const version = name => json(`node_modules/${name}/package.json`).version;
 assert.equal(version("react"), version("react-dom"), "React and React DOM versions differ");
 const api = [];
-const valueExports = [];
+const assets = {
+  ".svg": "image/svg+xml", ".jpeg": "image/jpeg", ".gif": "image/gif", ".woff": "font/woff",
+  ".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp", ".woff2": "font/woff2",
+};
+const loader = Object.fromEntries(Object.keys(assets).map(ext => [ext, "file"]));
+
+async function browserBuild(contents, outdir) {
+  const result = await build({
+    stdin: { contents, resolveDir: process.cwd() },
+    bundle: true, format: "esm", jsx: "automatic", metafile: true, outdir,
+    entryNames: "main", write: false, logLevel: "silent",
+    define: { "process.env.NODE_ENV": '"production"' },
+    loader,
+  });
+  for (const input of Object.keys(result.metafile.inputs)) {
+    assert(!input.startsWith("../"), "bundle input outside consumer");
+  }
+  return result;
+}
+
+async function runtimeExports(entry) {
+  // Re-export the whole ESM surface, including values not used in the example.
+  const { metafile } = await browserBuild(`export * from "${entry}";`, "api-check");
+  const output = Object.values(metafile.outputs).find(file => file.entryPoint === "<stdin>");
+  assert(output, `${entry}: no JavaScript entry point`);
+  return new Set(output.exports);
+}
+
 const sources = {};
 for (const [name, item] of Object.entries(contracts)) {
   assert(semver.satisfies(process.version, item.node), `${name} needs Node ${item.node}`);
@@ -28,6 +55,7 @@ for (const [name, item] of Object.entries(contracts)) {
   const props = keys.filter(key => key.endsWith("Props"));
   assert(props.length && props.length < keys.length, `${name}: expected component and Props`);
   assert(keys.every(key => /^[A-Za-z_$][\w$]*$/.test(key)), "expected named exports");
+  const runtime = await runtimeExports(aliases[name]?.[0] ?? name);
   const prefix = `P${api.length}`;
   const names = keys.map(key => `${key} as ${prefix}_${key}`);
   api.push(`import type { ${names.join(", ")} } from "${name}";`);
@@ -42,14 +70,18 @@ for (const [name, item] of Object.entries(contracts)) {
     if (props.includes(key) || /^(type |interface |\{)/.test(signature)) continue;
     if (!signature.includes("=>") && !signature.includes("(")) continue;
     const value = `${prefix}_value_${key}`;
-    valueExports.push(`export { ${key} as ${value} } from "${name}";`);
     api.push(`
       import { ${key} as ${value} } from "${name}";
       const ${value}_check: React.JSXElementConstructor<any> | ((...a: never[]) => unknown)
         = ${value};
     `);
   }
-  const documented = keys.map(key => JSON.stringify(key)).join(" | ");
+  // Only TypeScript values must exist in JS. Type-only exports remain legal.
+  for (const key of keys.filter(key => !runtime.has(key))) {
+    api.push(`const ${prefix}_runtime_${key}: "${key}" extends ${prefix}
+      ? "No matching export for ${key} in ${name}" : true = true;`);
+  }
+  const documented = keys.filter(key => runtime.has(key)).map(key => JSON.stringify(key)).join(" | ") || "never";
   api.push(`
     type ${prefix}_values = (typeof import("${name}"))[${prefix} & (${documented})];
     type ${prefix}_components = Extract<${prefix}_values, React.JSXElementConstructor<any>>;
@@ -90,7 +122,8 @@ for (const line of compilation.stdout.trimEnd().split("\n")) {
     const info = ts.preProcessFile(readFileSync(input, "utf8"), true, true);
     for (const {fileName} of info.importedFiles) {
       if (fileName.startsWith(".")) {
-        assert(resolve(dirname(input), fileName).startsWith(base + "/"),
+        const target = resolve(dirname(input), fileName);
+        assert(target === base || target.startsWith(base + "/"),
           `${path}: import outside component`);
         continue;
       }
@@ -99,17 +132,6 @@ for (const line of compilation.stdout.trimEnd().split("\n")) {
     }
   }
 }
-const assets = {
-  ".svg": "image/svg+xml", ".jpeg": "image/jpeg", ".gif": "image/gif", ".woff": "font/woff",
-  ".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp", ".woff2": "font/woff2",
-};
-const loader = Object.fromEntries(Object.keys(assets).map(ext => [ext, "file"]));
-// A declaration-only function passes tsc but has no corresponding runtime export.
-await build({
-  stdin: { contents: valueExports.join("\n"), resolveDir: process.cwd(), loader: "js" },
-  bundle: true, format: "esm", jsx: "automatic",
-  write: false, outdir: "api-check", logLevel: "silent", loader,
-});
 console.log("TypeScript passed");
 if (tests) {
   const alias = Object.fromEntries(Object.entries(aliases).map(([name, [src]]) => [name, resolve(src)]));
@@ -125,17 +147,10 @@ const mime = { ...assets, ".html": "text/html", ".js": "text/javascript", ".css"
 async function bundle(key, entry) {
   const outdir = key === "@host" ? "dist/host" : join("dist", "examples", key);
   mkdirSync(outdir, { recursive: true });
-  const { outputFiles, metafile } = await build({
-    stdin: { contents: `import {verify} from "./${entry}"; window.result = Promise.resolve().then(() => verify());`,
-      resolveDir: process.cwd() },
-    bundle: true, format: "esm", jsx: "automatic", metafile: true, outdir,
-    entryNames: "main", write: false, logLevel: "silent",
-    define: { "process.env.NODE_ENV": '"production"' },
-    loader,
-  });
-  for (const input of Object.keys(metafile.inputs)) {
-    assert(!input.startsWith("../"), "bundle input outside consumer");
-  }
+  const { outputFiles, metafile } = await browserBuild(
+    `import {verify} from "./${entry}"; window.result = Promise.resolve().then(() => verify());`,
+    outdir,
+  );
   for (const [name, source] of Object.entries(sources)) {
     if (key === "@host" || contracts[name].id === key) {
       assert(relative(".", source) in metafile.inputs, `${entry}: missing public import of ${name}`);

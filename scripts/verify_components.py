@@ -100,10 +100,10 @@ def installation_modes(catalog: dict, targets: dict[str, str]) -> dict[str, str]
     return modes
 
 
-def copy_tree(source: Path, target: Path) -> None:
+def copy_tree(source: Path, target: Path, *, ignore=IGNORE) -> None:
     if source.is_symlink() or not source.is_dir():
         raise ValueError(f"expected a directory, not a link: {source}")
-    shutil.copytree(source, target, ignore=IGNORE, symlinks=True)
+    shutil.copytree(source, target, ignore=ignore, symlinks=True)
     if any(p.is_symlink() for p in target.rglob("*")):
         raise ValueError(f"symlink in {source}")
 

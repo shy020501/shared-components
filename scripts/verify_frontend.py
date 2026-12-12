@@ -52,9 +52,52 @@ def stage_inputs(source: Path, directory: Path, env: dict, *, production=False) 
     return manifest, lock
 
 
+def web_ignore(directory, names):
+    # A host or component can import checked-in assets from these directories.
+    return checks.IGNORE(directory, names) - {"build", "dist"}
+
+
+def original_packlist(base: Path, env: dict) -> set[str]:
+    # Ask npm before applying the copy filters. Keep the checkout read-only and
+    # do not run lifecycle scripts or access the network during file selection.
+    result = subprocess.run(
+        [
+            "bwrap",
+            "--die-with-parent",
+            "--unshare-net",
+            "--unshare-pid",
+            "--ro-bind",
+            "/",
+            "/",
+            "--dev",
+            "/dev",
+            "--proc",
+            "/proc",
+            "--tmpfs",
+            env["TMPDIR"],
+            "--chdir",
+            base,
+            *NPM,
+            "--cache",
+            env["TMPDIR"],
+            "pack",
+            "--offline",
+            "--dry-run",
+            "--json",
+        ],
+        env=env,
+        check=True,
+        text=True,
+        stdout=subprocess.PIPE,
+    )
+    (package,) = json.loads(result.stdout)
+    return {entry["path"] for entry in package["files"]}
+
+
 def pack(base: Path, staging: Path, web: Path, manifest: dict, env: dict) -> dict:
     # Pack the component root, including the same README and ignore rules as a user.
-    checks.copy_tree(base, staging)
+    expected = original_packlist(base, env)
+    checks.copy_tree(base, staging, ignore=web_ignore)
     subprocess.run(
         [*NPM, "pack", "--offline", "--silent", "--pack-destination", web],
         cwd=staging,
@@ -82,6 +125,10 @@ def pack(base: Path, staging: Path, web: Path, manifest: dict, env: dict) -> dic
                 raise ValueError(f"unexpected npm archive member: {path}")
             if tar.extractfile(member).read() != (base / path).read_bytes():
                 raise ValueError(f"npm archive differs from {path}")
+        if difference := expected ^ {path.as_posix() for path in seen}:
+            raise ValueError(
+                f"npm pack file list differs from component root: {sorted(difference)}"
+            )
         required = {p.relative_to(base) for p in (base / "src").rglob("*") if p.is_file()}
         if missing := (required | {Path("package.json")}) - seen:
             raise ValueError(f"missing npm archive inputs: {sorted(map(str, missing))}")
@@ -202,9 +249,9 @@ def verify(
             packages[f"node_modules/{name}"] = local
             dependencies[name] = local["resolved"]
         else:
-            checks.copy_tree(base / "src", web / "copies" / key)
+            checks.copy_tree(base / "src", web / "copies" / key, ignore=web_ignore)
             aliases[name] = [f"./copies/{key}/index.ts"]
-        checks.copy_tree(base / "examples", web / "examples" / key)
+        checks.copy_tree(base / "examples", web / "examples" / key, ignore=web_ignore)
         entries[key] = (
             Path("examples") / key / Path(item["paths"]["example"]).relative_to("examples")
         ).as_posix()
@@ -223,7 +270,7 @@ def verify(
                 raise ValueError("React tests missing or not copied")
 
     if host is not None:
-        checks.copy_tree(host, web / "consumer")
+        checks.copy_tree(host, web / "consumer", ignore=web_ignore)
         entries["@host"] = "consumer/verify.tsx"
     consumer = dict(name="consumer", private=True, type="module", dependencies=dependencies)
     if tests:

@@ -289,6 +289,9 @@ def npm_inputs(base: Path) -> tuple[dict, dict]:
 
 def check_react_package(base: Path, item: dict) -> None:
     manifest, _ = npm_inputs(base)
+    for field in ("browser", "directories"):
+        if field in manifest:
+            raise ValueError(f"unsupported package.json {field}: use the single src/index.ts entry")
     if manifest.get("main", "./src/index.ts") not in {"./src/index.ts", "src/index.ts"}:
         raise ValueError("package.json main must point to src/index.ts")
     integration = item["integration"]
