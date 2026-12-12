@@ -15,8 +15,10 @@ from packaging.requirements import InvalidRequirement, Requirement
 from packaging.specifiers import SpecifierSet
 from packaging.utils import canonicalize_name, parse_wheel_filename
 from packaging.version import Version
-from resolvelib import AbstractProvider, BaseReporter, ResolutionError, Resolver
+from resolvelib import AbstractProvider, BaseReporter, ResolutionError, ResolutionTooDeep, Resolver
 
+# Match pip's resolution budget. Even conflict-free graphs need a round per pin.
+MAX_ROUNDS = 200_000
 ARCHIVES = (
     ".whl",
     ".zip",
@@ -190,7 +192,9 @@ def resolve_wheels(
     with tempfile.TemporaryDirectory(dir=wheels.parent) as directory:
         provider = WheelProvider(local, Path(directory), lock)
         try:
-            result = Resolver(provider, BaseReporter()).resolve(active)
+            result = Resolver(provider, BaseReporter()).resolve(active, max_rounds=MAX_ROUNDS)
+        except ResolutionTooDeep as exc:
+            raise ValueError(f"wheel resolution round limit reached ({exc.round_count})") from exc
         except ResolutionError as exc:
             names = sorted({req.name for req in active})
             raise ValueError(f"wheel conflict or unavailable dependency for {names}") from exc

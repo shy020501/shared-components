@@ -109,6 +109,7 @@ Python 항목을 포함한 `--integration` 호스트는 선택 드라이버나 �
 - [wheel 검증기](../../scripts/resolve_wheels.py)는 개별 테스트, 이식성, 공통 잠금과 조합에 같은 패키지 판정 규칙을 사용한다. 이름 뒤 버전 제약과 extras를 고려해 pip가 경로나 파일로 읽을 수 있는 입력을 차단한다. 예를 들어 `driver.zip[extra]==1.0`은 버전을 지정한 배포 이름으로 조회하고 `driver.zip[extra]`와 버전 제약에 경로가 포함된 명세는 거부한다.
 - 각 외부 후보는 `pip download --no-deps --only-binary=:all:`로 한 번에 한 wheel씩 받는다. 검토된 Component에서 직접 빌드한 로컬 wheel과 내려받은 각 후보의 `Requires-Dist`를 모두 읽고 직접 참조가 있으면 참조 대상을 가져오기 전에 실패한다. 공통 호환성에서는 기존 잠금 제약과 활성 버전 검사를 함께 적용한다.
 - [resolvelib 1.2.1](https://pypi.org/project/resolvelib/1.2.1/)의 공개 API로 마커가 적용되는 전이 의존성과 선택한 extras를 해석한다. 앞서 확인한 후보를 재사용하고 제약이 충돌하면 이전 버전도 탐색한다. 이 도구는 Python 3.9 이상을 지원하며 [유지관리 저장소](https://github.com/sarugaku/resolvelib)와 배포 이력을 확인했다. 기존 개발 환경은 갱신된 `requirements-dev.txt`로 다시 설치한다. 소비자에는 이 도구를 추가하지 않는다.
+- 해석기는 충돌이 없는 그래프에서도 패키지별로 후보를 확정하며 탐색 라운드를 사용한다. 개별·이식성·공통 잠금·조합 검증에 기존 pip와 같은 200,000회 한도를 적용한다. `wheel resolution round limit reached`는 한도 안에 탐색을 마치지 못한 경우다. 이때는 충돌 여부가 확정되지 않는다. `wheel conflict or unavailable dependency`는 제약을 만족하는 후보를 찾지 못한 경우다. 두 경우 모두 설치 전에 검증을 중단한다.
 - 선택한 wheel만 별도 설치 디렉터리에 복사한다. 이식성·조합 검사는 원본과 네트워크를 가리고 `pip install --no-index --only-binary=:all: --find-links`로 설치한 뒤 `pip check`와 예제를 실행한다. 검토한 패키지 공급원과 빌드 백엔드를 사용한다.
 
 여러 리소스를 변경하는 호스트는 작업 중단, 롤백, 재시도 후의 일관성과 복구를 확인한다. 처리량이나 메모리 사용량이 중요한 경우 해당 Task 또는 Mission의 부하 조건과 허용 범위에 맞춰 측정한다. 외부 서비스에 연결하는 시험은 오프라인 검사 및 테스트 대역을 사용한 결과와 구분한다.
@@ -126,8 +127,8 @@ Ubuntu 22.04.5 x86-64의 non-root 계정으로 저장소 외부 사본에서 확
 | 범위 | 결과 |
 | --- | --- |
 | Python 잠금 | CPython 3.10.12와 3.13.18에 별도 설치 후 `pip check` 통과. uv로 재생성한 60개 항목 일치 |
-| 3.10 지원 범위 | Configuration 테스트 37개와 두 반입 방식, 공통 회귀 45개 통과. 3.10을 지원하는 Python 7개를 잠금으로 함께 설치해 예제를 확인했다. 전체 호환성 명령은 Authentication의 지원 범위 오류로 종료했다 |
-| 3.13 전체 | 저장소 테스트 202개, 개별 테스트와 예제 12개 항목, 이식성 24건과 공통 호환성 통과. FastAPI 0.168.0, SQLAlchemy 2.0.59, Pydantic 2.14.4 |
+| 3.10 지원 범위 | Configuration 테스트 37개와 두 반입 방식, 공통 회귀 47개 통과. 3.10을 지원하는 Python 7개를 잠금으로 함께 설치해 예제를 확인했다. 전체 호환성 명령은 Authentication의 지원 범위 오류로 종료했다 |
+| 3.13 전체 | 저장소 테스트 204개, 개별 테스트와 예제 12개 항목, 이식성 24건과 공통 호환성 통과. FastAPI 0.168.0, SQLAlchemy 2.0.59, Pydantic 2.14.4 |
 | React Web | Node.js 24.23.0, npm 11.21.3, React와 React DOM 19.3.1, React Hook Form 7.93.0, TypeScript 6.0.3, Chrome 158.0.8127.107. 4개 동시 소스 복사와 동시 npm 설치에서 타입 검사·번들·브라우저 예제 통과 |
 | 선택 드라이버 | Database 단독 설치는 드라이버 부재를 감지했다. 임시 Database·Logging 조합은 호스트에서 aiosqlite 0.22.1과 uvicorn 0.56.0을 추가해 SQLite 쿼리와 로그를 확인했다. 서버를 기동하지 않았다 |
 | 복원 | [소비자 복원 결과](../usage/INTEGRATION_GUIDE.md#복원-검증-범위) 참조. Configuration 기준 wheel로 별도 Compose 소비자에서 CPython 3.13.18, UID/GID 10001, 읽기 전용 루트, 네트워크 차단 상태의 설정 검사를 통과했다 |

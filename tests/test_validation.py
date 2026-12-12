@@ -3,10 +3,12 @@
 import os
 import subprocess
 import sys
+from zipfile import ZipFile
 
 import pytest
 import yaml
 
+from scripts import resolve_wheels
 from scripts.validate_registry import ROOT, load_catalog, registry_entry, validate_repository
 from scripts.verify_components import (
     build_wheel,
@@ -580,3 +582,38 @@ def test_lock_cannot_redirect_a_wheel_download(tmp_path):
     write(tmp_path / "requirements-dev.txt", "driver @ file:///not-a-wheel.tar.gz")
     error = invoke(tmp_path, "verify_portability.py", "--compatibility", success=False)
     assert "requirements-dev.txt:1" in error and "not-a-wheel" not in error
+
+
+def wheel_graph(root, count):
+    """Supply only the wheel metadata used by the resolver, without network or pip."""
+    leaves = [f"leaf{i}" for i in range(count)]
+    local = {}
+    for name in ["driver", *leaves]:
+        path = root / f"{name}-1.0-py3-none-any.whl"
+        metadata = f"Metadata-Version: 2.1\nName: {name}\nVersion: 1.0\n"
+        if name == "driver":
+            metadata += "".join(f"Requires-Dist: {leaf}==1.0\n" for leaf in leaves)
+        with ZipFile(path, "w") as archive:
+            archive.writestr(f"{name}-1.0.dist-info/METADATA", metadata)
+        local[name] = path
+    return local
+
+
+def test_resolve_large_transitive_wheel_graph(tmp_path):
+    local = wheel_graph(tmp_path, 101)
+    wheels = tmp_path / "wheels"
+    wheels.mkdir()
+    resolve_wheels.resolve_wheels(["driver==1.0"], local, wheels, None)
+    assert set(wheels.iterdir()) == {wheels / path.name for path in local.values()}
+
+
+def test_resolution_limit_is_distinct_from_conflict(tmp_path, monkeypatch):
+    local = wheel_graph(tmp_path, 2)
+    wheels = tmp_path / "wheels"
+    wheels.mkdir()
+    monkeypatch.setattr(resolve_wheels, "MAX_ROUNDS", 1)
+    with pytest.raises(ValueError, match=r"wheel resolution round limit reached \(1\)"):
+        resolve_wheels.resolve_wheels(["driver==1.0"], local, wheels, None)
+    with pytest.raises(ValueError, match="wheel conflict"):
+        resolve_wheels.resolve_wheels(["driver==2.0"], local, wheels, None)
+    assert not list(wheels.iterdir())
