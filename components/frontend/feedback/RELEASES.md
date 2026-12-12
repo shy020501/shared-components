@@ -2,11 +2,11 @@
 
 ## feedback 0.2.0 · 2026-12-13
 
-- 원본은 `shy020501/shared-components`의 `components/frontend/feedback`, 배포 기준 커밋은 `07e7c0bea906bc2f30bb4670284a64855332a539`이다. 소스 복사 대상 `src/`의 Git tree ID는 `a4c0c48200c0dee0955e9292beeab667a25a6a71`이다.
-- `@shared-components/feedback`의 로컬 기준본 `shared-components-feedback-0.2.0.tgz`의 SHA-256은 `1021a5273bb8f473b934ce5b55ec8e1bc09c3764c65d0726fcbdd67178eb34e9`다. 외부에 발행하지 않았다. Git에서 재빌드하고 소비자가 사용한 파일과 체크섬은 호스트 배포 보관소에 함께 둔다.
-- [선택 렌더러](README.md#내부-배치-바꾸기)로 ToastProvider의 `renderToast`, Modal과 ConfirmDialog의 `renderContent`를 추가했다. 알림의 닫기 버튼이 배치 변경으로 교체될 때 같은 알림의 포커스를 복구한다. 0.1.0 호출, 기본 UI, 오류, CSS 변수와 직접 의존성은 그대로다. 호스트는 기존 코드를 유지하거나 필요한 렌더러만 추가한다.
+- 원본은 `shy020501/shared-components`의 `components/frontend/feedback`, 배포 기준 커밋은 `610165268fb93803a48803599b9305682a53bd69`이다. 소스 복사 대상 `src/`의 Git tree ID는 `c9720176a6910d591727837813b7e331c81f4853`이다.
+- `@shared-components/feedback`의 로컬 기준본 `shared-components-feedback-0.2.0.tgz`의 SHA-256은 `d8d808733cd5948a736cc2cdf0575f70993d73f77d957ff6c74df1c9808b98c9`다. 외부에 발행하지 않았다. Git에서 재빌드하고 소비자가 사용한 파일과 체크섬은 호스트 배포 보관소에 함께 둔다.
+- [선택 렌더러](README.md#내부-배치-바꾸기)로 ToastProvider의 `renderToast`, Modal과 ConfirmDialog의 `renderContent`를 추가했다. 알림의 닫기 버튼이 배치 변경으로 교체될 때 같은 알림의 포커스를 복구한다. 동시에 검색창이나 모달로 포커스가 이동하면 해당 포커스를 유지하고 자동 종료 시간을 처음부터 다시 센다. 0.1.0 호출, 기본 UI, 오류, CSS 변수와 직접 의존성은 그대로다. 호스트는 기존 코드를 유지하거나 필요한 렌더러만 추가한다.
 - Node.js 24 이상, React와 React DOM 각각 `^19.0.0` 한 쌍, TSX·CSS 번들러와 네이티브 dialog를 사용한다. 다른 Component 의존성은 없다. Ubuntu 22.04.5 x86-64, Node.js 24.23.0, npm 11.21.3에서 패키징했다. 기준 커밋의 루트 및 이 디렉터리의 package-lock.json으로 React·React DOM 19.3.1, TypeScript 6.0.3, Vitest 5.1.2, esbuild 0.28.2, Playwright Core 1.66.0, Chrome 158.0.8127.107을 사용했다.
-- Vitest 22건과 기존 Web 소비자 10건을 확인했다. 소스 복사와 npm 패키지 각각에서 이전 예제, 누락 CSS 진단, 기본·맞춤 배치의 키보드·접근성 트리·동작 줄이기를 검증했다. Linux amd64 Docker 소비자도 Node.js 24.24.0, npm 11.21.3으로 오프라인 빌드하고 읽기 전용 정적 서버(UID/GID 10001)에서 두 방식의 브라우저 시험을 통과했다.
+- Vitest 24건과 기존 Web 소비자 10건을 확인했다. 소스 복사와 npm 패키지 각각에서 이전 예제, 누락 CSS 진단, 기본·맞춤 배치의 키보드·접근성 트리·동작 줄이기를 검증했다. Linux amd64 Docker 소비자도 Node.js 24.24.0, npm 11.21.3으로 오프라인 빌드하고 읽기 전용 정적 서버(UID/GID 10001)에서 두 방식의 브라우저 시험을 통과했다.
 - 320px와 1280px은 데스크톱 Chrome의 뷰포트 폭이다. 실기기, 다른 브라우저, 화면 낭독기 음성 출력과 모든 허용 버전 조합은 미검증이다. 중첩 모달은 지원하지 않는다.
 
 ### 0.2.0 복원과 롤백
@@ -18,15 +18,15 @@
   set -eu
   restore=$(mktemp -d)
   umask 022
-  revision=07e7c0bea906bc2f30bb4670284a64855332a539
+  revision=610165268fb93803a48803599b9305682a53bd69
   component=components/frontend/feedback
-  test "$(git rev-parse "$revision:$component/src")" = a4c0c48200c0dee0955e9292beeab667a25a6a71
+  test "$(git rev-parse "$revision:$component/src")" = c9720176a6910d591727837813b7e331c81f4853
   git archive "$revision:$component" > "$restore/source.tar"
   mkdir "$restore/source"
   tar -xf "$restore/source.tar" -C "$restore/source"
   (cd "$restore/source" && npm pack --offline --ignore-scripts --pack-destination "$restore")
   cd "$restore"
-  echo '1021a5273bb8f473b934ce5b55ec8e1bc09c3764c65d0726fcbdd67178eb34e9  shared-components-feedback-0.2.0.tgz' | sha256sum -c -
+  echo 'd8d808733cd5948a736cc2cdf0575f70993d73f77d957ff6c74df1c9808b98c9  shared-components-feedback-0.2.0.tgz' | sha256sum -c -
   tar -xzf shared-components-feedback-0.2.0.tgz
   diff -r source/src package/src
   cmp source/package.json package/package.json
