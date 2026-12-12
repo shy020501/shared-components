@@ -43,7 +43,7 @@ Shared Components는 여러 독립 프로젝트에서 재사용할 수 있는 Co
 
 ### 검증
 
-Linux, Python 3.10 이상, venv와 bubblewrap이 있는 환경에서 저장소 루트 기준으로 실행한다. 준비 단계에 패키지 인덱스 또는 로컬 wheel 공급원이 필요하다.
+Linux에서 Python 3.10 이상과 venv, bubblewrap, Node.js 24, npm 11, Chromium 또는 Google Chrome을 준비한다. 전체 실행에는 모든 항목이 지원하는 Python을 사용한다. 준비 단계에서 PyPI 또는 로컬 wheel 공급원과 npm 공개 Registry가 필요하다. 저장소 루트에서 실행한다.
 
 ```sh
 python3 -m venv .venv
@@ -59,4 +59,4 @@ python -m ruff format --check .
 
 Docker Engine을 사용할 수 있으면 같은 환경에서 `python examples/configuration_consumer/verify_docker.py`로 [소비자 이미지](examples/configuration_consumer/Dockerfile)까지 검증한다. 이 검사는 위 명령과 별도로 실행한다.
 
-현재 자동 실행 검증은 Python을 지원한다. TypeScript·React는 Metadata 검사만 지원한다. 여러 실제 Component의 조합과 외부 서비스 연동 등 미검증 범위는 [검증 기록](docs/development/VALIDATION.md)에서 확인할 수 있다.
+[검증 절차](docs/development/VALIDATION.md)는 Python과 [React Web](docs/development/VALIDATION.md#react-web-규약)의 개별·혼합 실행을 설명한다. 저장소 테스트에는 [실행 가능한 React 템플릿](templates/component/react/)의 격리 검증이 포함된다. Python 항목만 개별 검사할 때는 Node와 브라우저가 필요 없다.

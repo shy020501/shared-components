@@ -7,7 +7,7 @@
 | 요구 | 설계 결정 | 확인 방법 |
 | --- | --- | --- |
 | 탐색과 적합성 판단 | 짧은 중앙 인덱스 → 후보의 명세 → 후보의 README와 예제 | 세 문서에서 ID로 같은 대상과 버전을 찾는다 |
-| 독립 설치와 이식 | Component 디렉터리가 배포 단위다. 루트는 관리 도구만 가진다 | 외부 임시 디렉터리에서 wheel 설치와 소스 복사를 각각 실행한다 |
+| 독립 설치와 이식 | Component 디렉터리가 배포 단위다. 루트는 관리 도구만 가진다 | 외부 임시 디렉터리에서 wheel 또는 npm 패키지 설치와 소스 복사를 각각 실행한다 |
 | 조합 | 애플리케이션이 객체, 설정값과 콜백을 주입한다. 전역 초기화나 인접 폴더 import를 피한다 | 개별 테스트 후 소비자 관점에서 공개 API만 호출한다 |
 | 변경과 확장 | 버전이 있는 YAML 계약과 언어 독립적인 JSON Schema를 사용한다 | 임시 카탈로그에 다른 스택의 항목을 추가해 기존 파일 변경 없이 검증한다 |
 | 신뢰성 | 파일 구조, 문서, 의존성 그래프, 공개 동작을 각각 검사한다 | 깨진 명세, 실패 입력, 경계, 노출 방지, 실제 설치를 함께 시험한다 |
@@ -53,6 +53,8 @@ Core는 프레임워크와 비즈니스 객체를 모른다. 서비스는 공개
 | 참조 구현 | Configuration은 프로젝트별 스키마 주입, 외부 라이브러리, 파일과 환경변수, 실패 시 민감값 처리, 독립 배포를 작은 범위에서 모두 보여준다. FastAPI나 실행 중인 서버가 필요 없다. |
 | 설정 처리 | [TOML](https://docs.python.org/3/library/tomllib.html)은 테이블과 자료형을 지원한다. Python 3.11부터 표준 파서를 사용하고 3.10에서만 Tomli 2를 설치한다. [Pydantic](https://docs.pydantic.dev/latest/api/base_model/) 2.12 이상 3 미만으로 변환과 검증을 위임하고 호출 시 추가 필드를 거부한다. 명시적 환경변수 주입과 파일 우선순위만 어댑터가 맡는다. |
 | 빌드 | [표준 pyproject.toml](https://packaging.python.org/en/latest/guides/writing-pyproject-toml/)과 Hatchling 1 계열로 순수 Python wheel을 만든다. 패키지에는 선택한 모듈만 담는다. |
+
+[React Web 검증](VALIDATION.md#react-web-규약)은 호스트의 React 한 쌍과 TypeScript 소스를 결합한다. npm 잠금 파일로 검증 도구와 소비자 설치를 분리하고 esbuild로 코드와 자산을 묶는다. Vitest와 Testing Library로 사용자 이벤트를 시험하고, Playwright로 실제 Chromium에서 배포 번들을 확인한다.
 
 배포 명세에는 호환 범위를, 저장소 검증 환경에는 재현 가능한 버전을 둔다. 호환 범위 전체를 실행한 것으로 간주하지 않는다. 새 스택은 [명세](COMPONENT_SPEC.md)의 공통 규칙을 유지하고 그 스택의 빌드와 검증 방법만 추가한다.
 

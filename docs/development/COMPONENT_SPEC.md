@@ -66,6 +66,15 @@ Python 배포 이름은 대소문자와 하이픈·밑줄·마침표를 정규�
 - Python은 `src` 아래 import 가능한 모듈과 `examples/` 아래 실행 가능한 Python 파일을 제공한다. 기본 배포 이름은 `shared-components-<kebab-id>`로 ID의 밑줄을 하이픈으로 바꾼다. import 이름은 `shared_<id>`다.
 - TypeScript 기반 React Web 항목은 `src/index.ts`에서 공개 컴포넌트와 props 타입을 내보낸다. Node·브라우저 요구사항과 호스트가 제공할 React·React DOM 범위, 스타일·자산, DOM 의존을 기록한다. 지원 플랫폼을 명시하고 웹 검증 결과를 모바일에 그대로 적용하지 않는다.
 
+### React Web 패키지
+
+[React 템플릿](../../templates/component/react/)은 두 방식으로 같은 TypeScript 소스를 제공한다. 브라우저용 번들러가 TSX를 변환한다.
+
+- `languages: [TypeScript]`, `frameworks: [React]`와 `runtime.node`를 적고 `package.json`의 `engines.node`에 같은 제약을 둔다. 배포 이름은 `@shared-components/<kebab-id>`이며 Metadata의 이름(`integration.package.name`)과 버전이 npm 명세와 일치해야 한다.
+- 기본 `source_copy.include`는 `[src]`다. 코드·로컬 CSS·선언 파일·정적 자산은 모두 그 아래에 둔다. 패키지는 `type: module`, `exports: ./src/index.ts`, `files: ["src"]`로 공개한다. `public_api`에는 named export마다 식별자 하나를 적고 컴포넌트와 `Props`로 끝나는 공개 타입을 포함한다.
+- `react`와 `react-dom`은 호스트의 필수 `peerDependencies`로만 요청한다. 나머지 직접 사용 라이브러리는 `dependencies`에 둔다. 두 목록의 합이 `dependencies.external`의 npm 이름·버전 범위와 일치해야 한다. marker, workspace, 직접 Component 의존, 선택 설치, 버전 강제 지정은 현재 React 검사 범위 밖이다.
+- 검증 호스트의 React와 타입, 테스트 도구는 `devDependencies`에 정확한 버전으로 두고 `package-lock.json` v3를 보존한다. 로컬 링크, 사설 URL과 중복 React 설치를 허용하지 않는다. [검증 절차](VALIDATION.md#react-web-규약)를 따른다.
+
 ## 검증 범위
 
 저장소 루트에서 `python scripts/validate_registry.py`를 실행한다. 선택적으로 검사할 저장소 경로를 첫 인자로 전달한다. 정상은 종료 코드 0, 오류는 파일과 필드를 포함한 진단과 종료 코드 1이다. 명세의 명령은 실행하지 않는다.
@@ -73,7 +82,7 @@ Python 배포 이름은 대소문자와 하이픈·밑줄·마침표를 정규�
 1. YAML을 안전하게 읽고 스키마를 적용한다.
 2. 인덱스와 `components/<category>/<id>/`를 양방향 대조하고 경로와 파일을 확인한다.
 3. 중복, 참조 대상, 버전, 순환과 공개 API 이름을 검사한다.
-4. Python `pyproject.toml` 패키지는 정적 프로젝트 이름·버전, `requires-python`, PyPI 런타임 의존성까지 대조한다. Python 제약은 PEP 440, 조건은 PEP 508 표기를 따른다. 다른 생태계의 제약 해석과 설치 가능성은 해당 스택의 빌드와 소비자 테스트로 확인한다.
+4. Python `pyproject.toml` 패키지는 정적 프로젝트 이름·버전, `requires-python`, PyPI 런타임 의존성까지 대조한다. Python 제약은 PEP 440, 조건은 PEP 508 표기를 따른다. React Web의 `package.json`은 위 필드와 잠금 입력을 대조한다. npm 버전 범위 해석과 설치 가능성은 실제 소비자에서 확인한다.
 
 개별 개발 중에는 `python scripts/validate_registry.py --component <id>`로 담당 항목과 필수 의존성을 검사한다. 아직 미등록인 담당 ID 한 개를 허용하고 인계용 인덱스 행을 출력한다. 필수 의존 항목은 이미 등록되어야 한다. 통합 시 ID 중복과 전체 참조를 검증하는 기본 명령을 다시 실행한다.
 

@@ -1,4 +1,4 @@
-"""Run fixed Python checks in clean consumers. Metadata command strings are never run."""
+"""Run fixed component checks in clean consumers. Metadata command strings are never run."""
 
 from __future__ import annotations
 
@@ -19,9 +19,15 @@ from packaging.specifiers import SpecifierSet
 from packaging.utils import canonicalize_name, parse_wheel_filename
 
 if TYPE_CHECKING or __package__:
-    from scripts.validate_registry import ROOT, load_catalog, python_requirements, registry_entry
+    from scripts.validate_registry import (
+        ROOT,
+        load_catalog,
+        python_requirements,
+        react_web,
+        registry_entry,
+    )
 else:
-    from validate_registry import ROOT, load_catalog, python_requirements, registry_entry
+    from validate_registry import ROOT, load_catalog, python_requirements, react_web, registry_entry
 
 IGNORE = shutil.ignore_patterns(
     "__pycache__",
@@ -65,6 +71,10 @@ def installation_modes(catalog: dict, targets: dict[str, str]) -> dict[str, str]
     while pending:
         name = pending.pop()
         item = catalog[name]
+        if react_web(item):
+            if item["dependencies"]["components"]:
+                raise ValueError(f"{name}: unsupported React component dependencies")
+            continue
         if item["languages"] != ["Python"] or "python" not in item["runtime"]:
             raise ValueError(f"{name}: unsupported stack {item['languages']}")
         if not SpecifierSet(item["runtime"]["python"]).contains(platform.python_version()):
@@ -73,6 +83,8 @@ def installation_modes(catalog: dict, targets: dict[str, str]) -> dict[str, str]
             raise ValueError(f"{name}: unsupported non-PyPI dependency")
         for dependency in item["dependencies"]["components"]:
             child = dependency["id"]
+            if react_web(catalog[child]):
+                raise ValueError(f"{name}: unsupported cross-stack dependency")
             options = catalog[child]["integration"]
             # Use local wheels for package dependencies.
             mode = (
@@ -181,6 +193,8 @@ def prepare(
     downloads, install = [], []
     for name, mode in installation_modes(catalog, targets).items():
         item = catalog[name]
+        if react_web(item):
+            continue
         base = root / registry_entry(item)["path"]
         if mode == "package":
             package = item["integration"]["package"]
@@ -208,6 +222,8 @@ def prepare(
             raise ValueError(f"{name}: missing, ambiguous or duplicate Python module")
         modules.update(dict.fromkeys(names, mode))
 
+    if not modules:
+        return [], {}
     if tests:
         (target,) = targets
         copy_tree(root / registry_entry(catalog[target])["path"] / "tests", project / "tests")
@@ -295,12 +311,25 @@ def run_tests(python: Path, cwd: Path, report: Path, env: dict) -> None:
     subprocess.run(
         [python, "-m", "pytest", "-q", "tests", "--junitxml", report], cwd=cwd, env=env, check=True
     )
+    check_results(report)
+
+
+def check_results(report: Path) -> None:
     cases = ET.parse(report).findall(".//testcase")
     if not cases or any(test.find("skipped") is not None for test in cases):
         raise ValueError("tests not run or skipped; validation is incomplete")
 
 
 def verify_component(root: Path, catalog: dict, name: str) -> None:
+    if react_web(catalog[name]):
+        # Share the portability consumer and its isolation with the React test runner.
+        if __package__:
+            from scripts.verify_portability import verify
+        else:
+            from verify_portability import verify
+
+        verify(root, catalog, {name: "source_copy"}, tests=True)
+        return
     with tempfile.TemporaryDirectory(prefix="component-") as directory:
         work = Path(directory)
         item = catalog[name]

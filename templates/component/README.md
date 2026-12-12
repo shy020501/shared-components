@@ -1,6 +1,6 @@
 # TODO Component 이름
 
-<!-- 이 디렉터리를 components/<category>/<id>/에 복사한다. 안내 주석과 자리표시자를 교체한다. -->
+<!-- 이 디렉터리를 components/<category>/<id>/에 복사한다. React Web은 react 하위 디렉터리를 복사한다. 다른 스택은 react를 제외하고 안내 주석과 자리표시자를 교체한다. -->
 
 ## 목적과 선택 기준
 

@@ -1,0 +1,38 @@
+schema_version: 1
+id: sample
+name: Sample
+version: "0.1.0"
+category: frontend
+summary: 사용자가 누른 횟수를 표시한다.
+tags: [sample]
+languages: [TypeScript]
+frameworks: [React]
+features: [버튼 입력과 상태 표시]
+runtime:
+  node: ">=24"
+requirements: [웹 DOM과 CSS, 호스트 제공 React 및 React DOM 한 쌍]
+dependencies:
+  external:
+    - {ecosystem: npm, name: react, version: "^19.0.0"}
+    - {ecosystem: npm, name: react-dom, version: "^19.0.0"}
+  components: []
+public_api:
+  - {name: Counter, signature: "Counter(props: CounterProps)", description: 마운트 동안 누른 횟수 보관}
+  - {name: CounterProps, signature: "{ label: string }", description: 버튼 이름}
+integration:
+  default: source_copy
+  source_copy:
+    include: [src]
+    install: src 전체를 복사하고 호스트에서 React와 React DOM을 제공한다.
+  package:
+    name: "@shared-components/sample"
+    manifest: package.json
+    install: npm pack --ignore-scripts
+usage: '<Counter label="Count" />'
+verification: python ../../../scripts/verify_components.py --component sample
+paths:
+  readme: README.md
+  source: src
+  example: examples/basic.tsx
+  tests: tests
+limitations: [브라우저 전용]

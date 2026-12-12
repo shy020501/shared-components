@@ -1,0 +1,26 @@
+# React Web 시작 예제
+
+`sample`은 클릭 횟수를 보관하는 버튼이다. `Counter({ label }: CounterProps)`는 문자열 이름을 받고 0부터 시작한다. 마운트가 끝나면 상태가 사라진다. React Web과 CSS를 지원하는 브라우저에서 실행하며 외부 서비스·비밀·영속 저장소를 사용하지 않는다. CSS와 SVG를 포함해 호스트가 번들링한다.
+
+## 개발 환경에서 재현
+
+깨끗한 저장소 루트에서 아래 명령으로 미등록 예제를 검증한다. 임시 사본은 원본 저장소 밖에 둔다. Python 검증 도구와 Linux bubblewrap, Node.js 24, npm 11, Chromium 또는 Google Chrome이 필요하다.
+
+```sh
+repo=$(mktemp -d)
+mkdir -p "$repo/components/frontend"
+cp -R templates/component/react "$repo/components/frontend/sample"
+printf 'schema_version: 1\ncomponents: []\n' > "$repo/registry.yaml"
+python scripts/validate_registry.py "$repo" --component sample
+python scripts/verify_components.py --root "$repo" --component sample
+python scripts/verify_portability.py --root "$repo" --component sample
+```
+
+타입 검사, Vitest, 브라우저에서 `Count 1`과 CSS·이미지 확인이 통과해야 한다. 두 번째 실행기는 npm 설치와 소스 복사를 각각 검증한다.
+
+## 새 항목으로 바꾸기
+
+1. 이 디렉터리를 `components/frontend/<id>/`로 복사한다. Metadata와 package.json의 ID·이름·버전을 맞춘다. 예제와 테스트의 공개 import도 변경한다.
+2. `src/`와 `tests/`, `examples/`의 내용을 교체한다. 제네릭을 포함한 공개 props 타입도 `src/index.ts`에서 내보낸다. 호스트는 React 및 React DOM 19 계열을 한 번 제공한다. 자체 타입 선언과 CSS·자산은 src에 함께 둔다.
+3. Component 디렉터리에서 `npm install --package-lock-only --ignore-scripts`로 잠금을 갱신한다. 루트에서 위 세 명령의 임시 경로를 생략하고 실제 ID로 재검증한다.
+4. 이 안내를 해당 항목의 README로 교체한다. 상위 README 양식에 따라 설치·오류·지원 조건과 시험 버전, 컨테이너, 한계와 배포 이력을 기록한다.

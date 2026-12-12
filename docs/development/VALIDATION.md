@@ -1,6 +1,6 @@
 # 개발 검증 절차
 
-[루트의 준비 명령](../../README.md#검증)으로 도구 환경을 만든다. 모든 명령은 저장소 루트 기준이다. 루트에 모든 Component를 설치할 필요가 없다. 개별 실행마다 검증기를 실행한 Python 버전으로 새 가상환경을 만들고 테스트가 끝나면 정리한다. 저장소 전체 테스트는 임시 소비자의 격리 실행을 포함하므로 Linux와 bubblewrap이 필요하다.
+[루트의 준비 명령](../../README.md#검증)으로 도구 환경을 만든다. 모든 명령은 저장소 루트 기준이다. 루트에 모든 Component를 설치할 필요가 없다. Python 항목은 개별 실행마다 검증기를 실행한 Python 버전으로 새 가상환경을 만들고 테스트가 끝나면 정리한다. 저장소 전체 테스트는 임시 소비자의 격리 실행을 포함하므로 Linux와 bubblewrap이 필요하다.
 
 ## 검증 단위
 
@@ -15,7 +15,7 @@
 
 실행 단위별로 종료 코드 0만 성공이다. 실패 시 첫 오류에서 중단할 수 있다. 뒤의 미실행 단위까지 성공으로 집계하지 않는다. 빈 카탈로그, 알 수 없는 ID, 지원하지 않는 스택, 테스트 수집 실패·건너뜀, 예제 실패, 격리 불가와 조합 대상 누락은 0이 아닌 코드로 끝난다. Docker가 없으면 해당 증거도 미확보로 기록한다.
 
-기존 Foundation과 같은 단일 환경에서 Pytest 전체를 다시 실행할 때는 도구 환경에 `python -m pip install --no-build-isolation --no-deps ./components/core/configuration`으로 참조 구현을 설치한 뒤 `python -m pip check`, `python -m pytest -q`를 실행한다. 일반적인 저장소 검증에는 항목별 환경을 분리하는 `--repository`를 사용한다.
+기본 `python -m pytest -q`는 저장소의 `tests/`만 수집한다. `--repository`도 이 경로를 명시하고 이어서 각 항목을 별도로 한 번씩 시험한다. 개별 항목의 설치를 생략하고 루트 테스트만 통과한 상태는 전체 검증으로 인정하지 않는다. Python 3.10 도구와 Configuration 검사는 유지한다. Python 3.11 이상을 요구하는 항목과 함께 실행할 때는 예를 들어 3.13 환경에서 전체 명령을 실행한다.
 
 ## Component 담당자
 
@@ -43,9 +43,15 @@ Registry 검사는 Component 코드를 실행하지 않는다. 실행 도구는 
 
 ### React Web 규약
 
-현재 자동 실행 도구의 지원 범위는 Python이다. TypeScript·React Metadata는 공통 Registry에서 검사할 수 있으며, Python 실행 명령에 전달하면 미지원으로 종료한다. TypeScript·React 공통 실행 도구는 구현되지 않았다. Metadata 문자열을 실행하는 방식으로 우회하지 않는다.
+Linux의 기존 격리 도구에 Node.js 24, npm 11과 Chromium 계열 브라우저를 추가한다. `chromium`, `chromium-browser`, `google-chrome` 순으로 찾는다. 다른 실행 파일은 `CHROMIUM_PATH`로 지정한다. 시스템 브라우저 버전과 OS를 결과에 남긴다. 브라우저나 격리가 없으면 실행에 실패한다.
 
-React Web 항목을 검증할 때는 독립된 Node 환경에서 호스트의 잠금 파일에 맞춘 설치, TypeScript 타입 검사, Vitest, 소비자 번들 빌드와 실제 브라우저 동작을 확인한다. CSS 및 정적 자산을 같이 복사하고 React·React DOM의 중복 설치와 peer 의존성 충돌을 검사한다.
+1. [템플릿](../../templates/component/react/README.md)을 복사해 [패키지 계약](COMPONENT_SPEC.md#react-web-패키지)에 맞춘다. `npm install --package-lock-only --ignore-scripts`로 잠금을 갱신한다. 공개 Registry tarball의 SHA-512를 포함해야 한다. 설치 스크립트에 의존하는 패키지는 지원하지 않는다.
+2. 개별 명령은 위와 같다. 준비 단계에서 검증 도구는 루트의 npm 명세와 잠금으로, 개별 항목은 자체 명세와 잠금으로 외부 디렉터리에서 `npm ci --ignore-scripts --strict-peer-deps`를 실행한다. 검증기는 전용 임시 캐시를 만든다. 여러 번 실행할 때는 저장소 밖의 새 빈 디렉터리를 `SC_NPM_CACHE`로 지정해 해당 실행들의 다운로드만 재사용할 수 있다.
+3. 실제 소비자는 원본과 네트워크를 가린 뒤, 잠금에서 선택한 호스트 의존성으로 `npm ci --offline`과 `npm ls --all`을 실행한다. 패키지는 `npm pack --ignore-scripts` 결과를 로컬 tarball로 설치하고 소스와 대조한다. 복사 방식은 `src/` 전체를 `web/copies/<id>/`에 넣고 공개 이름을 그 안의 `index.ts`에 매핑한다. 이식성 환경에는 런타임 의존성과 React 타입만 설치한다. 검증기 자체는 별도 경로에서 실행한다.
+4. `verify_components.py`는 테스트 도구도 설치한다. `tests/**/*.{test,spec}.{ts,tsx}`에서 Vitest를 명시적으로 import하고 jsdom과 Testing Library의 user-event로 공개 동작을 검증한다. 파일·테스트 누락, skip, only, 실패는 통과할 수 없다. 각 예제는 `examples/`의 TSX 파일에서 공개 배포 이름으로 가져와 `#root`에 렌더하고 동작을 검사하는 `export async function verify()`를 제공한다. 실패 시 예외를 던지고 성공 시 렌더 결과를 남긴다.
+5. 두 검증기 모두 준비 경로를 가린 뒤 엄격한 `tsc --noEmit` 검사, esbuild 번들링, 격리된 127.0.0.1 임의 포트에서 실제 Chromium 실행을 요구한다. 예제는 10초 이내에 검사를 마쳐야 한다. CSS와 자산은 상대 경로로 import한다. SVG·PNG·JPEG·GIF·WebP·WOFF·WOFF2를 지원한다. 페이지 예외, 콘솔 오류, 실패 응답과 빈 렌더를 확인한다. 가시성, 키보드 탐색, 콜백과 오류 처리는 각 예제·테스트가 직접 검증한다.
+
+`--compatibility`와 `--integration`은 대상 저장소 루트의 `package.json`과 `package-lock.json`을 사용한다. 통합 담당자가 필요한 외부 런타임 패키지를 루트 `dependencies`에 추가하고 잠금을 갱신한다. 선택한 항목의 범위에 공통 설치 버전이 들어가는지 확인한다. 같은 호스트에서 여러 웹 항목을 검사할 때도 React와 React DOM은 같은 버전 한 쌍을 사용한다. 검증 명령은 Metadata와 npm scripts의 문자열을 실행하지 않는다. 검토한 소스·테스트·예제 코드를 대상으로 한다.
 
 ## 통합 담당자
 
@@ -60,9 +66,9 @@ uv pip compile --universal --python-version 3.10 --no-header requirements-dev.in
 
 ### 원본 차단과 조합
 
-이식성, 공통 호환성과 조합 검사는 Linux의 `bwrap`과 사용자·네트워크 네임스페이스가 필요하다. 임시 디렉터리는 저장소 밖이어야 한다. 준비 단계에는 빌드 도구와 런타임 의존성의 wheel 공급원이 필요하다. 설치부터 원본 저장소를 가리고 별도 네트워크 네임스페이스에서 로컬 wheel만 사용한다. 실행 시 빌드 디렉터리까지 가린 뒤 `pip check`, import 위치, 실제 예제와 소비자 결과를 검사한다.
+이식성, 공통 호환성과 조합 검사는 Linux의 `bwrap`과 사용자·네트워크 네임스페이스가 필요하다. 임시 디렉터리는 저장소 밖이어야 한다. Python 준비 단계에는 빌드 도구와 런타임 의존성의 wheel 공급원이 필요하다. 설치부터 원본 저장소를 가리고 별도 네트워크 네임스페이스에서 로컬 wheel만 사용한다. 실행 시 빌드 디렉터리까지 가린 뒤 `pip check`, import 위치, 실제 예제와 소비자 결과를 검사한다.
 
-조합 호스트는 `examples/<host>/components.txt`에 서로 다른 등록 ID를 한 줄에 하나씩 적고 같은 디렉터리에 `verify.py`를 둔다. 필요한 항목만 함께 설치하고 공개 인터페이스를 통한 성공·실패 흐름을 확인한다. 검증 실패 시 0이 아닌 코드로 종료한다. 단독 설치, 전체 호환성, 선택한 조합의 결과를 구분하고 의존성이 충돌하면 충돌한 제약과 해결 근거를 기록한다.
+조합 호스트는 `examples/<host>/components.txt`에 서로 다른 등록 ID를 한 줄에 하나씩 적고 같은 디렉터리에 `verify.py`를 둔다. Python 항목이 없는 경우에는 `verify.py`가 필요 없다. 웹 항목이 있으면 같은 경로의 `verify.tsx`에서 선택한 모든 웹 항목을 공개 이름으로 가져와 위 브라우저 계약을 수행한다. 혼합 호스트에서는 웹 검사 뒤 같은 소비자에서 `verify.py`를 실행하므로 `web/dist/host/index.html`과 정적 파일을 함께 검사할 수 있다. 실제 서버와 브라우저 사이의 통신은 별도 서비스 통합 시험에서 검증한다. 필요한 항목만 함께 설치하고 공개 인터페이스를 통한 성공·실패 흐름을 확인한다. 검증 실패 시 0이 아닌 코드로 종료한다. 단독 설치, 전체 호환성, 선택한 조합의 결과를 구분하고 의존성이 충돌하면 충돌한 제약과 해결 근거를 기록한다.
 
 여러 리소스를 변경하는 호스트는 작업 중단, 롤백, 재시도 후의 일관성과 복구를 확인한다. 처리량이나 메모리 사용량이 중요한 경우 해당 Task 또는 Mission의 부하 조건과 허용 범위에 맞춰 측정한다. 외부 서비스에 연결하는 시험은 오프라인 검사 및 테스트 대역을 사용한 결과와 구분한다.
 
