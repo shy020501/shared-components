@@ -1,19 +1,34 @@
 #!/bin/sh
 # Run from the component directory with Docker Compose and build + Hatchling.
 set -eu
-work=$(mktemp -d)
 project="sc13-storage-$(python -c 'import secrets; print(secrets.token_hex(8))')"
+work=$(mktemp -d)
 compose() {
     docker compose -p "$project" -f "$work/compose.yaml" "$@"
 }
 cleanup() {
+    result=$?
+    trap - EXIT
+    failed=0
+    if [ "$result" -ne 0 ]; then
+        echo "probe failed (exit $result)" >&2
+    fi
     if [ -f "$work/compose.yaml" ]; then
-        compose down --volumes --remove-orphans
-        if docker image inspect "$project:probe" >/dev/null 2>&1; then
-            docker image rm "$project:probe"
+        compose down --volumes --remove-orphans || failed=1
+        if images=$(docker image ls -q "$project:probe"); then
+            if [ -n "$images" ]; then
+                docker image rm "$project:probe" || failed=1
+            fi
+        else
+            failed=1
         fi
     fi
-    python -c 'import shutil, sys; shutil.rmtree(sys.argv[1])' "$work"
+    python -c 'import shutil, sys; shutil.rmtree(sys.argv[1])' "$work" || failed=1
+    if [ "$failed" -ne 0 ]; then
+        echo "cleanup failed for $project" >&2
+        if [ "$result" -eq 0 ]; then result=1; fi
+    fi
+    exit "$result"
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM

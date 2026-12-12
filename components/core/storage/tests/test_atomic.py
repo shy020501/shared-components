@@ -1,6 +1,10 @@
 import errno
 import os
+import secrets
+import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from threading import Barrier, Event
 
 import pytest
@@ -176,3 +180,66 @@ def test_no_descriptor_leaks_on_copy_failure(tmp_path, monkeypatch):
             store.download_to("key", tmp_path / "out")
     assert not handles
     assert not list(tmp_path.rglob(".shared-storage-*"))
+
+
+@pytest.mark.parametrize("point", ["before", "after"])
+@pytest.mark.parametrize(
+    ("operation", "stage"),
+    [
+        ("put", "_publish"),
+        ("put_file", "_publish"),
+        ("download_to", "_publish"),
+        ("put_file", "_reader"),
+        ("put", "_directory"),
+    ],
+)
+def test_sigint_at_descriptor_acquisition(tmp_path, operation, point, stage):
+    script = Path(__file__).with_name("interrupt_probe.py")
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import runpy, sys; runpy.run_path(sys.argv.pop(1), run_name='__main__')",
+            str(script),
+            str(tmp_path),
+            operation,
+            point,
+            stage,
+        ],
+        check=True,
+        timeout=15,
+    )
+
+
+def test_existing_temporary_name_is_never_removed(tmp_path, monkeypatch):
+    store = LocalStorage(tmp_path)
+    collision = tmp_path / f".shared-storage-{'a' * 32}.tmp"
+    collision.write_bytes(b"in use")
+    monkeypatch.setattr(secrets, "token_hex", lambda n: "a" * (2 * n))
+    with pytest.raises(FileExistsError):
+        store.put("new", b"data")
+    assert collision.read_bytes() == b"in use" and not store.exists("new")
+
+
+def test_preserve_already_blocked_sigint(tmp_path):
+    import signal
+
+    original = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT})
+    try:
+        store = LocalStorage(tmp_path)
+        store.put("key", b"data")
+        assert store.get("key") == b"data"
+        with pytest.raises(FileExistsError):
+            store.put("key", b"new")
+        assert signal.pthread_sigmask(signal.SIG_BLOCK, set()) == original | {signal.SIGINT}
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, original)
+
+
+def test_missing_thread_mask_support(tmp_path, monkeypatch):
+    import signal
+
+    monkeypatch.delattr(signal, "pthread_sigmask")
+    with pytest.raises(NotImplementedError):
+        LocalStorage(tmp_path / "objects")
+    assert not list(tmp_path.iterdir())

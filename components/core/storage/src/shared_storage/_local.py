@@ -3,6 +3,7 @@
 import errno
 import os
 import secrets
+import signal
 import stat
 from collections.abc import Iterable, Iterator
 from contextlib import ExitStack, contextmanager, suppress
@@ -24,26 +25,41 @@ def _key(key: str) -> Path:
 
 
 @contextmanager
+def _defer_sigint() -> Iterator[None]:
+    # A pending SIGINT can raise between open(2) returning and Python storing
+    # the fd. Block it on this thread only until the cleanup guard owns the fd.
+    previous = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT})
+    try:
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+
+
+@contextmanager
 def _directory(path: Path, *, create: bool = False, start: int | None = None) -> Iterator[int]:
     # Never resolve a path and reopen it. Even the caller's root can contain a link.
     flags = getattr(os, "O_PATH", os.O_RDONLY) | os.O_DIRECTORY | os.O_NOFOLLOW
-    fd = os.open(path.anchor or ".", flags, dir_fd=start)
+    fd = None
     try:
+        with _defer_sigint():
+            fd = os.open(path.anchor or ".", flags, dir_fd=start)
         parts = path.parts[1:] if path.anchor else path.parts
         for part in parts:
-            try:
-                child = os.open(part, flags, dir_fd=fd)
-            except FileNotFoundError:
-                if not create:
-                    raise
-                with suppress(FileExistsError):
-                    os.mkdir(part, 0o700, dir_fd=fd)
-                child = os.open(part, flags, dir_fd=fd)
-            old, fd = fd, child
-            os.close(old)
+            with _defer_sigint():
+                try:
+                    child = os.open(part, flags, dir_fd=fd)
+                except FileNotFoundError:
+                    if not create:
+                        raise
+                    with suppress(FileExistsError):
+                        os.mkdir(part, 0o700, dir_fd=fd)
+                    child = os.open(part, flags, dir_fd=fd)
+                old, fd = fd, child
+                os.close(old)
         yield fd
     finally:
-        os.close(fd)
+        if fd is not None:
+            os.close(fd)
 
 
 def _regular(info: os.stat_result) -> os.stat_result:
@@ -64,12 +80,15 @@ def _info(parent: int, name: str) -> os.stat_result:
 def _reader(parent: int, name: str) -> Iterator[int]:
     _info(parent, name)
     # Recheck the opened inode in case a FIFO or other special file won the race.
-    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+    fd = None
     try:
+        with _defer_sigint():
+            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
         _regular(os.fstat(fd))
         yield fd
     finally:
-        os.close(fd)
+        if fd is not None:
+            os.close(fd)
 
 
 def _chunks(fd: int) -> Iterator[bytes]:
@@ -86,15 +105,20 @@ def _check_target(parent: int, name: str, overwrite: bool) -> None:
         raise FileExistsError(errno.EEXIST, "Target already exists")
 
 
-def _publish(parent: int, name: str, blocks: Iterable[bytes], overwrite: bool) -> None:
+def _validate_overwrite(overwrite: bool) -> None:
     if not isinstance(overwrite, bool):
         raise TypeError("overwrite must be bool")
+
+
+def _publish(parent: int, name: str, blocks: Iterable[bytes], overwrite: bool) -> None:
     _check_target(parent, name, overwrite)
     temp = f"{_TEMP_PREFIX}{secrets.token_hex(16)}.tmp"
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
-    fd = os.open(temp, flags, 0o600, dir_fd=parent)
+    fd = None
     try:
         try:
+            with _defer_sigint():
+                fd = os.open(temp, flags, 0o600, dir_fd=parent)
             created = os.fstat(fd)
             for block in blocks:
                 pending = memoryview(block)
@@ -105,7 +129,8 @@ def _publish(parent: int, name: str, blocks: Iterable[bytes], overwrite: bool) -
                     pending = pending[count:]
             os.fsync(fd)
         finally:
-            os.close(fd)
+            if fd is not None:
+                os.close(fd)
 
         if not os.path.samestat(created, _info(parent, temp)):
             raise OSError(errno.ESTALE, "Temporary file changed")
@@ -117,7 +142,7 @@ def _publish(parent: int, name: str, blocks: Iterable[bytes], overwrite: bool) -
             # link(2), not the preflight check, decides which writer wins.
             os.link(temp, name, src_dir_fd=parent, dst_dir_fd=parent, follow_symlinks=False)
     finally:
-        if temp:
+        if fd is not None and temp:
             with suppress(FileNotFoundError):
                 os.unlink(temp, dir_fd=parent)
 
@@ -126,8 +151,14 @@ class LocalStorage:
     """A dedicated local directory. No handles are retained between calls."""
 
     def __init__(self, root: Path) -> None:
-        if os.name != "posix" or not hasattr(os, "O_NOFOLLOW"):
-            raise NotImplementedError("LocalStorage requires POSIX no-follow directory operations")
+        if (
+            os.name != "posix"
+            or not hasattr(os, "O_NOFOLLOW")
+            or not hasattr(signal, "pthread_sigmask")
+        ):
+            raise NotImplementedError(
+                "LocalStorage requires POSIX no-follow and thread signal masks"
+            )
         self._root = root.absolute()
         with _directory(self._root, create=True) as parent:
             self._identity = os.fstat(parent)
@@ -145,6 +176,7 @@ class LocalStorage:
                 yield parent
 
     def put(self, key: str, data: bytes, *, overwrite: bool = False) -> None:
+        _validate_overwrite(overwrite)
         if not isinstance(data, bytes):
             raise TypeError("data must be bytes")
         path = _key(key)
@@ -157,12 +189,14 @@ class LocalStorage:
             return b"".join(_chunks(source))
 
     def put_file(self, key: str, source: Path, *, overwrite: bool = False) -> None:
+        _validate_overwrite(overwrite)
         path = _key(key)
         with _directory(source.parent) as origin, _reader(origin, source.name) as fd:
             with self._parent(path, create=True) as parent:
                 _publish(parent, path.name, _chunks(fd), overwrite)
 
     def download_to(self, key: str, destination: Path, *, overwrite: bool = False) -> None:
+        _validate_overwrite(overwrite)
         path = _key(key)
         if (
             not destination.name

@@ -1,50 +1,11 @@
+import errno
+import os
 from dataclasses import FrozenInstanceError
 from datetime import timedelta
 from pathlib import Path
 
 import pytest
-from shared_storage import LocalStorage, ObjectStat, Storage
-
-
-class MemoryStorage:
-    """Small substitute for shared behaviour tests with trusted fixture paths."""
-
-    def __init__(self) -> None:
-        self.items: dict[str, bytes] = {}
-
-    def put(self, key: str, data: bytes, *, overwrite: bool = False) -> None:
-        if not overwrite and self.exists(key):
-            raise FileExistsError
-        self.items[key] = data
-
-    def get(self, key: str) -> bytes:
-        if not self.exists(key):
-            raise FileNotFoundError
-        return self.items[key]
-
-    def put_file(self, key: str, source: Path, *, overwrite: bool = False) -> None:
-        self.put(key, source.read_bytes(), overwrite=overwrite)
-
-    def download_to(self, key: str, destination: Path, *, overwrite: bool = False) -> None:
-        data = self.get(key)
-        with destination.open("wb" if overwrite else "xb") as stream:
-            stream.write(data)
-
-    def exists(self, key: str) -> bool:
-        return key in self.items
-
-    def stat(self, key: str) -> ObjectStat:
-        return ObjectStat(len(self.get(key)))
-
-    def delete(self, key: str) -> bool:
-        return self.items.pop(key, None) is not None
-
-
-@pytest.fixture(params=["memory", "volume"])
-def storage(request, tmp_path) -> Storage:
-    backend = MemoryStorage() if request.param == "memory" else LocalStorage(tmp_path / "objects")
-    assert isinstance(backend, Storage)
-    return backend
+from shared_storage import LocalStorage, ObjectStat
 
 
 @pytest.mark.parametrize(
@@ -117,3 +78,36 @@ def test_relative_root_bound_at_creation_and_persistent(tmp_path, monkeypatch):
     assert reopened.get("key") == b"data"
     assert reopened.stat("key").modified_at.utcoffset() == timedelta(0)
     assert ObjectStat(1).modified_at is None
+
+
+@pytest.mark.parametrize("invalid", [0, 1, None, "false"])
+def test_validate_overwrite_before_io(storage, tmp_path, invalid):
+    before = set(tmp_path.rglob("*"))
+    with pytest.raises(TypeError):
+        storage.put("new/path", b"data", overwrite=invalid)
+    with pytest.raises(TypeError):
+        storage.put_file("key", tmp_path / "missing", overwrite=invalid)
+    with pytest.raises(TypeError):
+        storage.download_to("missing", tmp_path / "missing/file", overwrite=invalid)
+    assert set(tmp_path.rglob("*")) == before
+    assert not storage.exists("new/path")
+
+
+def test_download_failure_preserves_target(storage, tmp_path, monkeypatch):
+    output = tmp_path / "out"
+    output.write_bytes(b"old")
+    storage.put("key", b"new")
+    before = set(tmp_path.rglob("*"))
+    write = os.write
+
+    def fail(fd, data):
+        write(fd, data[:1])
+        raise OSError(errno.ENOSPC, "no space")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "write", fail)
+        with pytest.raises(OSError) as raised:
+            storage.download_to("key", output, overwrite=True)
+    assert raised.value.errno == errno.ENOSPC
+    assert output.read_bytes() == b"old"
+    assert set(tmp_path.rglob("*")) == before

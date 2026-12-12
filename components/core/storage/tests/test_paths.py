@@ -38,12 +38,12 @@ def calls(store, key, source, destination):
         None,
     ],
 )
-def test_invalid_keys_fail_before_io(tmp_path, key):
-    store = LocalStorage(tmp_path)
-    for call in calls(store, key, tmp_path / "missing", tmp_path / "output"):
+def test_invalid_keys_fail_before_io(storage, tmp_path, key):
+    before = set(tmp_path.rglob("*"))
+    for call in calls(storage, key, tmp_path / "missing", tmp_path / "output"):
         with pytest.raises(ValueError):
             call()
-    assert not list(tmp_path.iterdir())
+    assert set(tmp_path.rglob("*")) == before
 
 
 @pytest.mark.parametrize("intermediate", [True, False])
@@ -254,3 +254,18 @@ def test_unwritable_destination_and_missing_parent(tmp_path):
         output.chmod(0o700)
     assert previous.read_bytes() == b"old"
     assert list(output.iterdir()) == [previous]
+
+
+def test_directory_read_permission_without_o_path(tmp_path, monkeypatch):
+    ancestor = tmp_path / "ancestor"
+    store = LocalStorage(ancestor / "root")
+    store.put("key", b"data")
+    ancestor.chmod(0o100)
+    try:
+        if hasattr(os, "O_PATH"):
+            assert store.get("key") == b"data"
+            monkeypatch.delattr(os, "O_PATH")
+        with pytest.raises(PermissionError):
+            store.get("key")
+    finally:
+        ancestor.chmod(0o700)

@@ -16,6 +16,7 @@ packages = ["src/shared_storage"]
 [tool.hatch.build.targets.sdist]
 include = [
     "/component.yaml",
+    "/RELEASES.md",
     "/src/**/*.py",
     "/src/**/py.typed",
     "/examples/*.py",
