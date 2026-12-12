@@ -1,0 +1,25 @@
+services:
+  db:
+    image: ${COMPOSE_PROJECT_NAME}:postgres
+    build:
+      context: ./empty
+      dockerfile_inline: |
+        FROM postgres:17-alpine
+        USER postgres
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/secrets/password
+    secrets: [password]
+    volumes:
+      - data:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1::5432"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 1s
+      timeout: 3s
+      retries: 60
+volumes:
+  data:
+secrets:
+  password:
+    file: ./password

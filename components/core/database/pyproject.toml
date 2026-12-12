@@ -1,0 +1,25 @@
+[build-system]
+requires = ["hatchling>=1.26,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "shared-components-database"
+version = "0.1.0"
+description = "Manage async SQLAlchemy transactions and session lifetimes."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "SQLAlchemy>=2.0.38,<2.1",
+    "greenlet>=3.1,<4",
+]
+
+[project.optional-dependencies]
+sqlite = ["aiosqlite>=0.20,<1"]
+postgresql = ["asyncpg>=0.30,<1"]
+migrations = ["alembic>=1.14,<2"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/shared_database"]
+
+[tool.hatch.build.targets.sdist]
+include = ["/component.yaml", "/src", "/examples", "/tests", "/integration"]
