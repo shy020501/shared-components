@@ -7,11 +7,11 @@
 
 | 항목 | 기준값 |
 | --- | --- |
-| 구현 커밋 | `eec92ef4ba713f5d30170df3045a369dbebd1206` |
+| 구현 커밋 | `42a46073d544e5387dc8923a813f9e4da7b8e486` |
 | 복사 대상 | `src/shared_error_handling`의 `__init__.py`, `py.typed` |
 | 복사 대상 Git tree ID | `321e845c4517837a00ddc843922d16190a94d9af` |
 | wheel | `shared_components_error_handling-0.1.0-py3-none-any.whl` |
-| SHA-256 | `e9aeecd9fa027659e3c037ca08514afaf43a756683341d19991fc51087683fc0` |
+| SHA-256 | `4c3d319aa236d607810b21e2830dac000ddcd32e9bedae543b7f21ab62f875dd` |
 | 빌드 | Ubuntu 22.04 x86-64, CPython 3.10.12, build 1.6.1, Hatchling 1.33.0, 기준 커밋의 `requirements-dev.txt` |
 
 Python 3.10 이상에서 외부 런타임 의존성 없이 [공개 API](README.md#공개-인터페이스)를 제공한다.
@@ -22,19 +22,20 @@ Python 3.10 이상에서 외부 런타임 의존성 없이 [공개 API](README.m
 ### 검증 범위
 
 - Ubuntu 22.04 x86-64, CPython 3.10.12에서 기준 커밋을 다시 빌드해 wheel 해시와 설치 파일을 대조했다.
-  FastAPI 없이 기본 예제를 실행했고 원본을 가린 wheel과 소스 복사 환경에서도 확인했다.
-- FastAPI 0.162.5와 HTTPX 0.29.0에서 HTTP 응답을 포함한 테스트 60개가 통과했다.
-  FastAPI가 가져온 OpenTelemetry 1.46.1에서 사용 중단 경고가 한 건 있었다.
-  추가로 Uvicorn 0.54.0에서 루프백 임의 포트로 200·404·500 응답과 서버 종료를 확인했다.
+  FastAPI 없이 Core 테스트 59개와 기본 예제가 통과했다. 원본을 가린 wheel과 소스 복사 환경에서도 기본 예제를 확인했다.
 - Linux amd64 소비자 이미지에서 CPython 3.13.18, UID/GID 10001, 읽기 전용 루트,
-  네트워크와 마운트 없이 wheel과 기본 예제를 확인했다. 다른 OS와 모든 Python 버전 조합은 시험하지 않았다.
+  네트워크와 마운트 없이 wheel과 기본 예제를 확인했다.
+- 별도 소비자 이미지에서 같은 Python과 실행 계정으로 FastAPI 0.168.0과 HTTPX 0.29.0을 사용했다.
+  [선택 연동 시험](tests/fastapi_integration.py) 1개와 호스트 예제가 통과했다.
+  Uvicorn 0.56.0에서 루프백 임의 포트로 200·404·500 응답과 서버 종료도 확인했다.
+  선택 연동은 Python 3.11 이상이 필요하다. 다른 OS와 모든 Python 버전 조합은 시험하지 않았다.
 
 ### 복원과 롤백
 
 저장소 루트에서 아래 POSIX 셸 명령으로 별도 디렉터리에 기준본을 복원한다.
 
 ```sh
-revision=eec92ef4ba713f5d30170df3045a369dbebd1206
+revision=42a46073d544e5387dc8923a813f9e4da7b8e486
 component=components/core/error_handling
 restore=$(mktemp -d)
 mkdir "$restore/source"
@@ -46,7 +47,7 @@ python3 -m venv "$restore/builder"
 "$restore/builder/bin/python" -m build --wheel --no-isolation --outdir "$restore" "$restore/source"
 (
   cd "$restore" || exit 1
-  printf '%s  %s\n' e9aeecd9fa027659e3c037ca08514afaf43a756683341d19991fc51087683fc0 \
+  printf '%s  %s\n' 4c3d319aa236d607810b21e2830dac000ddcd32e9bedae543b7f21ab62f875dd \
     shared_components_error_handling-0.1.0-py3-none-any.whl | sha256sum -c -
 )
 ```
