@@ -19,8 +19,18 @@ _TEMP_PREFIX = ".shared-storage-"
 def _key(key: str) -> Path:
     if not isinstance(key, str) or "\\" in key or "\0" in key or PureWindowsPath(key).drive:
         raise ValueError("Invalid storage key")
-    if any(p in ("", ".", "..") or p.startswith(_TEMP_PREFIX) for p in key.split("/")):
-        raise ValueError("Invalid storage key")
+    # Reject surrogateescape aliases before Path or any filesystem operation.
+    key.encode("utf-8", "strict")
+    for part in key.split("/"):
+        raw = os.fsencode(part)
+        if (
+            part in ("", ".", "..")
+            or part.startswith(_TEMP_PREFIX)
+            or os.fsdecode(raw) != part
+            or b"/" in raw
+            or b"\0" in raw
+        ):
+            raise ValueError("Invalid storage key")
     return Path(key)
 
 
@@ -187,6 +197,8 @@ class LocalStorage:
         _validate_overwrite(overwrite)
         path = _key(key)
 
+        source = source.absolute()
+
         def upload(op: Operation) -> None:
             with _directory(source.parent) as origin, _reader(origin, source.name) as fd:
                 with self._parent(path, create=True) as parent:
@@ -203,6 +215,8 @@ class LocalStorage:
             or destination.name.startswith(_TEMP_PREFIX)
         ):
             raise ValueError("Invalid destination")
+
+        destination = destination.absolute()
 
         def download(op: Operation) -> None:
             with self._parent(path) as parent, _reader(parent, path.name) as fd:

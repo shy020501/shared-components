@@ -301,3 +301,122 @@ def test_only_one_owner_and_publish_on_caller(tmp_path, monkeypatch):
     with ThreadPoolExecutor(max_workers=1) as pool:
         pool.submit(store.put, "second", b"data").result()
     assert len(opened) == 1 and opened == published
+
+
+@pytest.mark.parametrize("point", ["before", "after", "recovery_failure"])
+def test_native_startup_interrupt(tmp_path, point):
+    script = Path(__file__).with_name("start_probe.py")
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import runpy, sys; runpy.run_path(sys.argv.pop(1), run_name='__main__')",
+            str(script),
+            str(tmp_path),
+            point,
+        ],
+        check=True,
+        timeout=15,
+    )
+
+
+def test_no_restart_after_completed_thread(tmp_path, monkeypatch):
+    store = LocalStorage(tmp_path)
+    start, join = threading.Thread.start, threading.Thread.join
+    calls = 0
+    interrupted = False
+
+    def count_starts(worker):
+        nonlocal calls
+        calls += 1
+        return start(worker)
+
+    def interrupt_after_join(worker):
+        nonlocal interrupted
+        join(worker)
+        if not interrupted:
+            interrupted = True
+            raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(threading.Thread, "start", count_starts)
+        patch.setattr(threading.Thread, "join", interrupt_after_join)
+        with pytest.raises(KeyboardInterrupt):
+            store.put("key", b"published")
+    assert calls == 1
+    assert store.get("key") == b"published"
+
+
+def test_unsupported_bootstrap_before_io(tmp_path, monkeypatch):
+    with monkeypatch.context() as patch:
+        patch.delattr(threading.Thread, "_bootstrap")
+        with pytest.raises(NotImplementedError):
+            LocalStorage(tmp_path / "uncreated")
+    assert not list(tmp_path.iterdir())
+
+
+def test_failed_operations_release_arguments_without_cyclic_gc(tmp_path, monkeypatch):
+    import gc
+    import weakref
+
+    class Marker:
+        pass
+
+    class Payload(bytes):
+        pass
+
+    store = LocalStorage(tmp_path)
+    store.put("key", b"old")
+    source = tmp_path / "input"
+    source.write_bytes(b"data")
+    markers = []
+
+    def fail(fd, pending):
+        tag = Marker()
+        markers.append(weakref.ref(tag))
+        raise OSError(errno.ENOSPC, "no space")
+
+    def write():
+        data = Payload(b"data")
+        data.tag = Marker()
+        markers.append(weakref.ref(data.tag))
+        try:
+            store.put("key", data)
+        except FileExistsError:
+            pass
+        try:
+            store.put_file("key", source, overwrite=True)
+        except OSError as exc:
+            assert exc.errno == errno.ENOSPC
+
+    monkeypatch.setattr(os, "write", fail)
+    enabled = gc.isenabled()
+    gc.disable()
+    try:
+        for _ in range(20):
+            write()
+        assert len(markers) == 40
+        assert all(ref() is None for ref in markers)
+    finally:
+        if enabled:
+            gc.enable()
+
+
+@pytest.mark.parametrize(
+    "feature", ["implementation", "free_threaded", "gil_disabled", "gil_unknown"]
+)
+def test_unsupported_main_thread_before_io(tmp_path, monkeypatch, feature):
+    from types import SimpleNamespace
+
+    with monkeypatch.context() as patch:
+        if feature == "implementation":
+            patch.setattr(sys, "implementation", SimpleNamespace(name="other"))
+        elif feature == "free_threaded":
+            patch.setattr(sys, "abiflags", "t", raising=False)
+        else:
+            patch.setattr(sys, "version_info", (3, 13))
+            query = (lambda: False) if feature == "gil_disabled" else None
+            patch.setattr(sys, "_is_gil_enabled", query, raising=False)
+        with pytest.raises(NotImplementedError):
+            LocalStorage(tmp_path / "uncreated")
+    assert not list(tmp_path.iterdir())

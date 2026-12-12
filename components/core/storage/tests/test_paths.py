@@ -269,3 +269,103 @@ def test_directory_read_permission_without_o_path(tmp_path, monkeypatch):
             store.get("key")
     finally:
         ancestor.chmod(0o700)
+
+
+@pytest.mark.parametrize("invalid", ["\udcc3\udca9", "\udfff", "bad/\ud800", "\udc80"])
+def test_reject_surrogate_keys_without_touching_existing_bytes(storage, tmp_path, invalid):
+    storage.put("é", b"original")
+    for call in calls(storage, invalid, tmp_path / "missing", tmp_path / "out"):
+        with pytest.raises(ValueError):
+            call()
+    assert storage.get("é") == b"original"
+    assert not (tmp_path / "out").exists()
+
+
+def test_non_utf8_filename_is_preserved(tmp_path):
+    store = LocalStorage(tmp_path)
+    raw_name = os.fsencode(tmp_path) + b"/\x80"
+    with open(raw_name, "xb") as stream:
+        stream.write(b"original")
+    for call in calls(store, "\udc80", tmp_path / "missing", tmp_path / "out"):
+        with pytest.raises(ValueError):
+            call()
+    with open(raw_name, "rb") as stream:
+        assert stream.read() == b"original"
+
+
+@pytest.mark.parametrize("exists", [True, False])
+def test_reserved_download_destination(storage, tmp_path, exists):
+    storage.put("key", b"new")
+    destination = tmp_path / f".shared-storage-{'a' * 32}.tmp"
+    if exists:
+        destination.write_bytes(b"preserve")
+    with pytest.raises(ValueError):
+        storage.download_to("key", destination, overwrite=True)
+    if exists:
+        assert destination.read_bytes() == b"preserve"
+    else:
+        assert not destination.exists()
+
+
+@pytest.mark.parametrize("intermediate", [True, False])
+def test_host_path_links(storage, tmp_path, intermediate):
+    storage.put("key", b"new")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    victim = outside / "file"
+    victim.write_bytes(b"preserve")
+    path = tmp_path / "sub" / "file"
+    if intermediate:
+        path.parent.symlink_to(outside)
+    else:
+        path.parent.mkdir()
+        path.symlink_to(victim)
+    with pytest.raises(OSError):
+        storage.put_file("copy", path)
+    with pytest.raises(OSError):
+        storage.download_to("key", path, overwrite=True)
+    assert not storage.exists("copy")
+    assert victim.read_bytes() == b"preserve"
+    assert path.read_bytes() == b"preserve"
+
+
+@pytest.mark.parametrize("download", [True, False])
+def test_relative_file_paths_are_fixed_before_handoff(tmp_path, monkeypatch, download):
+    import threading
+
+    root = tmp_path / "objects"
+    store = LocalStorage(root)
+    store.put("saved", b"saved")
+    first, second = tmp_path / "a", tmp_path / "b"
+    for folder, data in ((first, b"a"), (second, b"b")):
+        folder.mkdir()
+        (folder / "input").write_bytes(data)
+        (folder / "dest").write_bytes(data)
+    monkeypatch.chdir(first)
+    entered, changed = threading.Event(), threading.Event()
+    original = os.open
+
+    def change_cwd():
+        if entered.wait(5):
+            os.chdir(second)
+            changed.set()
+
+    def pause(*args, **kwargs):
+        entered.set()
+        assert changed.wait(5)
+        return original(*args, **kwargs)
+
+    changer = threading.Thread(target=change_cwd)
+    changer.start()
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "open", pause)
+        if download:
+            store.download_to("saved", Path("dest"), overwrite=True)
+        else:
+            store.put_file("copy", Path("input"))
+    changer.join()
+    assert Path.cwd() == second
+    assert (second / "dest").read_bytes() == b"b"
+    assert (first / "dest").read_bytes() == (b"saved" if download else b"a")
+    if not download:
+        assert store.get("copy") == b"a"

@@ -1,6 +1,8 @@
 import os
+import secrets
+import stat
+from contextlib import ExitStack, contextmanager
 from pathlib import Path, PureWindowsPath
-from tempfile import NamedTemporaryFile
 
 import pytest
 from shared_storage import LocalStorage, ObjectStat, Storage
@@ -11,9 +13,33 @@ def validate(key, overwrite=False):
         raise TypeError
     if not isinstance(key, str) or PureWindowsPath(key).drive or "\\" in key or "\0" in key:
         raise ValueError
+    key.encode("utf-8", "strict")
     for part in key.split("/"):
+        raw = os.fsencode(part)
+        if os.fsdecode(raw) != part or b"/" in raw or b"\0" in raw:
+            raise ValueError
         if part in ("", ".", "..") or part.startswith(".shared-storage-"):
             raise ValueError
+
+
+@contextmanager
+def host_parent(path):
+    """Use only fixture paths and pin each real directory for the file adapter."""
+    with ExitStack() as stack:
+        parent = None
+        for part in path.absolute().parent.parts:
+            parent = os.open(part, os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY, dir_fd=parent)
+            stack.callback(os.close, parent)
+        yield parent
+
+
+def check_file(parent, name):
+    try:
+        info = os.stat(name, dir_fd=parent, follow_symlinks=False)
+    except FileNotFoundError:
+        return
+    if not stat.S_ISREG(info.st_mode):
+        raise OSError("Expected a regular file")
 
 
 class MemoryStorage:
@@ -37,25 +63,37 @@ class MemoryStorage:
 
     def put_file(self, key: str, source: Path, *, overwrite: bool = False) -> None:
         validate(key, overwrite)
-        self.put(key, source.read_bytes(), overwrite=overwrite)
+        with host_parent(source) as parent:
+            check_file(parent, source.name)
+            fd = os.open(source.name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=parent)
+            with os.fdopen(fd, "rb") as stream:
+                self.put(key, stream.read(), overwrite=overwrite)
 
     def download_to(self, key: str, destination: Path, *, overwrite: bool = False) -> None:
         validate(key, overwrite)
+        name = destination.name
+        if name in ("", "..") or name.startswith(".shared-storage-"):
+            raise ValueError
         data = self.get(key)
-        temp = None
-        try:
-            with NamedTemporaryFile(dir=destination.parent, delete=False) as stream:
-                temp = Path(stream.name)
-                if os.write(stream.fileno(), data) != len(data):
-                    raise OSError("short write")
-                os.fsync(stream.fileno())
-            if overwrite:
-                os.replace(temp, destination)
-            else:
-                os.link(temp, destination)
-        finally:
-            if temp is not None:
-                temp.unlink(missing_ok=True)
+        with host_parent(destination) as parent:
+            check_file(parent, name)
+            temp = f".shared-storage-{secrets.token_hex(16)}.tmp"
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+            fd = os.open(temp, flags, 0o600, dir_fd=parent)
+            try:
+                with os.fdopen(fd, "wb") as stream:
+                    if os.write(stream.fileno(), data) != len(data):
+                        raise OSError("short write")
+                    os.fsync(stream.fileno())
+                if overwrite:
+                    check_file(parent, name)
+                    os.replace(temp, name, src_dir_fd=parent, dst_dir_fd=parent)
+                    temp = None
+                else:
+                    os.link(temp, name, src_dir_fd=parent, dst_dir_fd=parent, follow_symlinks=False)
+            finally:
+                if temp is not None:
+                    os.unlink(temp, dir_fd=parent)
 
     def exists(self, key: str) -> bool:
         validate(key)
