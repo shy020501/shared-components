@@ -3,7 +3,8 @@
 import _thread
 import threading
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from functools import partial
 from itertools import starmap
 from typing import Any
 
@@ -13,6 +14,14 @@ _set_sentinel = getattr(_thread, "_set_sentinel", None)
 
 def available() -> bool:
     return callable(_start_joinable) or callable(_set_sentinel)
+
+
+def guarded_entry(job: Generator[None, None, None]) -> Callable[[], None]:
+    # Arm the job's exception handlers before giving the callback to a thread.
+    # The C iterator resumes the guarded body even when a Python monitoring
+    # hook prevents the thread from executing its first instruction there.
+    next(job)
+    return partial(deque(maxlen=0).extend, job)
 
 
 def _launch_args(entry: Callable[[], None]) -> tuple[Callable[..., Any], tuple]:
@@ -51,7 +60,7 @@ class Startup:
         self.started = False
 
     def start(self) -> None:
-        launch, args = _launch_args(self._serve)
+        launch, args = _launch_args(guarded_entry(self._coordinate()))
         # Both the call and the publication of its return value stay in C.
         # The deque already has room. A trace/profile callback or SIGINT can
         # interrupt before creation or after the result is recorded.
@@ -65,22 +74,28 @@ class Startup:
         self._pending = None
         self._admitted.set()
 
-    def _serve(self) -> None:
+    def _coordinate(self) -> Generator[None, None, None]:
         try:
-            if _start_joinable is None:
-                lock = _set_sentinel()
-                lock.acquire()
-                self._exit = _ExitLock(lock)
-            self._admitted.wait()
-            worker = self._pending
-            self._pending = None
-            if worker is not None:
-                worker.start()
-                self.started = True
+            yield
+            self._serve()
+        except GeneratorExit:
+            raise
         except BaseException as exc:
             self.error = exc
         finally:
             self._finished.set()
+
+    def _serve(self) -> None:
+        if _start_joinable is None:
+            lock = _set_sentinel()
+            lock.acquire()
+            self._exit = _ExitLock(lock)
+        self._admitted.wait()
+        worker = self._pending
+        self._pending = None
+        if worker is not None:
+            worker.start()
+            self.started = True
 
     def join(self) -> None:
         if not self._receipt:

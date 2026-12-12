@@ -100,7 +100,7 @@ python -m pytest -q tests
 python examples/basic.py
 ```
 
-[공통 계약](tests/test_contract.py)은 메모리 대역과 임시 볼륨에서 실행한다. [경로 시험](tests/test_paths.py) 중 키 오류, 예약된 다운로드 이름과 입출력 심볼릭 링크 거부는 두 구현에 공통으로 적용한다. 로컬 구현에는 [경로·권한·링크 교체](tests/test_paths.py)와 [동시 공개·중단·디스크 오류](tests/test_atomic.py) 시험을 적용한다. [SIGINT 시험](tests/interrupt_probe.py)은 별도 프로세스에서 유휴 스레드 유무에 따라 FD 할당 직전·직후와 닫기 직전, 보조 스레드 시작 중, 공개 전후 및 정리 중의 동작을 검증한다. [스레드 시작 시험](tests/start_probe.py)은 별도 프로세스에서 인수 준비·반환, 생성 전후, 1.25초 등록 지연, 두 번째 SIGINT, 감사 훅 거부와 센티널 오류를 검증한다. 테스트 도구는 런타임에 필요 없다.
+[공통 계약](tests/test_contract.py)은 메모리 대역과 임시 볼륨에서 실행한다. [경로 시험](tests/test_paths.py) 중 키 오류, 예약된 다운로드 이름과 입출력 심볼릭 링크 거부는 두 구현에 공통으로 적용한다. 로컬 구현에는 [경로·권한·링크 교체](tests/test_paths.py)와 [동시 공개·중단·디스크 오류](tests/test_atomic.py) 시험을 적용한다. [SIGINT 시험](tests/interrupt_probe.py)은 별도 프로세스에서 유휴 스레드 유무에 따라 FD 할당 직전·직후와 닫기 직전, 보조 스레드 시작 중, 공개 전후 및 정리 중의 동작을 검증한다. [스레드 시작 시험](tests/start_probe.py)은 별도 프로세스에서 인수 준비·반환, 생성 전후, 1.25초 등록 지연, 두 번째 SIGINT, 감사·모니터링 훅 거부와 센티널 오류를 검증한다. 테스트 도구는 런타임에 필요 없다.
 
 별도 부하 시험은 Linux Docker Engine, Compose, cgroup v2의 `memory.peak`, 기본 이미지 공급원과 4 GiB 이상 여유 공간이 필요하다.
 

@@ -2,12 +2,12 @@
 
 import sys
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Generator
 from concurrent.futures import Future
 from queue import SimpleQueue
 from typing import TypeVar
 
-from ._startup import OwnerExit, Startup, available
+from ._startup import OwnerExit, Startup, available, guarded_entry
 
 _T = TypeVar("_T")
 _Action = Callable[[], None]
@@ -57,20 +57,24 @@ def run(work: Callable[[Operation], _T]) -> _T:
     admission: SimpleQueue[Callable[[Operation], _T] | None] = SimpleQueue()
     outcome: Future[_T] | None = Future()
 
-    def own_files() -> None:
-        assert outcome is not None
+    def own_files() -> Generator[None, None, None]:
         try:
+            yield
+            assert outcome is not None
             # No I/O until start() returned and the caller admitted this operation.
             task = admission.get()
             if task is not None and not operation.release.is_set():
                 outcome.set_result(task(operation))
         except BaseException as exc:
-            outcome.set_exception(exc)
+            if outcome is not None:
+                outcome.set_exception(exc)
         finally:
             operation.ready.put(None)
 
     startup = Startup()
-    owner = threading.Thread(target=own_files, name="shared-storage-io", daemon=False)
+    owner = threading.Thread(
+        target=guarded_entry(own_files()), name="shared-storage-io", daemon=False
+    )
     owner_exit = OwnerExit(owner)
     try:
         startup.start()

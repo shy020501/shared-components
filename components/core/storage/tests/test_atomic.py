@@ -314,7 +314,8 @@ def test_only_one_owner_and_publish_on_caller(tmp_path, monkeypatch):
         "recovery_failure",
         "second_interrupt",
     ]
-    + (["audit", "audit_error", "monitor"] if sys.version_info >= (3, 13) else [])
+    + (["monitor", "monitor_coordinator", "monitor_owner"] if sys.version_info >= (3, 12) else [])
+    + (["audit", "audit_error"] if sys.version_info >= (3, 13) else [])
     + (["sentinel_error"] if sys.version_info < (3, 13) else []),
 )
 def test_native_startup_interrupt(tmp_path, point):

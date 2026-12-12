@@ -30,6 +30,7 @@ def probe(folder: Path, point: str) -> None:
     coordinator_exited = threading.Event()
     owner_exited = threading.Event()
     second = False
+    entry_rejected = False
     retained = []
     coordinators = []
     owners = []
@@ -110,6 +111,16 @@ def probe(folder: Path, point: str) -> None:
         if code is _startup.Startup.start.__code__ and getattr(func, "__name__", "") == "extend":
             interrupt()
 
+    def reject_entry(code, offset):
+        nonlocal entry_rejected
+        if entry_rejected or threading.get_ident() == main_ident:
+            return
+        coordinator = code is _startup.Startup._coordinate.__code__
+        owner = code.co_name == "own_files"
+        if (point == "monitor_coordinator" and coordinator) or (point == "monitor_owner" and owner):
+            entry_rejected = True
+            raise rejected
+
     def fail_sentinel():
         raise rejected
 
@@ -120,7 +131,13 @@ def probe(folder: Path, point: str) -> None:
         try:
             store.put("key", payload, overwrite=True)
         except PermissionError as exc:
-            assert point in {"audit_error", "sentinel_error"} and exc is rejected
+            assert point in {
+                "audit_error",
+                "sentinel_error",
+                "monitor_coordinator",
+                "monitor_owner",
+            }
+            assert exc is rejected
             exc.__traceback__ = None
         except KeyboardInterrupt:
             assert sent.is_set()
@@ -142,27 +159,40 @@ def probe(folder: Path, point: str) -> None:
             stack.callback(sys.setprofile, None)
         elif point in {"audit", "audit_error"}:
             sys.addaudithook(audit)
-        elif point == "monitor":
+        elif point.startswith("monitor"):
             sys.monitoring.use_tool_id(3, "storage-startup-test")
             stack.callback(sys.monitoring.free_tool_id, 3)
-            sys.monitoring.register_callback(3, sys.monitoring.events.C_RETURN, monitor)
-            sys.monitoring.set_events(3, sys.monitoring.events.CALL)
+            if point == "monitor":
+                sys.monitoring.register_callback(3, sys.monitoring.events.C_RETURN, monitor)
+                sys.monitoring.set_events(3, sys.monitoring.events.CALL)
+            else:
+                sys.monitoring.register_callback(3, sys.monitoring.events.PY_RESUME, reject_entry)
+                sys.monitoring.set_events(3, sys.monitoring.events.PY_RESUME)
             stack.callback(sys.monitoring.set_events, 3, 0)
         elif point == "sentinel_error":
             stack.enter_context(patch.object(_startup, "_set_sentinel", fail_sentinel))
         attempt()
 
     assert threads == set(threading.enumerate())
-    if point in {"after", "second_interrupt", "monitor", "managed_after", "sentinel_error"}:
+    if point in {
+        "after",
+        "second_interrupt",
+        "monitor",
+        "managed_after",
+        "sentinel_error",
+        "monitor_owner",
+    }:
         assert len(coordinators) == 1 and coordinator_exited.is_set()
     else:
         assert not coordinators
-    if point == "managed_after":
+    if point in {"managed_after", "monitor_owner"}:
         assert len(owners) == 1 and owner_exited.is_set() and not owners[0].is_alive()
     else:
         assert not owners
     if point == "second_interrupt":
         assert second
+    if point in {"monitor_coordinator", "monitor_owner"}:
+        assert entry_rejected
     assert open_handles() == handles
     assert not list(folder.glob(".shared-storage-*"))
     assert store.get("key") == b"old"
