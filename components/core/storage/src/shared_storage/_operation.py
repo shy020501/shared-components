@@ -21,6 +21,7 @@ class Operation:
         self.release = threading.Event()
         self._publication = threading.Lock()
         self._action: _Action | None = None
+        self._published = False
 
     def checkpoint(self) -> None:
         if self.release.is_set():
@@ -39,12 +40,15 @@ class Operation:
             finally:
                 with self._publication:
                     self._action = None
+            if not self._published:
+                raise InterruptedError("Storage publication did not complete")
 
     def publish(self, action: _Action) -> None:
         with self._publication:
             # The owner may have failed after sending the request.
             if self._action is action:
                 action()
+                self._published = True
 
 
 def _check_thread_support() -> None:

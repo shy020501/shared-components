@@ -313,6 +313,19 @@ def test_owner_failure_revokes_pending_publication(tmp_path, monkeypatch):
     assert not list(tmp_path.glob(".shared-storage-*"))
 
 
+def test_unpublished_write_cannot_return_success(tmp_path, monkeypatch):
+    from shared_storage._operation import Operation
+
+    store = LocalStorage(tmp_path)
+    store.put("key", b"old")
+    with monkeypatch.context() as patch:
+        patch.setattr(Operation, "publish", lambda operation, action: None)
+        with pytest.raises(InterruptedError, match="publication did not complete"):
+            store.put("key", b"new", overwrite=True)
+    assert store.get("key") == b"old"
+    assert not list(tmp_path.glob(".shared-storage-*"))
+
+
 def test_only_one_owner_and_publish_on_caller(tmp_path, monkeypatch):
     store = LocalStorage(tmp_path)
     opened, published = set(), set()
@@ -366,7 +379,11 @@ def test_only_one_owner_and_publish_on_caller(tmp_path, monkeypatch):
         else []
     )
     + (["audit", "audit_error", "audit_interrupt"] if sys.version_info >= (3, 13) else [])
-    + (["sentinel_error"] if sys.version_info < (3, 13) else []),
+    + (
+        ["sentinel_error", "legacy_put", "legacy_delete", "legacy_cleanup", "legacy_snapshot"]
+        if sys.version_info < (3, 13)
+        else []
+    ),
 )
 def test_native_startup_interrupt(tmp_path, point):
     script = Path(__file__).with_name("start_probe.py")

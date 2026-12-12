@@ -1,8 +1,10 @@
 """Start and join the native file owner without a Python Thread.start handshake."""
 
 import _thread
+import os
 import sys
 import threading
+import time
 from collections import deque
 from collections.abc import Callable, Generator
 from functools import partial
@@ -39,6 +41,9 @@ class _ExitLock:
         self.acquired: deque[bool] = deque(maxlen=1)
         self.released: deque[None] = deque(maxlen=1)
 
+    def is_done(self) -> bool:
+        return bool(self.acquired) or not self.lock.locked()
+
     def wait(self) -> None:
         # A hook can interrupt either native call as it returns. The receipts
         # let a retry release an acquired lock exactly once.
@@ -48,6 +53,47 @@ class _ExitLock:
             self.released.extend(starmap(self.lock.release, ((),)))
 
 
+class _FailedLegacyExit:
+    """Observe cleanup when the CPython thread-state sentinel could not be installed."""
+
+    def __init__(self, receipt: deque[Any]) -> None:
+        self.receipt = receipt
+        self.directory: deque[int] = deque(maxlen=1)
+        self.closed: deque[None] = deque(maxlen=1)
+        self._terminated = False
+
+    def pin(self) -> None:
+        if sys.platform == "linux":
+            # Pin this task's proc entry. Looking up a numeric TID repeatedly
+            # could instead observe an unrelated thread after TID reuse.
+            flags = os.O_DIRECTORY | getattr(os, "O_PATH", os.O_RDONLY)
+            self.directory.extend(starmap(os.open, (("/proc/thread-self", flags),)))
+
+    def is_done(self) -> bool:
+        if self._terminated:
+            return True
+        if self.directory:
+            try:
+                os.stat("stat", dir_fd=self.directory[0])
+            except (FileNotFoundError, ProcessLookupError):
+                self._terminated = True
+                return True
+            except OSError:
+                pass
+            else:
+                return False
+        # In GIL-enabled CPython 3.10–3.12 this snapshot includes states
+        # without a Python frame or active exception, including TLS cleanup.
+        self._terminated = self.receipt[0] not in sys._current_exceptions()
+        return self._terminated
+
+    def wait(self) -> None:
+        while not self.is_done():
+            time.sleep(0.01)
+        if self.directory and not self.closed:
+            self.closed.extend(starmap(os.close, ((self.directory[0],),)))
+
+
 class NativeOwner:
     """The launch entry holds no file work until the caller confirms its launch."""
 
@@ -55,7 +101,10 @@ class NativeOwner:
         self._receipt: deque[Any] = deque(maxlen=1)
         self._admitted = threading.Event()
         self._legacy_ready = threading.Event()
-        self._exit: _ExitLock | None = None
+        self._exit: _ExitLock | _FailedLegacyExit | None = None
+        self._failed_legacy_exit = (
+            _FailedLegacyExit(self._receipt) if _start_joinable is None else None
+        )
         self._pending: Callable[[], None] | None = None
         self._trace = threading.gettrace()
         self._profile = threading.getprofile()
@@ -95,6 +144,12 @@ class NativeOwner:
                     self._prepare_legacy_exit()
                 except BaseException:
                     pass  # Preserve the launch failure. No file work was accepted.
+            if self._failed_legacy_exit is not None and self._exit is None:
+                try:
+                    self._failed_legacy_exit.pin()
+                except BaseException:
+                    pass  # An unavailable proc entry leaves the CPython snapshot path.
+                self._exit = self._failed_legacy_exit
         finally:
             self._legacy_ready.set()
 
@@ -119,9 +174,8 @@ class NativeOwner:
     def is_done(self) -> bool:
         if _start_joinable is not None:
             return self._receipt[0].is_done()
-        if self._exit is not None:
-            return not self._exit.lock.locked()
-        return self._legacy_ready.is_set()
+        state = self._exit
+        return state is not None and state.is_done()
 
     def join(self) -> None:
         if not self._receipt:
@@ -130,5 +184,6 @@ class NativeOwner:
             self._receipt[0].join()
         else:
             self._legacy_ready.wait()
-            if self._exit is not None:
-                self._exit.wait()
+            state = self._exit
+            if state is not None:
+                state.wait()

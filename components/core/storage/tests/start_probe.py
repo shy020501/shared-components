@@ -1,6 +1,7 @@
 """Exercise native startup and cancellation in a fresh interpreter."""
 
 import gc
+import inspect
 import signal
 import sys
 import threading
@@ -11,6 +12,114 @@ from unittest.mock import patch
 
 from interrupt_probe import open_handles
 from shared_storage import LocalStorage, _startup
+from shared_storage._operation import Operation
+
+
+def legacy_publication(folder: Path, point: str) -> None:
+    """Publish after the caller observes a missing legacy exit state."""
+    store = LocalStorage(folder)
+    store.put("key", b"old")
+    prepare = threading.Event()
+    requested = threading.Event()
+    sentinel = _startup._set_sentinel
+    commit = Operation.commit
+    done = _startup.NativeOwner.is_done
+    lines, first = inspect.getsourcelines(done)
+    check = first + next(
+        index for index, line in enumerate(lines) if "return state is not None" in line
+    )
+
+    def delayed_sentinel():
+        assert prepare.wait(5)
+        return sentinel()
+
+    def observe_request(operation, action):
+        wait = operation.release.wait
+
+        def wait_after_request():
+            requested.set()
+            return wait()
+
+        operation.release.wait = wait_after_request
+        return commit(operation, action)
+
+    def trace(frame, event, argument):
+        if frame.f_code is done.__code__ and event == "line" and frame.f_lineno == check:
+            prepare.set()
+            assert requested.wait(5)
+        return trace
+
+    with (
+        patch.object(_startup, "_set_sentinel", delayed_sentinel),
+        patch.object(Operation, "commit", observe_request),
+    ):
+        sys.settrace(trace)
+        try:
+            if point == "legacy_put":
+                assert store.put("key", b"new", overwrite=True) is None
+            else:
+                assert store.delete("key") is True
+        finally:
+            sys.settrace(None)
+    assert requested.is_set()
+    if point == "legacy_put":
+        assert (folder / "key").read_bytes() == b"new"
+    else:
+        assert not (folder / "key").exists()
+    assert not list(folder.glob(".shared-storage-*"))
+
+
+def failed_legacy_cleanup(folder: Path, point: str) -> None:
+    """Keep native cleanup alive beyond the failed bootstrap's last instruction."""
+    store = LocalStorage(folder)
+    store.put("key", b"old")
+    handles = open_handles()
+    local = threading.local()
+    entered, release, exited = (threading.Event() for _ in range(3))
+    error = MemoryError("sentinel preparation failed")
+    is_done = _startup._FailedLegacyExit.is_done
+    ids = []
+
+    class Cleanup:
+        def __del__(self):
+            entered.set()
+            if release.wait(5):
+                exited.set()
+
+    def deny_sentinel():
+        ids.append(threading.get_ident())
+        local.cleanup = Cleanup()
+        raise error
+
+    def deny_proc_entry(observer):
+        raise FileNotFoundError("/proc/thread-self")
+
+    def observe_cleanup(observer):
+        if not release.is_set():
+            assert entered.wait(5)
+            assert not is_done(observer)
+            release.set()
+            return False
+        return is_done(observer)
+
+    with ExitStack() as stack:
+        if point == "legacy_snapshot":
+            stack.enter_context(patch.object(_startup._FailedLegacyExit, "pin", deny_proc_entry))
+        stack.enter_context(patch.object(_startup, "_set_sentinel", deny_sentinel))
+        stack.enter_context(patch.object(_startup._FailedLegacyExit, "is_done", observe_cleanup))
+        try:
+            store.put("key", b"new", overwrite=True)
+        except MemoryError as exc:
+            assert exc is error
+            assert exited.is_set()
+            assert ids[0] not in sys._current_exceptions()
+        else:
+            raise AssertionError("native startup failure was not propagated")
+        finally:
+            release.set()
+    assert open_handles() == handles
+    assert store.get("key") == b"old"
+    assert not list(folder.glob(".shared-storage-*"))
 
 
 def probe(folder: Path, point: str) -> None:
@@ -242,4 +351,10 @@ def probe(folder: Path, point: str) -> None:
 
 
 if __name__ == "__main__":
-    probe(Path(sys.argv[1]), sys.argv[2])
+    folder, point = Path(sys.argv[1]), sys.argv[2]
+    if point in {"legacy_put", "legacy_delete"}:
+        legacy_publication(folder, point)
+    elif point in {"legacy_cleanup", "legacy_snapshot"}:
+        failed_legacy_cleanup(folder, point)
+    else:
+        probe(folder, point)
