@@ -102,7 +102,7 @@ python3 -m venv "$restore/builder"
 
 ## 6. React Web 소스와 npm 패키지
 
-[React 예제](../../templates/component/react/)를 사용해 두 방식 중 하나를 새 호스트에서 확인한다. 실제 도입 시에는 선택한 항목의 경로, 공개 import, 코드와 버전을 사용한다. 아래 명령은 저장소 루트, POSIX 셸, Node.js 24, npm 11에서 시작한다. 각 방식은 새 `consumer` 경로에서 실행한다.
+[React 예제](../../templates/component/react/)를 사용해 두 방식 중 하나를 새 호스트에서 확인한다. 실제 도입 시에는 선택한 항목의 경로, 공개 import, 코드와 버전을 사용한다. 공개 이름 중 `Props`로 끝나거나 서명이 `type` 또는 `interface`와 공백으로 시작하는 항목은 타입 전용이다. 예를 들어 `import { Counter, type CounterProps } from "@shared-components/sample"`처럼 컴포넌트 값과 타입을 구분한다. 아래 명령은 저장소 루트, POSIX 셸, Node.js 24, npm 11에서 시작한다. 각 방식은 새 `consumer` 경로에서 실행한다.
 
 ```sh
 component=templates/component/react

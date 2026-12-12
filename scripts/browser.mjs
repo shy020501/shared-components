@@ -17,6 +17,7 @@ assert.notEqual(readlinkSync("/proc/self/ns/net"), network);
 const version = name => json(`node_modules/${name}/package.json`).version;
 assert.equal(version("react"), version("react-dom"), "React and React DOM versions differ");
 const api = [];
+const exportErrors = [];
 const assets = {
   ".svg": "image/svg+xml", ".jpeg": "image/jpeg", ".gif": "image/gif", ".woff": "font/woff",
   ".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp", ".woff2": "font/woff2",
@@ -57,37 +58,40 @@ for (const [name, item] of Object.entries(contracts)) {
   assert(keys.every(key => /^[A-Za-z_$][\w$]*$/.test(key)), "expected named exports");
   const runtime = await runtimeExports(aliases[name]?.[0] ?? name);
   const prefix = `P${api.length}`;
-  const names = keys.map(key => `${key} as ${prefix}_${key}`);
-  api.push(`import type { ${names.join(", ")} } from "${name}";`);
-  // Generic Props do not need to be instantiated to check the type-only export.
   api.push(`type ${prefix} = keyof typeof import("${name}");`);
-  for (const key of props) {
-    api.push(`const ${prefix}_${key}_type: "${key}" extends ${prefix} ? never : true = true;`);
+  let hasComponent = false;
+  for (const key of keys) {
+    // Only the explicit type markers affect classification. Never compile a
+    // signature from metadata. Importing a generic type needs no type arguments.
+    const signature = item.api[key].trim();
+    const typeOnly = props.includes(key) || /^(type|interface)\s/.test(signature);
+    const binding = `${prefix}_${key}`;
+    if (typeOnly) {
+      api.push(`import type { ${key} as ${binding} } from "${name}";`);
+      api.push(`const type_${binding}: "${key}" extends ${prefix} ? never : true = true;`);
+      if (runtime.has(key)) exportErrors.push(`${name}: expected type-only export ${key}`);
+      continue;
+    }
+
+    // Use every promised value in an expression. A type-only re-export can
+    // disappear from both keyof typeof import(...) and the JS export list.
+    const component = /^[A-Z]/.test(key);
+    assert(component || /^[a-z]/.test(key), `${name}: expected a letter at the start of ${key}`);
+    hasComponent ||= component;
+    api.push(`import { ${key} as ${binding} } from "${name}";`);
+    let expected = "unknown";
+    if (component) {
+      expected = "React.JSXElementConstructor<any>";
+    } else if (signature.includes("=>") || signature.includes("(")) {
+      expected = "React.JSXElementConstructor<any> | ((...a: never[]) => unknown)";
+    }
+    api.push(`const value_${binding}: ${expected} = ${binding};`);
+    if (!runtime.has(key)) {
+      const kind = component ? "component" : "value";
+      exportErrors.push(`${name}: No matching export for ${kind} ${key}`);
+    }
   }
-  // Signatures remain descriptive text. Never evaluate them as TypeScript.
-  for (const [key, description] of Object.entries(item.api)) {
-    const signature = description.trim();
-    if (props.includes(key) || /^(type |interface |\{)/.test(signature)) continue;
-    if (!signature.includes("=>") && !signature.includes("(")) continue;
-    const value = `${prefix}_value_${key}`;
-    api.push(`
-      import { ${key} as ${value} } from "${name}";
-      const ${value}_check: React.JSXElementConstructor<any> | ((...a: never[]) => unknown)
-        = ${value};
-    `);
-  }
-  // Only TypeScript values must exist in JS. Type-only exports remain legal.
-  for (const key of keys.filter(key => !runtime.has(key))) {
-    api.push(`const ${prefix}_runtime_${key}: "${key}" extends ${prefix}
-      ? "No matching export for ${key} in ${name}" : true = true;`);
-  }
-  const documented = keys.filter(key => runtime.has(key)).map(key => JSON.stringify(key)).join(" | ") || "never";
-  api.push(`
-    type ${prefix}_values = (typeof import("${name}"))[${prefix} & (${documented})];
-    type ${prefix}_components = Extract<${prefix}_values, React.JSXElementConstructor<any>>;
-    const ${prefix}_component: [${prefix}_components] extends [never]
-      ? "Missing documented React component in ${name}" : true = true;
-  `);
+  assert(hasComponent, `${name}: missing documented React component`);
   sources[name] = aliases[name]?.[0] ?? `node_modules/${name}/src/index.ts`;
 }
 writeFileSync("public.ts", api.join("\n"));
@@ -102,9 +106,13 @@ const tsc = fileURLToPath(new URL("node_modules/typescript/bin/tsc", import.meta
 const compilation = spawnSync(process.execPath, [tsc, "--project", "tsconfig.json", "--listFiles",
   "--pretty", "false"], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
 if (compilation.error) throw compilation.error;
-if (compilation.status !== 0) {
+if (compilation.status !== 0 || exportErrors.length) {
+  for (const error of exportErrors) console.error(error);
   for (const line of compilation.stdout.split("\n")) {
-    if (line.includes("error TS")) console.error(line);
+    if (!line.includes("error TS")) continue;
+    console.error(line);
+    const source = /^public\.ts\((\d+),/.exec(line);
+    if (source) console.error(api[Number(source[1]) - 1]);
   }
   throw new Error("TypeScript validation failed");
 }

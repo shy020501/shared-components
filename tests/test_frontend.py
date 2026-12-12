@@ -438,3 +438,87 @@ def test_original_packlist_must_match_archive(tmp_path, candidate):
     write(base / "README.pyc", "Not a deliverable")
     output = invoke(tmp_path, "verify_portability.py", "--component", "sample", success=False)
     assert "README.pyc" in output and "npm pack" in output
+
+
+@pytest.mark.parametrize("script", ["verify_components.py", "verify_portability.py"])
+def test_component_reexport_must_be_a_value(tmp_path, candidate, script):
+    base, item = candidate
+    item["public_api"].append(
+        dict(name="Badge", signature="Badge: React.FC<CounterProps>", description="Preview")
+    )
+    dump(base / "component.yaml", item)
+    write(
+        base / "src/Badge.tsx",
+        'import type { CounterProps } from "./Counter";\n'
+        "export const Badge: React.FC<CounterProps> = ({label}) => <span>{label}</span>;",
+    )
+    entry = base / "src/index.ts"
+    original = entry.read_text()
+    # The example still uses only Counter. Check Badge independently.
+    write(entry, original + 'export type { Badge } from "./Badge";\n')
+    output = invoke(tmp_path, script, "--component", "sample", success=False)
+    assert "public.ts" in output and "Badge" in output and "TS1362" in output
+    write(entry, original + 'export { Badge } from "./Badge";\n')
+    result = invoke(tmp_path, script, "--component", "sample")
+    assert result.count("bundle and Chromium") == (2 if script == "verify_portability.py" else 1)
+
+
+@pytest.mark.parametrize(
+    ("name", "signature", "declaration"),
+    [
+        ("Badge", "Badge", "export const Badge = 42;"),
+        ("useLabel", "label helper", "export type useLabel = string;"),
+        ("Color", "type Color = string", 'export const Color = "red";'),
+        ("Token", "interface Token", "export const Token = {};"),
+        ("_value", "helper", "export const _value = 1;"),
+    ],
+)
+def test_each_documented_export_has_the_required_kind(
+    tmp_path, candidate, name, signature, declaration
+):
+    base, item = candidate
+    item["public_api"].append(dict(name=name, signature=signature, description="Auxiliary API"))
+    dump(base / "component.yaml", item)
+    entry = base / "src/index.ts"
+    write(entry, entry.read_text() + declaration)
+    output = invoke(tmp_path, "verify_components.py", "--component", "sample", success=False)
+    assert name in output and "bundle and Chromium" not in output
+
+
+def test_generic_component_and_auxiliary_exports(tmp_path, candidate):
+    base, item = candidate
+    for name, signature in [
+        ("ListProps", "{ values: T[] }"),
+        ("List", "List<T>(props: ListProps<T>)"),
+        ("Handler", "type Handler<T> = (value: T) => void"),
+        ("Token", "interface Token<T>"),
+        ("useLabel", "useLabel(): string"),
+        ("defaultLabel", "initial text"),
+    ]:
+        item["public_api"].append(dict(name=name, signature=signature, description="List API"))
+    dump(base / "component.yaml", item)
+    entry = base / "src/index.ts"
+    write(
+        entry,
+        entry.read_text()
+        + """
+export type ListProps<T> = { values: T[] };
+export function List<T>(props: ListProps<T>) { return String(props.values.length); }
+export type Handler<T> = (value: T) => void;
+export interface Token<T> { value: T }
+export const defaultLabel = "default";
+export function useLabel() { return defaultLabel; }
+""",
+    )
+    result = invoke(tmp_path, "verify_portability.py", "--component", "sample")
+    assert result.count("bundle and Chromium") == 2
+
+
+def test_helper_is_not_a_documented_component(tmp_path, candidate):
+    base, item = candidate
+    item["public_api"][0]["name"] = "renderCounter"
+    dump(base / "component.yaml", item)
+    entry = base / "src/index.ts"
+    write(entry, entry.read_text() + 'export { Counter as renderCounter } from "./Counter";')
+    output = invoke(tmp_path, "verify_components.py", "--component", "sample", success=False)
+    assert "missing documented React component" in output
