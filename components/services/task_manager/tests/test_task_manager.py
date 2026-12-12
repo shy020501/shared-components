@@ -1,0 +1,388 @@
+import asyncio
+import subprocess
+import sys
+from dataclasses import FrozenInstanceError
+from functools import wraps
+from pathlib import Path
+
+import pytest
+from shared_task_manager import LocalTaskManager, Snapshot
+
+
+def async_test(test):
+    @wraps(test)
+    def run(*args, **kwargs):
+        async def main():
+            await asyncio.wait_for(test(*args, **kwargs), timeout=5)
+
+        asyncio.run(main())
+
+    return run
+
+
+@pytest.mark.parametrize("limit", [True, False, 0, -1, 1.5, "2", None])
+def test_positive_integer_required(limit):
+    with pytest.raises(ValueError):
+        LocalTaskManager(limit)
+
+
+def test_requires_one_running_loop():
+    manager = LocalTaskManager(1)
+    with pytest.raises(RuntimeError):
+        manager.submit(lambda report: asyncio.sleep(0))
+    asyncio.run(manager.close())
+    with pytest.raises(RuntimeError):
+        asyncio.run(manager.close())
+
+
+@async_test
+async def test_bad_factory_and_unknown_ids():
+    manager = LocalTaskManager(1)
+    with pytest.raises(TypeError):
+        manager.submit(None)
+    for operation in (manager.get, manager.cancel, manager.retry):
+        with pytest.raises(KeyError):
+            operation("missing")
+    await manager.close()
+
+
+@async_test
+async def test_concurrency_limit_and_slot_reuse():
+    manager = LocalTaskManager(2)
+    entered = asyncio.Queue()
+    release = asyncio.Event()
+    active = peak = 0
+
+    async def job(report):
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        entered.put_nowait(None)
+        try:
+            await release.wait()
+        finally:
+            active -= 1
+
+    ids = [manager.submit(job) for _ in range(6)]
+    assert len(set(ids)) == len(ids)
+    assert all(manager.get(key) == Snapshot(key, "queued") for key in ids)
+    await entered.get()
+    await entered.get()
+    states = [manager.get(key).status for key in ids]
+    assert states.count("running") == 2
+    assert states.count("queued") == 4
+    release.set()
+    for _ in range(4):
+        await entered.get()
+    await manager.close()
+    assert active == 0 and peak == 2
+    assert all(manager.get(key) == Snapshot(key, "succeeded", 100) for key in ids)
+
+
+@async_test
+async def test_progress_detached_result_and_forbidden_retries():
+    manager = LocalTaskManager(1)
+    ready = asyncio.Event()
+    finish = asyncio.Event()
+    data = {"items": [1]}
+    callbacks = []
+
+    async def job(report):
+        callbacks.append(report)
+        ready.set()
+        await finish.wait()
+        return data
+
+    key = manager.submit(job)
+    with pytest.raises(ValueError):
+        manager.retry(key)
+    await ready.wait()
+    with pytest.raises(ValueError):
+        manager.retry(key)
+    report = callbacks[0]
+    report(0)
+    with pytest.raises(ValueError):
+        report(True)
+    report(25)
+    before = manager.get(key)
+    report(25)
+    for value in [-1, 24, 101, 25.5, True, "50", None]:
+        with pytest.raises(ValueError):
+            report(value)
+        assert manager.get(key) == before
+    report(100)
+    assert manager.get(key) == Snapshot(key, "running", 100)
+    assert before == Snapshot(key, "running", 25)
+    with pytest.raises(FrozenInstanceError):
+        before.progress = 50
+    finish.set()
+    await asyncio.sleep(0)
+    assert not manager.cancel(key)
+    with pytest.raises(ValueError):
+        manager.retry(key)
+    with pytest.raises(RuntimeError):
+        report(100)
+    data["items"].append(2)
+    snapshot = manager.get(key)
+    assert snapshot == Snapshot(key, "succeeded", 100, {"items": [1]})
+    assert "items" not in repr(snapshot)
+    snapshot.result["items"].clear()
+    await manager.close()
+    assert manager.get(key).result == {"items": [1]}
+
+
+@async_test
+async def test_failure_is_sanitized_and_retry_creates_a_new_coroutine(capsys, caplog):
+    manager = LocalTaskManager(1)
+    attempts = 0
+    finished = asyncio.Event()
+
+    async def job(report):
+        nonlocal attempts
+        attempts += 1
+        finished.set()
+        if attempts == 1:
+            report(33)
+            raise RuntimeError("private diagnostic")
+        return attempts
+
+    first = manager.submit(job)
+    await finished.wait()
+    failed = manager.get(first)
+    assert failed == Snapshot(first, "failed", 33, error_code="task_failed")
+    assert not manager.cancel(first)
+    finished.clear()
+    second = manager.retry(first)
+    assert second != first
+    assert manager.get(second) == Snapshot(second, "queued")
+    await finished.wait()
+    await manager.close()
+    assert manager.get(first) == failed
+    assert manager.get(second) == Snapshot(second, "succeeded", 100, 2)
+    captured = capsys.readouterr()
+    assert "private diagnostic" not in repr(failed) + captured.out + captured.err + caplog.text
+
+
+@async_test
+async def test_invalid_progress_and_uncopyable_results_are_failures():
+    manager = LocalTaskManager(1)
+
+    async def invalid(report):
+        report(-1)
+
+    async def uncopyable(report):
+        class Uncopyable:
+            def __deepcopy__(self, memo):
+                raise TypeError
+
+        return Uncopyable()
+
+    ids = [manager.submit(factory) for factory in (invalid, uncopyable)]
+    await asyncio.sleep(0)
+    await manager.close()
+    for key in ids:
+        assert manager.get(key) == Snapshot(key, "failed", error_code="task_failed")
+
+
+@async_test
+async def test_cancel_before_start_and_while_waiting_then_retry():
+    manager = LocalTaskManager(1)
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    completed = asyncio.Event()
+    calls = 0
+
+    async def hold(report):
+        entered.set()
+        await release.wait()
+
+    async def job(report):
+        nonlocal calls
+        calls += 1
+        completed.set()
+
+    first = manager.submit(job)
+    assert manager.cancel(first)
+    manager.submit(hold)
+    second = manager.submit(job)
+    await entered.wait()
+    assert manager.cancel(second)
+    third = manager.retry(second)
+    assert third not in (first, second)
+    release.set()
+    await completed.wait()
+    await manager.close()
+    assert calls == 1
+    for key in (first, second):
+        assert manager.get(key) == Snapshot(key, "cancelled", cancel_requested=True)
+        assert not manager.cancel(key)
+    assert manager.get(third).status == "succeeded"
+
+
+@pytest.mark.parametrize("outcome", ["cancelled", "succeeded", "failed"])
+@async_test
+async def test_running_cancel_is_only_a_request(outcome):
+    manager = LocalTaskManager(1)
+    started = asyncio.Event()
+    cleaning = asyncio.Event()
+    finish = asyncio.Event()
+    next_started = asyncio.Event()
+
+    async def job(report):
+        report(20)
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cleaning.set()
+            await finish.wait()
+            if outcome == "cancelled":
+                raise
+            if outcome == "failed":
+                raise ValueError("cleanup") from None
+            return 42
+
+    async def following(report):
+        next_started.set()
+
+    key = manager.submit(job)
+    other = manager.submit(following)
+    await started.wait()
+    assert manager.cancel(key)
+    await cleaning.wait()
+    assert manager.get(key) == Snapshot(key, "running", 20, cancel_requested=True)
+    assert not manager.cancel(key)
+    with pytest.raises(ValueError):
+        manager.retry(key)
+    assert manager.get(other).status == "queued"
+    finish.set()
+    await next_started.wait()
+    assert not manager.cancel(key)
+    await manager.close()
+    assert manager.get(key) == Snapshot(
+        key,
+        outcome,
+        100 if outcome == "succeeded" else 20,
+        42 if outcome == "succeeded" else None,
+        "task_failed" if outcome == "failed" else None,
+        cancel_requested=True,
+    )
+
+
+@async_test
+async def test_shutdown_waits_for_cleanup_and_survives_cancelled_waiter():
+    manager = LocalTaskManager(1)
+    started = asyncio.Event()
+    cleaning = asyncio.Event()
+    release = asyncio.Event()
+    cleaned = asyncio.Event()
+    calls = 0
+
+    async def job(report):
+        nonlocal calls
+        calls += 1
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cleaning.set()
+            await release.wait()
+            cleaned.set()
+
+    running = manager.submit(job)
+    queued = manager.submit(job)
+    await started.wait()
+    closing = asyncio.create_task(manager.close())
+    await cleaning.wait()
+    assert not closing.done()
+    assert manager.get(queued).status == "cancelled"
+    assert manager.get(running).status == "running"
+    with pytest.raises(RuntimeError):
+        manager.submit(job)
+    with pytest.raises(RuntimeError):
+        manager.retry(queued)
+    closing.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await closing
+    again = asyncio.create_task(manager.close())
+    await asyncio.sleep(0)
+    assert not again.done()
+    release.set()
+    await again
+    await manager.close()
+    assert calls == 1 and cleaned.is_set()
+    assert manager.get(running).status == "cancelled"
+    with pytest.raises(RuntimeError):
+        manager.submit(job)
+
+
+@async_test
+async def test_job_cannot_wait_for_itself():
+    manager = LocalTaskManager(1)
+    rejected = asyncio.Event()
+
+    async def job(report):
+        with pytest.raises(RuntimeError):
+            await manager.close()
+        rejected.set()
+
+    key = manager.submit(job)
+    await rejected.wait()
+    await manager.close()
+    assert manager.get(key).status == "succeeded"
+
+
+@pytest.mark.parametrize("cancel_first", [True, False])
+@async_test
+async def test_cancel_competes_with_a_ready_result(cancel_first):
+    manager = LocalTaskManager(1)
+    entered = asyncio.Event()
+    ready = asyncio.Event()
+    returned = asyncio.Event()
+
+    async def job(report):
+        entered.set()
+        await ready.wait()
+        returned.set()
+        return 42
+
+    key = manager.submit(job)
+    await entered.wait()
+    ready.set()
+    if not cancel_first:
+        await returned.wait()
+    assert manager.cancel(key) is cancel_first
+    await manager.close()
+    assert returned.is_set() is not cancel_first
+    expected = "cancelled" if cancel_first else "succeeded"
+    assert manager.get(key).status == expected
+
+
+@async_test
+async def test_close_releases_factories_and_leaves_no_background_jobs():
+    import gc
+    import weakref
+
+    manager = LocalTaskManager(1)
+    existing = asyncio.all_tasks()
+
+    async def job(report):
+        await asyncio.Event().wait()
+
+    reference = weakref.ref(job)
+    keys = [manager.submit(job) for _ in range(3)]
+    del job
+    await asyncio.gather(manager.close(), manager.close())
+    assert all(manager.get(key).status == "cancelled" for key in keys)
+    assert not asyncio.all_tasks() - existing
+    gc.collect()
+    assert reference() is None
+
+
+def test_restart_loses_previous_id():
+    probe = Path(__file__).with_name("restart_probe.py").read_text(encoding="utf-8")
+    command = [sys.executable, "-c", probe]
+    key = subprocess.check_output(command, input="\n", text=True, timeout=10).strip()
+    assert key
+    result = subprocess.check_output(command, input=key + "\n", text=True, timeout=10)
+    assert result.strip() == "missing"
