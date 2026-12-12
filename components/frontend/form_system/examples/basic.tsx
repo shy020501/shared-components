@@ -1,6 +1,6 @@
-import type { ComponentProps } from "react";
+import { useId, type ComponentProps } from "react";
 import { flushSync } from "react-dom";
-import { createRoot } from "react-dom/client";
+import { createRoot, type Root } from "react-dom/client";
 import { Controller } from "react-hook-form";
 import { Form, type FormProps } from "@shared-components/form-system";
 
@@ -19,7 +19,8 @@ function TimePicker(props: ComponentProps<"select">) {
   );
 }
 
-function BookingForm({ onSubmit }: Pick<FormProps<Booking>, "onSubmit">) {
+export function BookingForm({ onSubmit }: Pick<FormProps<Booking>, "onSubmit">) {
+  const helpId = useId();
   return (
     <Form<Booking> defaultValues={{ name: "", slot: "" }} onSubmit={onSubmit} className="booking">
       {({ register, control, describe, isSubmitting }) => (
@@ -28,10 +29,10 @@ function BookingForm({ onSubmit }: Pick<FormProps<Booking>, "onSubmit">) {
             예약자
             <input
               {...register("name", { required: "예약자를 입력하세요." })}
-              {...describe("name", "booking-help")}
+              {...describe("name", helpId)}
             />
           </label>
-          <span id="booking-help">예약 확인에 사용할 이름입니다.</span>
+          <span id={helpId}>예약 확인에 사용할 이름입니다.</span>
           <Controller
             name="slot"
             control={control}
@@ -40,6 +41,59 @@ function BookingForm({ onSubmit }: Pick<FormProps<Booking>, "onSubmit">) {
           />
           <button type="submit">{isSubmitting ? "예약 중" : "예약"}</button>
           <button type="reset">초기화</button>
+        </>
+      )}
+    </Form>
+  );
+}
+
+type DeskBooking = { profile: { name: string }; slot: string };
+
+export function DeskForm({ onSubmit }: Pick<FormProps<DeskBooking>, "onSubmit">) {
+  const nameId = useId();
+  const slotId = useId();
+  const helpId = useId();
+  return (
+    <Form<DeskBooking> defaultValues={{ profile: { name: "" }, slot: "" }} onSubmit={onSubmit}>
+      {({ register, control, describe, errors, isSubmitting, submitError, reset }) => (
+        <>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "1rem" }}>
+            <div>
+              <label htmlFor={nameId}>예약자</label>
+              <input
+                id={nameId}
+                {...register("profile.name", { required: "예약자를 입력하세요." })}
+                {...describe("profile.name", helpId)}
+              />
+              <div id={helpId}>예약 확인에 사용할 이름입니다.</div>
+            </div>
+            <Controller
+              name="slot"
+              control={control}
+              rules={{ required: "시간을 선택하세요." }}
+              render={({ field }) => <TimePicker id={slotId} {...field} {...describe(field.name)} />}
+            />
+          </div>
+          {(errors.profile?.name || errors.slot) && (
+            <div role="group" aria-label="수정할 항목">
+              {errors.profile?.name && (
+                <button type="button" onClick={() => document.getElementById(nameId)?.focus()}>
+                  예약자 수정
+                </button>
+              )}
+              {errors.slot && (
+                <button type="button" onClick={() => document.getElementById(slotId)?.focus()}>
+                  시간 수정
+                </button>
+              )}
+            </div>
+          )}
+          <div style={{ display: "flex", justifyContent: "space-between" }}>
+            <button type="button" onClick={reset}>초기화</button>
+            <button type="submit">
+              {isSubmitting ? "접수 중" : submitError ? "다시 접수" : "예약 접수"}
+            </button>
+          </div>
         </>
       )}
     </Form>
@@ -65,16 +119,6 @@ function checkDescription(input: HTMLElement, expected: string) {
 export async function verify() {
   const host = document.getElementById("root")!;
   const root = createRoot(host);
-  const requests: Booking[] = [];
-  let release!: () => void;
-  const pending = new Promise<void>((resolve) => { release = resolve; });
-  const submit = async (values: Booking) => {
-    requests.push(values);
-    if (requests.length === 1) {
-      await pending;
-      throw Error("Simulated failure");
-    }
-  };
   let reservedCalls = 0;
   flushSync(() => root.render(
     <Form key="reserved" defaultValues={{ root: "" }} onSubmit={() => { reservedCalls++; }}>
@@ -106,29 +150,78 @@ export async function verify() {
     if (reservedCalls || !host.textContent?.includes("필드 경로")) throw Error("Invalid path submitted");
   }
 
-  flushSync(() => root.render(<BookingForm onSubmit={submit} />));
+  await checkBooking(host, root, "basic");
+  await checkBooking(host, root, "desk");
+}
 
-  const form = host.querySelector<HTMLFormElement>("form.booking")!;
+async function checkBooking(host: HTMLElement, root: Root, layout: "basic" | "desk") {
+  const desk = layout === "desk";
+  const requests: Booking[] = [];
+  const count = () => requests.length;
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => { release = resolve; });
+  const submit = async (values: Booking) => {
+    requests.push(values);
+    if (count() === 1) {
+      await pending;
+      throw Error("Simulated failure");
+    }
+  };
+  flushSync(() => root.render(desk
+    ? <DeskForm onSubmit={({ profile, slot }) => submit({ name: profile.name, slot })} />
+    : <BookingForm onSubmit={submit} />
+  ));
+
+  const form = host.querySelector("form")!;
   const name = form.querySelector("input")!;
   const slot = form.querySelector("select")!;
-  const save = form.querySelector("button")!;
-  form.style.setProperty("--sc-form-gap", "12px");
-  if (getComputedStyle(form.querySelector("fieldset")!).rowGap !== "12px" ||
-      !name.getClientRects().length) throw Error("Missing form styles or input");
+  const save = form.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+  const reset = form.querySelector<HTMLButtonElement>(desk ? 'button[type="button"]' : 'button[type="reset"]')!;
+  const submitLabel = () => save.textContent;
+  const help = name.getAttribute("aria-describedby");
+  if (!help || document.getElementById(help)?.textContent !== "예약 확인에 사용할 이름입니다." ||
+      !name.getClientRects().length) {
+    throw Error("Missing help or input");
+  }
+  if (desk) {
+    if (form.clientWidth >= 600 &&
+        (slot.getBoundingClientRect().left < name.getBoundingClientRect().right ||
+         save.getBoundingClientRect().left < reset.getBoundingClientRect().right)) {
+      throw Error("Expected side-by-side fields and actions");
+    }
+  } else {
+    form.style.setProperty("--sc-form-gap", "12px");
+    const gap = document.getElementById(help)!.getBoundingClientRect().top -
+      name.labels![0].getBoundingClientRect().bottom;
+    if (!form.classList.contains("booking") || gap !== 12) throw Error("Missing form styles");
+  }
 
   // Simulate an independent host error before the registered fields.
   const detail = document.createElement("input");
   detail.setAttribute("aria-invalid", "true");
-  detail.setAttribute("aria-describedby", "booking-help");
-  form.querySelector("fieldset")!.prepend(detail);
+  detail.setAttribute("aria-describedby", help);
+  name.labels![0].before(detail);
   save.click();
   await until(() => document.activeElement === name);
-  if (!name.getAttribute("aria-describedby")?.startsWith("booking-help ")) {
+  if (!name.getAttribute("aria-describedby")?.startsWith(help + " ")) {
     throw Error("Help disconnected on failure");
   }
   checkDescription(name, "예약자를 입력하세요.");
   checkDescription(slot, "시간을 선택하세요.");
-  if (requests.length) throw Error("Invalid submission");
+  const alerts = form.querySelectorAll('[role="alert"]');
+  if (count() || alerts.length !== 1 ||
+      ["예약자를 입력하세요.", "시간을 선택하세요."].some((message) =>
+        !alerts[0].textContent?.includes(message) || form.textContent?.split(message).length !== 2)) {
+    throw Error("Invalid submission or missing error summary");
+  }
+  if (desk) {
+    const edits = form.querySelectorAll<HTMLButtonElement>('[aria-label="수정할 항목"] button');
+    if (edits.length !== 2) throw Error("Missing error actions");
+    edits[1].click();
+    if (document.activeElement !== slot) throw Error("Time picker lost focus");
+    edits[0].click();
+    if (document.activeElement !== name) throw Error("Name lost focus");
+  }
 
   // Dispatch input through the browser setter so React observes the edit.
   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
@@ -138,25 +231,37 @@ export async function verify() {
   slot.dispatchEvent(new Event("change", { bubbles: true }));
   form.requestSubmit();
   form.requestSubmit();
-  await until(() => requests.length > 0 && save.matches(":disabled"));
-  if (form.getAttribute("aria-busy") !== "true") throw Error("Missing busy state");
+  await until(() => count() > 0 && save.matches(":disabled"));
+  if (form.getAttribute("aria-busy") !== "true" || !reset.matches(":disabled") ||
+      submitLabel() !== (desk ? "접수 중" : "예약 중")) throw Error("Missing busy state");
   form.requestSubmit();
   form.reset();
   release();
   await until(() => !save.matches(":disabled") && !!form.querySelector('[role="alert"]'));
-  if (requests.length !== 1 || name.value !== "봄" || slot.value !== "morning" ||
-      name.hasAttribute("aria-invalid") || slot.hasAttribute("aria-describedby")) {
+  if (count() !== 1 || name.value !== "봄" || slot.value !== "morning" ||
+      name.hasAttribute("aria-invalid") || slot.hasAttribute("aria-describedby") ||
+      form.querySelector('[aria-label="수정할 항목"]') ||
+      form.querySelector('[role="alert"]')?.textContent !== "제출하지 못했습니다. 다시 시도해 주세요." ||
+      submitLabel() !== (desk ? "다시 접수" : "예약")) {
     throw Error("Failed submission did not preserve the input");
   }
 
   save.click();
-  await until(() => requests.length === 2 && form.getAttribute("aria-busy") === "false");
+  await until(() => count() === 2 && form.getAttribute("aria-busy") === "false");
   if (document.activeElement === detail || form.querySelector('[role="alert"]') ||
       requests.some((data) => data.name !== "봄" || data.slot !== "morning")) {
     throw Error("Retry did not submit the expected values");
   }
   detail.remove();
-  form.querySelector<HTMLButtonElement>('button[type="reset"]')!.click();
+  reset.click();
   await until(() => name.value === "" && slot.value === "");
-  if (name.getAttribute("aria-describedby") !== "booking-help") throw Error("Help lost on reset");
+  if (name.getAttribute("aria-describedby") !== help) throw Error("Help lost on reset");
+  save.click();
+  await until(() => document.activeElement === name);
+  reset.click();
+  await until(() => !form.querySelector('[role="alert"]'));
+  if (name.getAttribute("aria-describedby") !== help || slot.hasAttribute("aria-describedby") ||
+      form.querySelector('[aria-label="수정할 항목"]') || count() !== 2) {
+    throw Error("Reset did not clear validation state");
+  }
 }
