@@ -227,3 +227,24 @@ test("combines active filters and clears obsolete conditions when the schema cha
   expect(screen.getByLabelText<HTMLInputElement>("팀 필터").value).toBe("");
   expect(screen.getByRole("table").querySelector("[aria-sort]")).toBeNull();
 });
+
+test.each(["search", "filter"])("%s matches Unicode case variants as literal text", async mode => {
+  const user = userEvent.setup();
+  const values = ["ΟΣ", "ος", "οσ", "Straße", "ẞ", "I", "ı", ".*", "바다"];
+  render(<DataTable rows={values} getRowId={value => value}
+    columns={[{ id: "word", title: "단어", accessor: value => value, filter: true }]} />);
+  const input = mode === "search" ? screen.getByRole("searchbox") : screen.getByLabelText("단어 필터");
+  for (const sigma of ["Σ", "σ", "ς"]) {
+    await user.type(input, sigma);
+    expect(names()).toEqual(["ΟΣ", "ος", "οσ"]);
+    await user.clear(input);
+  }
+  await user.type(input, "ss");
+  expect(names()).toEqual(["Straße", "ẞ"]);
+  await user.clear(input);
+  await user.type(input, "i");
+  expect(names()).toEqual(["I"]);
+  await user.clear(input);
+  await user.type(input, ".*");
+  expect(names()).toEqual([".*"]);
+});

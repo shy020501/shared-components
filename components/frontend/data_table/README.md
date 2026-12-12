@@ -8,7 +8,7 @@
 
 Node.js 24 이상, ES2022, 웹 DOM과 CSS, 자동 JSX 변환과 TypeScript 소스를 지원하는 번들러가 필요하다. React와 React DOM은 각각 `^19.0.0`인 같은 버전 한 쌍을 호스트가 제공한다. 추가 런타임 패키지와 다른 Shared Component 의존성은 없다. React Native와 Expo는 지원하지 않는다.
 
-두 방식 중 하나만 선택한다. 아래는 이 디렉터리에서 시작하는 POSIX 셸 예시다. `HOST`는 호스트 프로젝트 루트의 절대 경로로 설정한다. React가 없는 새 호스트에서는 먼저 `(cd "$HOST" && npm install --save-exact react@19.3.1 react-dom@19.3.1)`을 실행한다. 빌드용 타입은 React 19에 맞춘다.
+두 방식 중 하나만 선택한다. 아래 명령은 저장소의 `components/frontend/data_table`에서 시작하는 POSIX 셸 예시다. npm 설치본에는 README, package.json과 src가 들어 있다. 예제와 검증 파일은 아래 링크에서 원본을 확인한다. `HOST`는 호스트 프로젝트 루트의 절대 경로로 설정한다. React가 없는 새 호스트에서는 먼저 `(cd "$HOST" && npm install --save-exact react@19.3.1 react-dom@19.3.1)`을 실행한다. 빌드용 타입은 React 19에 맞춘다.
 
 **소스 복사 기본 방식**은 [src](src/)의 선언 파일과 CSS를 포함한다. 기존 사본을 덮어쓰지 않고 새 경로로 복사한다.
 
@@ -19,7 +19,7 @@ mkdir "$HOST/src/data_table" && cp -R src/. "$HOST/src/data_table/"
 
 호스트의 tsconfig.json에서 `compilerOptions.paths`에 `"@shared-components/data-table": ["./src/data_table/index.ts"]`를 추가한다. 번들러도 같은 별칭을 해석하게 설정한다. 소스 커밋, tree ID와 로컬 패치를 보관한다.
 
-**npm 패키지**에는 동일한 TSX 소스가 들어 있다. 호스트 번들러에서 이 패키지의 TSX와 CSS 처리를 허용한다. [배포 이력](RELEASES.md)의 기준 커밋과 체크섬을 대조한 뒤 설치한다.
+**npm 패키지**에는 동일한 TSX 소스가 들어 있다. 호스트 번들러에서 이 패키지의 TSX와 CSS 처리를 허용한다. [배포 이력](https://raw.githubusercontent.com/shy020501/shared-components/refs/pull/10/head/components/frontend/data_table/RELEASES.md)의 기준 커밋과 체크섬을 대조한 뒤 설치한다.
 
 ```sh
 out="$HOST/vendor/data-table-0.1.0"
@@ -52,11 +52,11 @@ export function Inventory({ books }: { books: readonly Book[] }) {
 }
 ```
 
-[실행 예제](examples/basic.tsx)의 `verify()`는 빈 `#root`에 마운트하고 로딩, 오류, 빈 결과, 정렬과 페이지 이동을 확인한다. 성공하면 재고 오름차순으로 ‘산’과 ‘강’이 보이고 다음 페이지에는 ‘바다’만 있다. 실패하면 예외를 던진다.
+[실행 예제](https://raw.githubusercontent.com/shy020501/shared-components/refs/pull/10/head/components/frontend/data_table/examples/basic.tsx)의 `verify()`는 빈 `#root`에 마운트하고 로딩, 오류, 빈 결과, 정렬과 페이지 이동을 확인한다. 성공하면 재고 오름차순으로 ‘산’과 ‘강’이 보이고 다음 페이지에는 ‘바다’만 있다. 실패하면 예외를 던진다.
 
 ## 공개 계약
 
-[공개 진입점](src/index.ts)에서 `DataTable<T>(props: DataTableProps<T>)`와 세 타입을 가져온다. [명세](component.yaml)에 전체 서명이 있다.
+[공개 진입점](src/index.ts)에서 `DataTable<T>(props: DataTableProps<T>)`와 세 타입을 가져온다. [명세](https://raw.githubusercontent.com/shy020501/shared-components/refs/pull/10/head/components/frontend/data_table/component.yaml)에 전체 서명이 있다.
 
 | DataTableProps&lt;T&gt; | 계약과 기본값 |
 | --- | --- |
@@ -70,7 +70,7 @@ export function Inventory({ books }: { books: readonly Book[] }) {
 `DataTableColumn<T>`의 필수 필드는 고유한 문자열 `id`, 열 이름 `title`, 값 접근자 `accessor(row)`다. ID와 이름은 공백만으로 구성할 수 없다. `DataTableValue`는 문자열, 유한한 숫자, boolean, null 또는 undefined다. 기본 셀은 값을 문자열로 보여 주며 null과 undefined는 비운다. 선택적 `cell(row, value)`는 현재 페이지에서만 호출하며 반환한 ReactNode를 그대로 그린다.
 
 1. 전체 검색은 모든 접근자 값 중 하나라도 검색어를 포함하는 행을 남긴다. 셀 렌더링 결과는 검색하지 않는다.
-2. 열 필터는 기본적으로 꺼져 있다. `filter: true`는 해당 열의 부분 문자열을 검색한다. 기본 검색과 필터는 입력 양끝 공백과 대소문자를 무시한다. `filter(row, query)` 함수에는 대소문자를 유지하고 양끝 공백을 제거한 입력을 준다. 빈 조건은 건너뛰고 활성 필터를 모두 만족해야 한다.
+2. 열 필터는 기본적으로 꺼져 있다. `filter: true`는 해당 열의 부분 문자열을 검색한다. 기본 검색과 필터는 입력 양끝 공백과 대소문자를 무시하고 부분 문자열을 찾는다. 예를 들어 `Σ`는 `ΟΣ`, `ος`, `οσ`에 모두 일치하고 `ss`는 `ß`에 일치한다. 점 없는 `ı`와 `i`는 구분한다. 입력을 정규식으로 해석하지 않으며 언어별 변환은 적용하지 않는다. `filter(row, query)` 함수에는 대소문자를 유지하고 양끝 공백을 제거한 입력을 준다. 빈 조건은 건너뛰고 활성 필터를 모두 만족해야 한다.
 3. 기본 순서는 입력 순서다. `sortable: true`인 열의 버튼은 클릭, Enter, Space로 오름차순 → 내림차순 → 해제를 순환한다. 정렬 중인 한 헤더에만 `aria-sort`가 있다. 오름차순은 null과 undefined 동점, boolean, 숫자, 문자열 순이다. 문자열은 UTF-16 코드 단위로 비교한다. 양방향 모두 동점이면 입력 순서를 유지한다.
 4. 1페이지부터 표시한다. 검색, 필터, 정렬, 페이지 크기가 바뀌면 첫 페이지로 돌아간다. 행이 줄어 현재 페이지가 사라지면 마지막 유효 페이지로 이동하고 이후 행이 늘어도 보정된 위치를 유지한다.
 
@@ -94,6 +94,19 @@ python ../../../scripts/verify_components.py --component data_table
 python ../../../scripts/verify_portability.py --component data_table
 ```
 
-첫 명령은 등록 제안 행을 출력한다. 두 번째는 [사용자 이벤트 테스트](tests/data-table.test.tsx)와 예제를 실행한다. 세 번째는 두 반입 방식 모두 원본과 네트워크를 가린 소비자에서 타입 검사, 번들링과 브라우저 예제 성공을 확인한다. 예제는 페이지를 열고 10초 안에 완료해야 한다.
+첫 명령은 등록 제안 행을 출력한다. 두 번째는 [사용자 이벤트 테스트](https://raw.githubusercontent.com/shy020501/shared-components/refs/pull/10/head/components/frontend/data_table/tests/data-table.test.tsx)와 예제를 실행한다. 세 번째는 두 반입 방식 모두 원본과 네트워크를 가린 소비자에서 타입 검사, 번들링과 브라우저 예제 성공을 확인한다. 예제는 페이지를 열고 10초 안에 완료해야 한다.
 
-검증 조합은 React와 React DOM 19.3.1, TypeScript 6.0.3, Vitest 5.1.2, jsdom 31.2.0, Testing Library React 16.3.3과 user-event 14.6.15다. 개발 의존성과 정확한 버전은 [package.json](package.json)과 [잠금](package-lock.json)에 있다. 업데이트 시 공개 타입, 기본값, 예외, peer 범위를 대조하고 독립 환경에서 호스트 시험을 반복한다. 이전 소스 또는 패키지와 호스트 잠금으로 되돌리는 방법은 [배포 이력](RELEASES.md)에 있다.
+CSS 선언은 `src/data-table.css.d.ts`에서 이 표의 스타일에만 적용한다. [호스트 타입 회귀 시험](https://raw.githubusercontent.com/shy020501/shared-components/refs/pull/10/head/components/frontend/data_table/tests/host-css.ts.fixture)은 전역 CSS 선언이 없는 새 소비자에서 두 반입 방식을 각각 확인한다. 위 설치 방법에 따라 `HOST`와 호스트의 tsconfig.json을 준비하고 TypeScript 6.0.3, React 19 타입, `moduleResolution: "bundler"`와 `jsx: "react-jsx"`를 사용한다. 이 디렉터리에서 다음 명령을 실행한다.
+
+```sh
+cp tests/host-css.ts.fixture "$HOST/host-css.ts"
+(
+  cd "$HOST" || exit 1
+  echo '{"extends":"./tsconfig.json","compilerOptions":{"noEmit":true,"noUncheckedSideEffectImports":true,"types":["react","react-dom"]},"include":["host-css.ts"]}' > host-css.json
+  ./node_modules/.bin/tsc -p host-css.json
+)
+```
+
+표의 CSS는 정상적으로 해석되고 누락된 호스트 스타일에서만 예상한 오류가 발생하면 검사가 통과한다. 전역 `*.css` 선언이 이 오류를 가리면 TypeScript가 사용하지 않은 `@ts-expect-error`를 보고한다.
+
+검증 조합은 React와 React DOM 19.3.1, TypeScript 6.0.3, Vitest 5.1.2, jsdom 31.2.0, Testing Library React 16.3.3과 user-event 14.6.15다. 개발 의존성과 정확한 버전은 [package.json](package.json)과 [잠금](https://raw.githubusercontent.com/shy020501/shared-components/refs/pull/10/head/components/frontend/data_table/package-lock.json)에 있다. 업데이트 시 공개 타입, 기본값, 예외, peer 범위를 대조하고 독립 환경에서 호스트 시험을 반복한다. 이전 소스 또는 패키지와 호스트 잠금으로 되돌리는 방법은 [배포 이력](https://raw.githubusercontent.com/shy020501/shared-components/refs/pull/10/head/components/frontend/data_table/RELEASES.md)에 있다.

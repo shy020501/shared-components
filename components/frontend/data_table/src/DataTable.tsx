@@ -34,8 +34,9 @@ function compare(a: DataTableValue, b: DataTableValue): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-function matches(value: DataTableValue, query: string) {
-  return String(value ?? "").toLowerCase().includes(query.toLowerCase());
+function searchKey(value: DataTableValue) {
+  // Lowercase first for ẞ/ß, then unify σ/ς without merging dotless ı with i.
+  return String(value ?? "").toLowerCase().replace(/[^\u0131]+/gu, part => part.toUpperCase());
 }
 
 function identify(id: string | number, seen: Set<string>) {
@@ -83,10 +84,11 @@ function TableView<T>({
   const [previousSize, setPreviousSize] = useState(pageSize);
 
   const ids = new Set<string>();
-  const query = search.trim();
+  const query = searchKey(search.trim());
   const active = columns.flatMap(({ filter }, index) => {
     const text = filters[index]?.trim();
-    return filter && text ? [{ filter, index, text }] : [];
+    if (!filter || !text) return [];
+    return [{ filter, index, text: filter === true ? searchKey(text) : text }];
   });
   const results = rows.map(row => {
     const key = identify(getRowId(row), ids);
@@ -98,9 +100,9 @@ function TableView<T>({
       return value;
     });
     return { key, row, values };
-  }).filter(({ values }) => !query || values.some(value => matches(value, query)))
+  }).filter(({ values }) => !query || values.some(value => searchKey(value).includes(query)))
     .filter(({ row, values }) => active.every(({ filter, index, text }) =>
-      filter === true ? matches(values[index], text) : filter(row, text)
+      filter === true ? searchKey(values[index]).includes(text) : filter(row, text)
     ));
 
   if (sort) {
