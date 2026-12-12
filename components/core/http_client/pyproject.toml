@@ -1,0 +1,24 @@
+[build-system]
+requires = ["hatchling>=1.26,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "shared-components-http-client"
+version = "0.1.0"
+description = "Synchronous and asynchronous HTTPX requests with bounded retries."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["httpx>=0.28.1,<0.29", "httpcore==1.0.9"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/shared_http_client"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "/component.yaml",
+    "/src/**/*.py",
+    "/src/**/py.typed",
+    "/examples/*.py",
+    "/tests/*.py",
+    "/tests/requirements.txt",
+]

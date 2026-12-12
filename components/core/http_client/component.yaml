@@ -1,0 +1,84 @@
+schema_version: 1
+id: http_client
+name: HTTP Client
+version: "0.1.0"
+category: core
+summary: HTTPX 동기·비동기 요청에 공통 헤더와 단계별 타임아웃을 적용하고 재시도를 제한한다.
+tags: [http, httpx, async, timeout, retry]
+languages: [Python]
+frameworks: []
+features:
+  - HTTPX 전송 풀을 재사용하고 컨텍스트 종료 시 정리한다.
+  - 본문 없는 GET·HEAD의 연결 실패와 미소비 502·503·504만 상한 내에서 재시도한다.
+  - 원본 예외를 연결하지 않고 오류 종류와 상태 코드, 시도 횟수를 반환한다.
+runtime:
+  python: ">=3.10"
+requirements:
+  - 호스트가 절대 HTTP(S) 주소와 필요 시 인증 헤더를 주입하고 네트워크 접근을 허용한다.
+  - Python ssl과 신뢰할 CA 번들이 필요하다. 추가 OS·CPU 제약, 데몬, 관리자·쓰기 권한, 영속 볼륨은 없다.
+  - 비동기는 같은 asyncio 이벤트 루프에서 사용하고 종료한다.
+dependencies:
+  external:
+    - ecosystem: pypi
+      name: httpx
+      version: ">=0.28.1,<0.29"
+    - ecosystem: pypi
+      name: httpcore
+      version: "==1.0.9"
+  components: []
+public_api:
+  - name: shared_http_client.HttpClient
+    signature: >-
+      HttpClient(*, timeout: float, max_attempts: int = 1, transport: httpx.BaseTransport | None = None,
+      headers: Mapping[str, str] | None = None)
+    description: >-
+      양의 유한 초와 양의 정수만 받으며 잘못된 제한은 ValueError다.
+      request(method: str, url: str | httpx.URL, *, headers: Mapping[str, str] | None = None,
+      params: Mapping[str, str | int | float | bool | None] | None = None, json: object = None)
+      -> httpx.Response는 2xx 본문을 읽고 실패 시 HttpClientError를 던진다.
+      with 종료 또는 close() -> None으로 주입한 전송까지 닫고 이후 사용은 RuntimeError다.
+  - name: shared_http_client.AsyncHttpClient
+    signature: >-
+      AsyncHttpClient(*, timeout: float, max_attempts: int = 1,
+      transport: httpx.AsyncBaseTransport | None = None, headers: Mapping[str, str] | None = None)
+    description: >-
+      HttpClient와 같은 제한과 실패 규칙이다.
+      async request(method: str, url: str | httpx.URL, *, headers: Mapping[str, str] | None = None,
+      params: Mapping[str, str | int | float | bool | None] | None = None, json: object = None)
+      -> httpx.Response는 취소를 전파한다. async with 종료 또는 await aclose()로 풀을 닫는다.
+  - name: shared_http_client.HttpClientError
+    signature: >-
+      HttpClientError(kind: Literal["timeout", "transport", "status"], status: int | None, attempts: int)
+    description: Exception 하위 타입이다. kind, 수신한 status 또는 None, 최초 시도를 포함한 attempts를 제공한다.
+integration:
+  default: package
+  package:
+    name: shared-components-http-client
+    manifest: pyproject.toml
+    install: python -m pip install .
+  source_copy:
+    include: [src/shared_http_client]
+    install: |
+      src/shared_http_client 디렉터리를 호스트 Python import 경로에 복사한다.
+      python -m pip install 'httpx>=0.28.1,<0.29' 'httpcore==1.0.9'
+usage: |
+  import httpx
+  from shared_http_client import HttpClient
+
+  transport = httpx.MockTransport(lambda request: httpx.Response(204))
+  with HttpClient(timeout=2, transport=transport) as client:
+      assert client.request("GET", "https://example.invalid/").status_code == 204
+verification: |
+  python -m pip install . -r tests/requirements.txt
+  python -m pytest -q tests
+  python examples/basic.py
+  python -m pytest -q tests/loopback.py
+paths:
+  readme: README.md
+  source: src
+  example: examples/basic.py
+  tests: tests
+limitations:
+  - 단계별 타임아웃은 요청 전체 기한을 보장하지 않는다. 응답 전체가 메모리에 들어와야 한다.
+  - 자동 리디렉션, 쿠키 저장, 스트리밍 반환, 환경 프록시 설정을 지원하지 않는다.
+  - 호스트는 전송 대역의 로그·재시도와 성공 응답의 민감값을 관리한다.
