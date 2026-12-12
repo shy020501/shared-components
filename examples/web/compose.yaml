@@ -1,0 +1,69 @@
+services:
+  db:
+    image: ${COMPOSE_PROJECT_NAME}:postgres
+    build:
+      context: .
+      dockerfile_inline: |
+        FROM postgres:17-alpine@sha256:69bacad2d537e24ac7f3e54cf875c3f0c2e8a985a40db3f63d27ab777748cd67
+        COPY init.sql /docker-entrypoint-initdb.d/
+        USER postgres
+    command: ["postgres", "-c", "log_min_error_statement=panic", "-c", "log_error_verbosity=terse"]
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/secrets/admin_password
+    secrets: [admin_password, migration_password, web_password]
+    volumes:
+      - data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "reader", "-d", "library"]
+      interval: 1s
+      timeout: 3s
+      retries: 60
+  migrate:
+    image: ${COMPOSE_PROJECT_NAME}:app
+    pull_policy: never
+    command: ["/tmp/env/bin/python", "-B", "runtime.py", "migrate"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DB_HOST: db
+      DB_NAME: library
+      DB_USER: migrator
+      DB_PASSWORD_FILE: /run/secrets/migration_password
+      SCHEMA_VERSION: ${SCHEMA_VERSION:-2}
+    secrets: [migration_password]
+  web:
+    image: ${COMPOSE_PROJECT_NAME}:app
+    build: .
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DB_HOST: db
+      DB_NAME: library
+      DB_USER: reader
+      DB_PASSWORD_FILE: /run/secrets/web_password
+      WEB_CONFIG: /run/config
+      WEB_STATIC: /app/static
+      SCHEMA_VERSION: ${SCHEMA_VERSION:-2}
+      IDLE_SECONDS: ${IDLE_SECONDS:-1800}
+    secrets: [web_password]
+    volumes:
+      - ${WEB_RUN:?}/config:/run/config:ro
+    ports:
+      - "127.0.0.1::8443"
+volumes:
+  data:
+secrets:
+  admin_password:
+    file: ${WEB_RUN:?}/admin
+  migration_password:
+    file: ${WEB_RUN:?}/migration
+  web_password:
+    file: ${WEB_RUN:?}/password
