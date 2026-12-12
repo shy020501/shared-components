@@ -1,5 +1,6 @@
 """Private HTTP API for one trusted caller. No user-supplied filesystem paths."""
 
+import asyncio
 import hashlib
 import logging
 from contextlib import asynccontextmanager
@@ -29,6 +30,31 @@ async def errors(request, handler):
 
 @asynccontextmanager
 async def serve(backend: Backend):
+    active = set()
+    stopping = False
+
+    @web.middleware
+    async def track(request, handler):
+        if stopping:
+            raise web.HTTPServiceUnavailable()
+        task = asyncio.current_task()
+        active.add(task)
+        try:
+            return await handler(request)
+        finally:
+            active.remove(task)
+
+    async def shutdown():
+        try:
+            await runner.cleanup()
+        finally:
+            # aiohttp can close a connection without joining its handler.
+            # This includes PUT staging before the task manager takes over.
+            if active:
+                for task in active:
+                    task.cancel()
+                await asyncio.wait(active)
+
     async def upload(request):
         if "Content-Encoding" in request.headers:
             raise web.HTTPUnsupportedMediaType()
@@ -75,7 +101,7 @@ async def serve(backend: Backend):
             await response.write_eof()
             return response
 
-    app = web.Application(middlewares=[errors])
+    app = web.Application(middlewares=[track, errors])
     path = "/results/{request:[A-Za-z0-9_-]{1,64}}"
     app.router.add_put(path, upload)
     app.router.add_get(path, download, allow_head=False)
@@ -87,4 +113,5 @@ async def serve(backend: Backend):
         await web.TCPSite(runner, "127.0.0.1", 0).start()
         yield f"http://127.0.0.1:{runner.addresses[0][1]}"
     finally:
-        await drain(runner.cleanup())
+        stopping = True
+        await drain(shutdown())

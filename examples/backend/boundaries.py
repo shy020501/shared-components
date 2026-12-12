@@ -4,10 +4,12 @@ import asyncio
 import gzip
 import os
 import threading
+from functools import partial
 from unittest import TestCase
 from unittest.mock import patch
 
-from aiohttp import ClientConnectionError, ClientPayloadError
+from aiohttp import ClientConnectionError, ClientPayloadError, ClientSession, web
+from api import serve
 from backend import file_io, open_backend
 from checks import audit, check_result, client, put, wait
 
@@ -140,5 +142,94 @@ async def cancelled_shutdown(db, root, expected):
         await wait(http, await put(http, "shutdown"))
         await check_result(http, "shutdown")
     expected.add("shutdown")
+    async with open_backend(db, root) as reopened:
+        await audit(reopened, expected)
+
+
+async def http_shutdown(db, root, expected, phase):
+    """Force aiohttp's real shutdown timeout while an HTTP file worker is paused."""
+    entered, resume = threading.Event(), threading.Event()
+    finished = threading.Event()
+    stop, stopping, proceed, stopped = (asyncio.Event() for _ in range(4))
+    ready = asyncio.get_running_loop().create_future()
+    cleanup = web.AppRunner.cleanup
+
+    async def timed_cleanup(runner):
+        stopping.set()
+        await proceed.wait()
+        await cleanup(runner)
+        stopped.set()
+
+    async def owner():
+        async with open_backend(db, root) as backend, serve(backend) as address:
+            ready.set_result((backend, address))
+            await stop.wait()
+
+    async def pause_io(function, *args):
+        if phase == "read" and function.__name__ != "read":
+            return await file_io(function, *args)
+
+        def blocked():
+            entered.set()
+            assert resume.wait(10)
+            result = function(*args)
+            assert backend.scratch.is_dir()
+            finished.set()
+            return result
+
+        return await file_io(blocked)
+
+    async def request(http):
+        if phase == "write":
+            call = http.put("/results/pending", data=b"sample")
+        else:
+            call = http.get("/results/basic")
+        async with call as response:
+            await response.read()
+
+    # Keep the listener open briefly after shutdown begins so a late request
+    # reaches the admission guard. Do not substitute a fake network server.
+    with (
+        patch.object(web.AppRunner, "cleanup", timed_cleanup),
+        patch("api.web.AppRunner", partial(web.AppRunner, shutdown_timeout=0.05)),
+        patch("api.file_io", pause_io),
+    ):
+        closing = asyncio.create_task(owner())
+        backend, address = await asyncio.wait_for(ready, 10)
+        async with ClientSession(address) as http:
+            transfer = asyncio.create_task(request(http))
+            try:
+                async with asyncio.timeout(10):
+                    assert await asyncio.to_thread(entered.wait, 10)
+                    stop.set()
+                    await stopping.wait()
+                    async with http.get("/tasks/late") as late:
+                        late_status = late.status
+                    proceed.set()
+                    await stopped.wait()
+                    for _ in range(2):
+                        closing.cancel()
+                        done, _ = await asyncio.wait({closing}, timeout=0.05)
+                        assert not done and backend.scratch.is_dir()
+                        with TestCase().assertRaises(BlockingIOError):
+                            async with open_backend(db, root):
+                                raise AssertionError("unlocked while HTTP I/O was active")
+                    assert late_status == 503
+            finally:
+                stop.set()
+                proceed.set()
+                resume.set()
+                _, outcome = await asyncio.gather(closing, transfer, return_exceptions=True)
+
+    assert finished.is_set() and isinstance(outcome, (ClientConnectionError, ClientPayloadError))
+    assert closing.cancelled() and not backend.scratch.exists()
+    async with open_backend(db, root) as reopened, client(reopened) as http:
+        if phase == "write":
+            assert await reopened.lookup("pending") is None
+            await check_result(http, "pending", None)
+            await wait(http, await put(http, "pending"))
+            expected.add("pending")
+        await check_result(http, "pending")
+        await check_result(http, "basic")
     async with open_backend(db, root) as reopened:
         await audit(reopened, expected)

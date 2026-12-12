@@ -29,6 +29,7 @@ STANDARD = {
     "encoded",
     "upload",
     "shutdown",
+    "pending",
     "unavailable",
     "removed",
     "delete",
