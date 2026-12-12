@@ -2,46 +2,15 @@
 
 import sys
 import threading
-import weakref
 from collections.abc import Callable
 from concurrent.futures import Future
 from queue import SimpleQueue
 from typing import TypeVar
 
+from ._startup import OwnerExit, Startup, available
+
 _T = TypeVar("_T")
 _Action = Callable[[], None]
-
-
-class _Owner(threading.Thread):
-    """Distinguish interruption before native start from delayed registration."""
-
-    _entry: weakref.ReferenceType[_Action] | None = None
-
-    @property
-    def _bootstrap(self) -> _Action:
-        # CPython passes a fresh bound method to its native start primitive.
-        # The new thread retains that argument through bootstrap, even before
-        # it has an ident. Keep no strong reference to it on the calling side.
-        entry = super()._bootstrap
-        self._entry = weakref.ref(entry)
-        return entry
-
-    def drain(self, finished: threading.Event) -> None:
-        registered = self in threading.enumerate()
-        if self.ident is None and not registered:
-            return  # start failed or was interrupted before registration
-        if (self._entry is None or self._entry() is None) and self.ident is None:
-            # KeyboardInterrupt bypasses Thread.start's Exception handler.
-            # Nothing was launched, but this object is still registered. Let
-            # Thread.start retire its own registration with admission cancelled.
-            try:
-                self.start()
-            except (RuntimeError, OSError, MemoryError):
-                # A failed native start removes its registration itself. Keep
-                # the original interruption instead of masking it.
-                return
-        finished.wait()
-        self.join()
 
 
 class Operation:
@@ -66,13 +35,13 @@ class Operation:
 
 
 def _check_thread_support() -> None:
-    # The bootstrap hand-off relies on immediate release of unowned arguments.
+    # The startup receipt uses CPython's C deque, iterator and thread primitives.
     check_gil = getattr(sys, "_is_gil_enabled", None)
     if (
         sys.implementation.name != "cpython"
         or "t" in getattr(sys, "abiflags", "")
         or (sys.version_info >= (3, 13) and (not callable(check_gil) or not check_gil()))
-        or not callable(getattr(threading.Thread, "_bootstrap", None))
+        or not available()
     ):
         raise NotImplementedError("Storage on the main thread requires GIL-enabled CPython")
 
@@ -85,39 +54,51 @@ def run(work: Callable[[Operation], _T]) -> _T:
 
     _check_thread_support()
 
-    begin = threading.Event()
-    finished = threading.Event()
+    admission: SimpleQueue[Callable[[Operation], _T] | None] = SimpleQueue()
     outcome: Future[_T] | None = Future()
 
     def own_files() -> None:
         assert outcome is not None
         try:
             # No I/O until start() returned and the caller admitted this operation.
-            begin.wait()
-            if not operation.release.is_set():
-                outcome.set_result(work(operation))
+            task = admission.get()
+            if task is not None and not operation.release.is_set():
+                outcome.set_result(task(operation))
         except BaseException as exc:
             outcome.set_exception(exc)
         finally:
             operation.ready.put(None)
-            finished.set()
 
-    owner = _Owner(target=own_files, name="shared-storage-io")
+    startup = Startup()
+    owner = threading.Thread(target=own_files, name="shared-storage-io", daemon=False)
+    owner_exit = OwnerExit(owner)
     try:
-        owner.start()
-        begin.set()
+        startup.start()
+        startup.admit(owner)
+        startup.join()
+        if startup.error is not None:
+            raise startup.error
+        if not startup.started:
+            raise RuntimeError("Storage file owner was not started")
+        admission.put(work)
         action = operation.ready.get()
         if action is not None:
             action()
         operation.release.set()
-        # Wait for cleanup separately: interruption of Thread.join itself can
-        # make a running thread look stopped on some Python versions.
-        finished.wait()
-        owner.join()
+        owner_exit.join()
     except BaseException:
-        operation.release.set()
-        begin.set()
-        owner.drain(finished)
+        while True:
+            try:
+                operation.release.set()
+                admission.put(None)
+                startup.cancel()
+                startup.join()
+                if startup.started:
+                    owner_exit.join()
+                break
+            except KeyboardInterrupt:
+                # Finish draining before forwarding the caller's first exception.
+                continue
         raise
     else:
         return outcome.result()
@@ -125,3 +106,4 @@ def run(work: Callable[[Operation], _T]) -> _T:
         # Future -> exception -> traceback -> worker frame -> Future would
         # otherwise retain the input and last chunk until cyclic collection.
         outcome = None
+        startup.error = None

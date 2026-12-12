@@ -303,18 +303,24 @@ def test_only_one_owner_and_publish_on_caller(tmp_path, monkeypatch):
     assert len(opened) == 1 and opened == published
 
 
-@pytest.mark.parametrize("point", ["before", "after", "recovery_failure"])
+@pytest.mark.parametrize(
+    "point",
+    [
+        "line",
+        "return",
+        "before",
+        "after",
+        "managed_after",
+        "recovery_failure",
+        "second_interrupt",
+    ]
+    + (["audit", "audit_error", "monitor"] if sys.version_info >= (3, 13) else [])
+    + (["sentinel_error"] if sys.version_info < (3, 13) else []),
+)
 def test_native_startup_interrupt(tmp_path, point):
     script = Path(__file__).with_name("start_probe.py")
     subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            "import runpy, sys; runpy.run_path(sys.argv.pop(1), run_name='__main__')",
-            str(script),
-            str(tmp_path),
-            point,
-        ],
+        [sys.executable, str(script), str(tmp_path), point],
         check=True,
         timeout=15,
     )
@@ -347,9 +353,12 @@ def test_no_restart_after_completed_thread(tmp_path, monkeypatch):
     assert store.get("key") == b"published"
 
 
-def test_unsupported_bootstrap_before_io(tmp_path, monkeypatch):
+def test_unsupported_native_start_before_io(tmp_path, monkeypatch):
+    from shared_storage import _startup
+
     with monkeypatch.context() as patch:
-        patch.delattr(threading.Thread, "_bootstrap")
+        patch.setattr(_startup, "_start_joinable", None)
+        patch.setattr(_startup, "_set_sentinel", None)
         with pytest.raises(NotImplementedError):
             LocalStorage(tmp_path / "uncreated")
     assert not list(tmp_path.iterdir())

@@ -12,7 +12,8 @@ def round_trip(storage: Storage, folder: Path) -> None:
     storage.download_to("reports/latest", result)
     assert source.read_bytes() == result.read_bytes() == b"hello"
     storage.put("status", b"ready")
-    assert storage.exists("status") and storage.get("status") == b"ready"
+    storage.put("status", b"downloaded", overwrite=True)
+    assert storage.exists("status") and storage.get("status") == b"downloaded"
     print(f"stored {storage.stat('reports/latest').size_bytes} bytes")
     assert storage.delete("status")
 
