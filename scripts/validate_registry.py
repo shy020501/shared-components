@@ -230,6 +230,9 @@ def npm_inputs(base: Path) -> tuple[dict, dict]:
             raise ValueError(f"{path}: expected object")
         return data
 
+    for name in ("npm-shrinkwrap.json", ".npmrc"):
+        if (base / name).exists() or (base / name).is_symlink():
+            raise ValueError(f"{base}: unsupported npm input {name}")
     manifest, lock = read("package.json"), read("package-lock.json")
     if manifest.keys() & {
         "workspaces",
@@ -253,6 +256,8 @@ def npm_inputs(base: Path) -> tuple[dict, dict]:
             raise ValueError(f"{base}: package-lock.json {key} mismatch")
     for field in ("dependencies", "peerDependencies", "devDependencies"):
         for name, version in dependency_ranges(manifest, field).items():
+            if name.startswith("@shared-components/"):
+                raise ValueError(f"{base}: cannot use local npm component {name} as external")
             entry = packages.get(f"node_modules/{name}")
             if not isinstance(entry, dict):
                 raise ValueError(f"{base}: missing lock entry for {name}")
@@ -284,6 +289,8 @@ def npm_inputs(base: Path) -> tuple[dict, dict]:
 
 def check_react_package(base: Path, item: dict) -> None:
     manifest, _ = npm_inputs(base)
+    if manifest.get("main", "./src/index.ts") not in {"./src/index.ts", "src/index.ts"}:
+        raise ValueError("package.json main must point to src/index.ts")
     integration = item["integration"]
     name = "@shared-components/" + item["id"].replace("_", "-")
     if integration["package"]["name"] != name or integration["default"] != "source_copy":

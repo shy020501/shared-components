@@ -6,8 +6,11 @@ import base64
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
+import tarfile
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -50,12 +53,38 @@ def stage_inputs(source: Path, directory: Path, env: dict, *, production=False) 
 
 
 def pack(base: Path, staging: Path, web: Path, manifest: dict, env: dict) -> dict:
-    staging.mkdir()
-    write_json(staging / "package.json", manifest)
-    checks.copy_tree(base / "src", staging / "src")
-    subprocess.run([*NPM, "pack", "--offline", "--silent"], cwd=staging, env=env, check=True)
-    (archive,) = staging.glob("*.tgz")
-    archive = archive.rename(web / archive.name)
+    # Pack the component root, including the same README and ignore rules as a user.
+    checks.copy_tree(base, staging)
+    subprocess.run(
+        [*NPM, "pack", "--offline", "--silent", "--pack-destination", web],
+        cwd=staging,
+        env=env,
+        check=True,
+    )
+    (archive,) = web.glob("*.tgz")
+    with tarfile.open(archive, "r:gz") as tar:
+        seen = set()
+        for member in tar:
+            path = Path(member.name).relative_to("package")
+            if not member.isfile() or path in seen or ".." in path.parts:
+                raise ValueError(f"invalid npm archive member: {path}")
+            seen.add(path)
+            if path.parts[0] == "src":
+                checks.check_payload([path])
+            elif path.as_posix().lower() not in {
+                "package.json",
+                "readme.md",
+                "license",
+                "license.md",
+                "license.txt",
+                "copying",
+            }:
+                raise ValueError(f"unexpected npm archive member: {path}")
+            if tar.extractfile(member).read() != (base / path).read_bytes():
+                raise ValueError(f"npm archive differs from {path}")
+        required = {p.relative_to(base) for p in (base / "src").rglob("*") if p.is_file()}
+        if missing := (required | {Path("package.json")}) - seen:
+            raise ValueError(f"missing npm archive inputs: {sorted(map(str, missing))}")
     digest = base64.b64encode(hashlib.sha512(archive.read_bytes()).digest()).decode()
     return dict(
         version=manifest["version"],
@@ -64,6 +93,34 @@ def pack(base: Path, staging: Path, web: Path, manifest: dict, env: dict) -> dic
         peerDependencies=manifest["peerDependencies"],
         dependencies=manifest.get("dependencies", {}),
     )
+
+
+def test_files(base: Path) -> set[str]:
+    return {
+        p.relative_to(base).as_posix()
+        for p in (base / "tests").rglob("*")
+        if p.is_file() and re.search(r"\.(?:test|spec)\.tsx?$", p.name)
+    }
+
+
+def verify_results(web: Path, expected: set[str]) -> None:
+    report = web / "results.xml"
+    try:
+        suites = ET.parse(report).findall(".//testsuite")
+    except (ET.ParseError, OSError) as exc:
+        raise ValueError("Vitest did not produce a readable JUnit report") from exc
+    executed = set()
+    for suite in suites:
+        file = suite.get("name")
+        for index, case in enumerate(suite.findall("testcase"), 1):
+            executed.add(file)
+            for status in ("failure", "error", "skipped"):
+                if case.find(status) is not None:
+                    # Dynamic test names and assertion messages can contain input values.
+                    raise ValueError(f"Vitest {status}: {file}, case {index}")
+    if missing := expected - executed:
+        raise ValueError(f"Vitest missing tests: {sorted(missing)}")
+    checks.check_results(report)
 
 
 def verify(
@@ -77,7 +134,7 @@ def verify(
     locked: bool,
     host: Path | None,
 ) -> None:
-    stage, web, tools = work / "build", work / "host/web", work / "tools"
+    stage, web, tools = work / "build", work / "web", work / "tools"
     web.mkdir()
     browser = os.environ.get("CHROMIUM_PATH") or next(
         (
@@ -124,7 +181,7 @@ def verify(
         contracts[name] = {
             "id": key,
             "node": item["runtime"]["node"],
-            "api": [entry["name"] for entry in item["public_api"]],
+            "api": {entry["name"]: entry["signature"] for entry in item["public_api"]},
             "dependencies": {**package["peerDependencies"], **package.get("dependencies", {})},
         }
         for dep in package.get("dependencies", {}):
@@ -152,11 +209,22 @@ def verify(
             Path("examples") / key / Path(item["paths"]["example"]).relative_to("examples")
         ).as_posix()
         if tests:
-            checks.copy_tree(base / "tests", web / "tests")
+            expected = test_files(base)
+            # build/ and dist/ below tests/ can contain legitimate suites.
+            shutil.copytree(
+                base / "tests",
+                web / "tests",
+                symlinks=True,
+                ignore=shutil.ignore_patterns(".git", ".env*", "node_modules"),
+            )
+            if any(p.is_symlink() for p in (web / "tests").rglob("*")):
+                raise ValueError("symlink in React tests")
+            if not expected or test_files(web) != expected:
+                raise ValueError("React tests missing or not copied")
 
     if host is not None:
-        shutil.copyfile(work / "host/verify.tsx", web / "verify.tsx")
-        entries["@host"] = "verify.tsx"
+        checks.copy_tree(host, web / "consumer")
+        entries["@host"] = "consumer/verify.tsx"
     consumer = dict(name="consumer", private=True, type="module", dependencies=dependencies)
     if tests:
         consumer["devDependencies"] = {
@@ -166,7 +234,7 @@ def verify(
     packages[""] = consumer
     write_json(web / "package.json", consumer)
     write_json(web / "package-lock.json", lock)
-    install = [*namespace, "--chdir", web]
+    install = [*namespace, "--bind", web, web, "--chdir", web]
     # Node and TypeScript normally walk up the tree looking for node_modules.
     for parent in web.parents:
         modules = parent / "node_modules"
@@ -207,7 +275,34 @@ def verify(
             tests=tests,
         ),
     )
-    subprocess.run([*runtime, "node", tools / "browser.mjs"], env=env, check=True)
+    # The private /dev mount is fresh in each namespace. Keep Chrome's Unix
+    # socket path short even when the user's temporary directory is deeply nested.
+    scratch = Path("/dev") / work.name
+    try:
+        subprocess.run(
+            [
+                *runtime,
+                "--dir",
+                scratch,
+                "--setenv",
+                "TMPDIR",
+                scratch,
+                "node",
+                tools / "browser.mjs",
+            ],
+            env=env,
+            check=True,
+            timeout=180 + 15 * len(entries),
+        )
+    except subprocess.CalledProcessError:
+        if tests and (web / "results.xml").is_file():
+            verify_results(web, expected)
+        raise
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError("React validation process timed out") from exc
+    if host is not None:
+        checks.copy_tree(web / "dist/host", work / "host/web/dist/host")
+        (web / "node_modules").rename(work / "host/web/node_modules")
     if tests:
-        checks.check_results(web / "results.xml")
+        verify_results(web, expected)
         print("Vitest passed", flush=True)

@@ -117,11 +117,11 @@ cp -R "$component/src" "$consumer/counter"
 echo '{"compilerOptions":{"paths":{"@shared-components/sample":["./counter/index.ts"]}}}' > "$consumer/tsconfig.json"
 ```
 
-**npm 패키지 방식**을 선택하면 위 복사 단계 대신 아래 명령으로 tarball을 만든다. 설치할 파일과 체크섬을 보관한다. 이 패키지는 TSX와 CSS를 처리하는 번들러에서 사용한다.
+**npm 패키지 방식**을 선택하면 위 복사 단계 대신 아래 명령으로 tarball을 만든다. 설치 전에 tarball의 파일 목록을 확인한다. 패키지 명세, README, 라이선스와 전체 src 외에 개발 파일이 들어 있거나 예상한 파일이 빠졌다면 설치를 중단한다. 설치할 파일과 체크섬을 보관한다. 이 패키지는 TSX와 CSS를 처리하는 번들러에서 사용한다.
 
 ```sh
 (cd "$component" && npm pack --ignore-scripts --pack-destination "$consumer")
-(cd "$consumer" && sha256sum ./*.tgz > SHA256SUMS && sha256sum -c SHA256SUMS)
+(cd "$consumer" && tar -tzf ./*.tgz && sha256sum ./*.tgz > SHA256SUMS && sha256sum -c SHA256SUMS)
 ```
 
 어느 방식이든 호스트가 peer 범위를 만족하는 React와 React DOM 한 쌍을 설치한다. 복사 방식에서는 Metadata와 package.json에 명시된 추가 런타임 의존성도 직접 설치한다. 다음 예제는 호스트 잠금을 처음 만들고 깨끗하게 재설치한다.

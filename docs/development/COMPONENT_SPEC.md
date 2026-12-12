@@ -71,9 +71,9 @@ Python 배포 이름은 대소문자와 하이픈·밑줄·마침표를 정규�
 [React 템플릿](../../templates/component/react/)은 두 방식으로 같은 TypeScript 소스를 제공한다. 브라우저용 번들러가 TSX를 변환한다.
 
 - `languages: [TypeScript]`, `frameworks: [React]`와 `runtime.node`를 적고 `package.json`의 `engines.node`에 같은 제약을 둔다. 배포 이름은 `@shared-components/<kebab-id>`이며 Metadata의 이름(`integration.package.name`)과 버전이 npm 명세와 일치해야 한다.
-- 기본 `source_copy.include`는 `[src]`다. 코드·로컬 CSS·선언 파일·정적 자산은 모두 그 아래에 둔다. 패키지는 `type: module`, `exports: ./src/index.ts`, `files: ["src"]`로 공개한다. `public_api`에는 named export마다 식별자 하나를 적고 컴포넌트와 `Props`로 끝나는 공개 타입을 포함한다.
-- `react`와 `react-dom`은 호스트의 필수 `peerDependencies`로만 요청한다. 나머지 직접 사용 라이브러리는 `dependencies`에 둔다. 두 목록의 합이 `dependencies.external`의 npm 이름·버전 범위와 일치해야 한다. marker, workspace, 직접 Component 의존, 선택 설치, 버전 강제 지정은 현재 React 검사 범위 밖이다.
-- 검증 호스트의 React와 타입, 테스트 도구는 `devDependencies`에 정확한 버전으로 두고 `package-lock.json` v3를 보존한다. 로컬 링크, 사설 URL과 중복 React 설치를 허용하지 않는다. [검증 절차](VALIDATION.md#react-web-규약)를 따른다.
+- 기본 `source_copy.include`는 `[src]`다. 코드·로컬 CSS·선언 파일·정적 자산은 모두 그 아래에 둔다. 패키지는 `type: module`, `exports: ./src/index.ts`, `files: ["src"]`로 공개한다. `public_api`에는 named export마다 식별자 하나를 적고 컴포넌트와 `Props`로 끝나는 공개 타입을 포함한다. 실행 검증에서는 문서에 기록한 이름 중 하나 이상이 실제 런타임 export이고 React의 JSX 컴포넌트 타입을 만족하는지 검사한다. 서명은 설명용 텍스트다. 호출 형태(예를 들어 `resetCount(): void` 또는 `() => void`)로 설명한 API는 소비자가 실제 값으로 import할 수 있어야 한다. 함수 자체를 표현하는 보조 타입은 `type Handler = () => void`처럼 타입임을 명시한다.
+- `react`와 `react-dom`은 호스트의 필수 `peerDependencies`로만 요청한다. 나머지 직접 사용 라이브러리는 `dependencies`에 둔다. 두 목록의 합이 `dependencies.external`의 npm 이름·버전 범위와 일치해야 한다. 로컬 배포 이름 공간 `@shared-components/`를 외부 의존성으로 등록할 수 없다. marker, workspace, 직접 Component 의존, 선택 설치, 버전 강제 지정은 현재 React 검사 범위 밖이다.
+- 검증 호스트의 React와 타입, 테스트 도구는 `devDependencies`에 정확한 버전으로 두고 `package-lock.json` v3를 보존한다. 로컬 링크, 사설 URL과 중복 React 설치를 허용하지 않는다. 설치 입력을 바꾸는 `npm-shrinkwrap.json`, `.npmrc`와 다른 엔트리를 가리키는 `main`은 두지 않는다. [검증 절차](VALIDATION.md#react-web-규약)를 따른다.
 
 ## 검증 범위
 

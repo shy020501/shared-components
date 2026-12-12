@@ -78,7 +78,14 @@ def test_mixed_repository_and_consumers(tmp_path, candidate):
         assert "integer example 17" in output and "bundle and Chromium" in output
     host = tmp_path / "examples/pair"
     write(host / "components.txt", "integer\nsample\n")
-    shutil.copyfile(base / "examples/basic.tsx", host / "verify.tsx")
+    # Keep both the host's sibling import and its nested web assets.
+    write(host / "verify.tsx", 'export { verify } from "./verify-counter";')
+    write(host / "web/style.css", '.sc-counter { background-image: url("./test icon.svg?v=1"); }')
+    shutil.copyfile(base / "src/dot.svg", host / "web/test icon.svg")
+    write(
+        host / "verify-counter.tsx",
+        (base / "examples/basic.tsx").read_text() + '\nimport "./web/style.css";',
+    )
     write(
         host / "verify.py",
         f"""from pathlib import Path
@@ -86,6 +93,7 @@ import integer
 assert integer.value == 17
 assert Path("web/dist/host/index.html").exists()
 assert not Path({str(base)!r}).exists()
+assert Path("web/node_modules/react/package.json").is_file()
 assert not Path("web/node_modules/vitest").exists()
 print("mixed host passed")
 """,
@@ -186,3 +194,173 @@ def test_root_collection_does_not_require_components(tmp_path):
         [sys.executable, "-m", "pytest", "-q"], cwd=tmp_path, text=True
     )
     assert "1 passed" in result
+
+
+def test_only_types_in_public_api(tmp_path, candidate):
+    base, item = candidate
+    item["public_api"][0]["name"] = "CounterTheme"
+    dump(base / "component.yaml", item)
+    entry = base / "src/index.ts"
+    write(entry, entry.read_text() + 'export type CounterTheme = "plain";\n')
+    result = invoke(tmp_path, "verify_components.py", "--component", "sample", success=False)
+    assert "public.ts" in result and "component" in result
+
+
+def test_blocked_browser_thread_cannot_pass(tmp_path, candidate):
+    base, _ = candidate
+    example = base / "examples/basic.tsx"
+    write(
+        example,
+        example.read_text().replace(
+            "await image.decode();",
+            """
+      await image.decode();
+      const end = performance.now() + 11000;
+      while (performance.now() < end) {}
+    """,
+        ),
+    )
+    result = invoke(tmp_path, "verify_components.py", "--component", "sample", success=False)
+    assert "verify() timed out" in result and "basic.tsx" in result
+
+
+@pytest.mark.parametrize("long_path", [True, False])
+def test_browser_paths(tmp_path, candidate, long_path, tmp_path_factory):
+    base, _ = candidate
+    env = dict(os.environ)
+    if long_path:
+        directory = tmp_path_factory.mktemp("ordinary-long-directory-name" * 3)
+        env["TMPDIR"] = str(directory)
+    else:
+        (base / "src/dot.svg").rename(base / "src/dot icon.svg")
+        css = base / "src/counter.css"
+        write(css, css.read_text().replace("dot.svg", "dot icon.svg?v=1"))
+    result = invoke(tmp_path, "verify_components.py", "--component", "sample", env=env)
+    assert "bundle and Chromium" in result
+
+
+def test_packing_uses_component_root(tmp_path, candidate):
+    base, _ = candidate
+    manifest = json.loads((base / "package.json").read_text())
+    manifest["main"] = "tests/counter.test.tsx"
+    write(base / "package.json", json.dumps(manifest))
+    result = invoke(tmp_path, "verify_portability.py", "--component", "sample", success=False)
+    assert "main" in result and "src/index.ts" in result
+
+
+@pytest.mark.parametrize("filename", ["npm-shrinkwrap.json", ".npmrc"])
+def test_no_other_npm_install_inputs(tmp_path, candidate, filename):
+    base, _ = candidate
+    write(base / filename, "{}" if filename.endswith("json") else "ignore-scripts=true")
+    assert filename in str(load_catalog(tmp_path, "sample")[1])
+
+
+@pytest.mark.parametrize("signature", ["resetCount(): void", "() => void"])
+def test_callable_export_cannot_be_type_only(tmp_path, candidate, signature):
+    base, item = candidate
+    item["public_api"].append(
+        dict(name="resetCount", signature=signature, description="Reset counter")
+    )
+    dump(base / "component.yaml", item)
+    entry = base / "src/index.ts"
+    write(entry, entry.read_text() + "export type resetCount = () => void;\n")
+    result = invoke(tmp_path, "verify_portability.py", "--component", "sample", success=False)
+    assert "resetCount" in result and "public.ts" in result
+
+
+def test_no_declaration_only_runtime_export(tmp_path, candidate):
+    base, item = candidate
+    item["public_api"].append(
+        dict(name="resetCount", signature="resetCount(): void", description="Reset counter")
+    )
+    dump(base / "component.yaml", item)
+    entry = base / "src/index.ts"
+    write(entry, entry.read_text() + "export declare function resetCount(): void;\n")
+    result = invoke(tmp_path, "verify_components.py", "--component", "sample", success=False)
+    assert "resetCount" in result and "matching export" in result
+
+
+def test_no_ambient_type_input(tmp_path, candidate, tmp_path_factory):
+    base, _ = candidate
+    external = tmp_path_factory.mktemp("outside") / "ambient.d.ts"
+    write(external, "export type External = string;")
+    entry = base / "src/index.ts"
+    write(
+        entry, entry.read_text() + f'export type {{ External }} from "{external.parent}/ambient";\n'
+    )
+    result = invoke(tmp_path, "verify_components.py", "--component", "sample", success=False)
+    assert "TypeScript input outside consumer" in result
+
+
+def test_no_local_npm_dependency_as_external(tmp_path, candidate):
+    base, item = candidate
+    other = base.parent / "second"
+    shutil.copytree(base, other)
+    second = yaml.safe_load((other / "component.yaml").read_text())
+    second["id"] = "second"
+    local = "@shared-components/second"
+    second["integration"]["package"]["name"] = local
+    dump(other / "component.yaml", second)
+    for name in ("package.json", "package-lock.json"):
+        path = other / name
+        write(path, path.read_text().replace("@shared-components/sample", local))
+    index(tmp_path, item, second)
+    assert not load_catalog(tmp_path)[1]
+    item["dependencies"]["external"].append(dict(ecosystem="npm", name=local, version="0.1.0"))
+    dump(base / "component.yaml", item)
+    for name in ("package.json", "package-lock.json"):
+        path = base / name
+        data = json.loads(path.read_text())
+        node = data if name == "package.json" else data["packages"][""]
+        node["dependencies"] = {local: "0.1.0"}
+        if "packages" in data:
+            data["packages"]["node_modules/" + local] = dict(
+                data["packages"]["node_modules/react"], version="0.1.0"
+            )
+        write(path, json.dumps(data))
+    for selection in (None, "sample"):
+        assert "local npm" in str(load_catalog(tmp_path, selection)[1])
+
+
+def test_single_web_consumer_imports_relative_module(tmp_path, candidate):
+    base, _ = candidate
+    item = yaml.safe_load((base / "component.yaml").read_text())
+    item["public_api"].extend(
+        [
+            dict(name="Color", signature="type Color = string", description="Color token"),
+            dict(name="resetCount", signature="() => void", description="Reset counter"),
+        ]
+    )
+    dump(base / "component.yaml", item)
+    entry = base / "src/index.ts"
+    write(
+        entry, entry.read_text() + "export type Color = string; export const resetCount = () => {};"
+    )
+    host = tmp_path / "examples/sample_consumer"
+    write(host / "expected.ts", 'export const expected = "Count 1";')
+    write(
+        host / "verify.tsx",
+        'import {expected} from "./expected";\n'
+        + (base / "examples/basic.tsx").read_text().replace('"Count 1"', "expected"),
+    )
+    result = invoke(tmp_path, "verify_portability.py", "--component", "sample")
+    assert result.count("verify.tsx: bundle and Chromium") == 2
+
+
+@pytest.mark.parametrize("directory", ["build", "dist", "unit"])
+def test_vitest_reports_each_failed_file(tmp_path, candidate, directory):
+    base, _ = candidate
+    file = f"tests/{directory}/regression.test.ts"
+    write(
+        base / file, 'import {test} from "vitest";test("regression",()=>{throw Error("omit-body")})'
+    )
+    output = invoke(tmp_path, "verify_components.py", "--component", "sample", success=False)
+    assert file in output and "case 1" in output and "omit-body" not in output
+
+
+def test_transitive_types_are_not_direct_dependencies(tmp_path, candidate):
+    base, _ = candidate
+    entry = base / "src/index.ts"
+    write(entry, entry.read_text() + 'export type {Properties} from "csstype";\n')
+    output = invoke(tmp_path, "verify_components.py", "--component", "sample", success=False)
+    assert "undeclared dependency csstype" in output

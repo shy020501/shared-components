@@ -1,13 +1,14 @@
 // Runs inside the offline consumer. Tools live outside its module search path.
 import { strict as assert } from "node:assert";
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { extname, join, relative, resolve } from "node:path";
+import { dirname, extname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { chromium } from "playwright-core";
 import semver from "semver";
+import ts from "typescript";
 
 const json = path => JSON.parse(readFileSync(path, "utf8"));
 const { root, build: stage, network, browser, contracts, aliases, entries, tests } = json("contract.json");
@@ -16,24 +17,45 @@ assert.notEqual(readlinkSync("/proc/self/ns/net"), network);
 const version = name => json(`node_modules/${name}/package.json`).version;
 assert.equal(version("react"), version("react-dom"), "React and React DOM versions differ");
 const api = [];
+const valueExports = [];
 const sources = {};
 for (const [name, item] of Object.entries(contracts)) {
   assert(semver.satisfies(process.version, item.node), `${name} needs Node ${item.node}`);
   for (const [dep, range] of Object.entries(item.dependencies)) {
     assert(semver.satisfies(version(dep), range), `${name} needs ${dep} ${range}, got ${version(dep)}`);
   }
-  const props = item.api.filter(key => key.endsWith("Props"));
-  assert(props.length && props.length < item.api.length, `${name}: expected component and Props`);
-  assert(item.api.every(key => /^[A-Za-z_$][\w$]*$/.test(key)), "expected named exports");
+  const keys = Object.keys(item.api);
+  const props = keys.filter(key => key.endsWith("Props"));
+  assert(props.length && props.length < keys.length, `${name}: expected component and Props`);
+  assert(keys.every(key => /^[A-Za-z_$][\w$]*$/.test(key)), "expected named exports");
   const prefix = `P${api.length}`;
-  const names = item.api.map(key => `${key} as ${prefix}_${key}`);
+  const names = keys.map(key => `${key} as ${prefix}_${key}`);
   api.push(`import type { ${names.join(", ")} } from "${name}";`);
   // Generic Props do not need to be instantiated to check the type-only export.
   api.push(`type ${prefix} = keyof typeof import("${name}");`);
   for (const key of props) {
     api.push(`const ${prefix}_${key}_type: "${key}" extends ${prefix} ? never : true = true;`);
   }
-  api.push(`const ${prefix}_value: [${prefix}] extends [never] ? never : true = true;`);
+  // Signatures remain descriptive text. Never evaluate them as TypeScript.
+  for (const [key, description] of Object.entries(item.api)) {
+    const signature = description.trim();
+    if (props.includes(key) || /^(type |interface |\{)/.test(signature)) continue;
+    if (!signature.includes("=>") && !signature.includes("(")) continue;
+    const value = `${prefix}_value_${key}`;
+    valueExports.push(`export { ${key} as ${value} } from "${name}";`);
+    api.push(`
+      import { ${key} as ${value} } from "${name}";
+      const ${value}_check: React.JSXElementConstructor<any> | ((...a: never[]) => unknown)
+        = ${value};
+    `);
+  }
+  const documented = keys.map(key => JSON.stringify(key)).join(" | ");
+  api.push(`
+    type ${prefix}_values = (typeof import("${name}"))[${prefix} & (${documented})];
+    type ${prefix}_components = Extract<${prefix}_values, React.JSXElementConstructor<any>>;
+    const ${prefix}_component: [${prefix}_components] extends [never]
+      ? "Missing documented React component in ${name}" : true = true;
+  `);
   sources[name] = aliases[name]?.[0] ?? `node_modules/${name}/src/index.ts`;
 }
 writeFileSync("public.ts", api.join("\n"));
@@ -45,7 +67,49 @@ writeFileSync("tsconfig.json", JSON.stringify({
   include: ["public.ts", ...Object.values(entries), ...Object.values(sources), ...(tests ? ["tests"] : [])],
 }));
 const tsc = fileURLToPath(new URL("node_modules/typescript/bin/tsc", import.meta.url));
-execFileSync(process.execPath, [tsc, "--project", "tsconfig.json"], { stdio: "inherit" });
+const compilation = spawnSync(process.execPath, [tsc, "--project", "tsconfig.json", "--listFiles",
+  "--pretty", "false"], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+if (compilation.error) throw compilation.error;
+if (compilation.status !== 0) {
+  for (const line of compilation.stdout.split("\n")) {
+    if (line.includes("error TS")) console.error(line);
+  }
+  throw new Error("TypeScript validation failed");
+}
+const standardLibrary = dirname(ts.getDefaultLibFilePath({}));
+for (const line of compilation.stdout.trimEnd().split("\n")) {
+  const input = realpathSync(line);
+  if (dirname(input) === standardLibrary && /\/lib(?:\.[\w.-]+)?\.d\.ts$/.test(input)) continue;
+  const path = relative(".", input);
+  assert(!path.startsWith("../"), `TypeScript input outside consumer: ${path}`);
+  // Type-only imports do not reach esbuild. Check direct imports in the component,
+  // including declarations resolved from hoisted transitive npm dependencies.
+  for (const [name, source] of Object.entries(sources)) {
+    const base = resolve(dirname(source));
+    if (!input.startsWith(base + "/")) continue;
+    const info = ts.preProcessFile(readFileSync(input, "utf8"), true, true);
+    for (const {fileName} of info.importedFiles) {
+      if (fileName.startsWith(".")) {
+        assert(resolve(dirname(input), fileName).startsWith(base + "/"),
+          `${path}: import outside component`);
+        continue;
+      }
+      const dep = fileName.split("/").slice(0, fileName.startsWith("@") ? 2 : 1).join("/");
+      assert(Object.hasOwn(contracts[name].dependencies, dep), `${path}: undeclared dependency ${dep}`);
+    }
+  }
+}
+const assets = {
+  ".svg": "image/svg+xml", ".jpeg": "image/jpeg", ".gif": "image/gif", ".woff": "font/woff",
+  ".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp", ".woff2": "font/woff2",
+};
+const loader = Object.fromEntries(Object.keys(assets).map(ext => [ext, "file"]));
+// A declaration-only function passes tsc but has no corresponding runtime export.
+await build({
+  stdin: { contents: valueExports.join("\n"), resolveDir: process.cwd(), loader: "js" },
+  bundle: true, format: "esm", jsx: "automatic",
+  write: false, outdir: "api-check", logLevel: "silent", loader,
+});
 console.log("TypeScript passed");
 if (tests) {
   const alias = Object.fromEntries(Object.entries(aliases).map(([name, [src]]) => [name, resolve(src)]));
@@ -57,10 +121,6 @@ if (tests) {
     "--outputFile=results.xml"], { stdio: "inherit" });
 }
 
-const assets = {
-  ".svg": "image/svg+xml", ".jpeg": "image/jpeg", ".gif": "image/gif", ".woff": "font/woff",
-  ".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp", ".woff2": "font/woff2",
-};
 const mime = { ...assets, ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
 async function bundle(key, entry) {
   const outdir = key === "@host" ? "dist/host" : join("dist", "examples", key);
@@ -71,7 +131,7 @@ async function bundle(key, entry) {
     bundle: true, format: "esm", jsx: "automatic", metafile: true, outdir,
     entryNames: "main", write: false, logLevel: "silent",
     define: { "process.env.NODE_ENV": '"production"' },
-    loader: Object.fromEntries(Object.keys(assets).map(ext => [ext, "file"])),
+    loader,
   });
   for (const input of Object.keys(metafile.inputs)) {
     assert(!input.startsWith("../"), "bundle input outside consumer");
@@ -89,9 +149,14 @@ async function bundle(key, entry) {
   return files;
 }
 
-async function exercise(instance, files) {
+async function exercise(instance, files, entry) {
   const server = createServer((req, res) => {
-    const path = req.url.slice(1);
+    let path;
+    try {
+      path = decodeURIComponent(req.url.split("?", 1)[0].slice(1));
+    } catch {
+      return res.writeHead(400).end();
+    }
     if (!files.has(path)) return res.writeHead(404).end();
     res.setHeader("Content-Type", mime[extname(path)]);
     res.end(files.get(path));
@@ -103,29 +168,38 @@ async function exercise(instance, files) {
   page.on("console", msg => { if (msg.type() === "error") errors.push("console error"); });
   page.on("requestfailed", () => errors.push("failed request"));
   page.on("response", r => { if (!r.ok()) errors.push(`HTTP ${r.status()}`); });
-  try {
+  async function run() {
     await page.goto(`http://127.0.0.1:${server.address().port}/index.html`);
     const ok = await page.evaluate(async () => {
       try {
         if (!window.result) return false;
-        await Promise.race([window.result, new Promise((_, fail) => setTimeout(fail, 10000))]);
+        await window.result;
         return document.querySelector("#root").childElementCount > 0;
       } catch {
         return false;
       }
     });
-    assert(ok, "Chromium verify() failed or empty #root");
-    assert.deepEqual(errors, []);
+    assert(ok, `${entry}: Chromium verify() failed or empty #root`);
+    assert.deepEqual(errors, [], `${entry}: Chromium errors: ${errors.join(", ")}`);
+  }
+  // Start outside the page before navigation. Synchronous JS blocks page timers.
+  let timer;
+  try {
+    const deadline = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`${entry}: verify() timed out (10s)`)), 10000);
+    });
+    await Promise.race([deadline, run()]);
   } finally {
-    await page.close();
+    clearTimeout(timer);
     server.close();
+    await page.close();
   }
 }
 
 const instance = await chromium.launch({ executablePath: browser });
 try {
   for (const [key, entry] of Object.entries(entries)) {
-    await exercise(instance, await bundle(key, entry));
+    await exercise(instance, await bundle(key, entry), entry);
     console.log(`${entry}: bundle and Chromium ${instance.version()} passed`);
   }
 } finally {
