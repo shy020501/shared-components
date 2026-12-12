@@ -22,7 +22,9 @@ sdist에는 패키지 소스와 빌드에 필요한 파일만 담는다. 예제�
 python -m pip install 'SQLAlchemy>=2.0.38,<2.1' 'greenlet>=3.1,<4' 'aiosqlite>=0.20,<1'
 ```
 
-[실행 예제](examples/basic.py)를 호스트로 복사해 `python basic.py`를 실행하면 메모리 SQLite 기본값과 풀을 조정한 임시 SQLite 파일에서 같은 결과를 확인하고 `42`를 출력한다. 이 파일 예제에는 쓰기 가능한 임시 디렉터리가 필요하다. 공통 이식성 검사는 선택 드라이버를 설치하지 않으므로 이 예제에서 동기 URL 거부와 aiosqlite 누락 오류를 확인하고 설치 안내를 출력한다. 이 결과에는 SQL 실행이 포함되지 않는다. 실제 연결은 아래 드라이버별 명령으로 검증한다. wheel과 소스 복사 양쪽에서 SQLite를 검증할 때는 각 호스트에 aiosqlite와 Alembic을 설치하고 이 디렉터리의 `examples/`, `integration/`, `tests/`를 함께 복사한 뒤 호스트 루트에서 `python -m examples.basic`과 `python -m integration.verify sqlite`를 실행한다.
+[실행 예제](examples/basic.py)를 호스트로 복사해 `python basic.py`를 실행하면 메모리 SQLite에서 `42`를 출력한다. 쓰기 가능한 임시 디렉터리가 없어도 동작한다. 공통 이식성 검사는 선택 드라이버를 설치하지 않으므로 이 예제에서 동기 URL 거부와 aiosqlite 누락 오류를 확인하고 설치 안내를 출력한다. 이 결과에는 SQL 실행이 포함되지 않는다. 실제 연결은 아래 드라이버별 명령으로 검증한다.
+
+[파일 풀 예제](examples/file_pool.py)는 쓰기 가능한 임시 디렉터리가 있을 때 별도로 실행한다. 연결 하나를 두 트랜잭션에서 차례로 사용해 저장한 값 `42`를 읽고 임시 파일을 정리한다. wheel과 소스 복사 양쪽에서 SQLite를 검증할 때는 각 호스트에 aiosqlite와 Alembic을 설치하고 이 디렉터리의 `examples/`, `integration/`, `tests/`를 함께 복사한 뒤 호스트 루트에서 `python -m examples.basic`, `python -m examples.file_pool`, `python -m integration.verify sqlite`를 실행한다.
 
 ```python
 import asyncio
@@ -149,6 +151,7 @@ async def upgrade(db, metadata):
 python -m pip install . -r tests/requirements.txt 'pytest>=8,<10'
 python -m pytest -q tests
 python examples/basic.py
+python examples/file_pool.py
 ```
 
 ```sh

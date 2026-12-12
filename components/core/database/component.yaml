@@ -71,6 +71,7 @@ verification: |
   python -m pip install . -r tests/requirements.txt 'pytest>=8,<10'
   python -m pytest -q tests
   python examples/basic.py
+  python examples/file_pool.py
   python -m pip install '.[sqlite,migrations]'
   python -m integration.verify sqlite
   별도의 새 가상환경에서 Docker Compose로 다음 두 명령을 실행한다.

@@ -6,12 +6,16 @@ import secrets
 import shutil
 import subprocess
 import tempfile
-from contextlib import suppress
+from contextlib import redirect_stdout, suppress
 from importlib.util import find_spec
+from io import StringIO
 from pathlib import Path
+from unittest.mock import patch
 
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
+from examples.basic import main as basic_example
+from examples.file_pool import main as file_example
 from examples.migrate import migrate
 from shared_database import Database
 from sqlalchemy import URL, Connection, inspect, select, text
@@ -161,6 +165,19 @@ def postgres(work: Path) -> None:
         compose("down", "--volumes", "--rmi", "all")
 
 
+def check_sqlite_examples(work: Path) -> None:
+    # Only the file example needs a writable temporary directory.
+    output = StringIO()
+    with patch.object(tempfile, "tempdir", str(work / "missing")), redirect_stdout(output):
+        asyncio.run(basic_example())
+    assert output.getvalue() == "42\n"
+
+    output = StringIO()
+    with redirect_stdout(output):
+        asyncio.run(file_example())
+    assert output.getvalue() == "42\n"
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("backend", choices=["sqlite", "postgresql"])
@@ -173,6 +190,7 @@ def main() -> None:
     with tempfile.TemporaryDirectory() as directory:
         work = Path(directory)
         if backend == "sqlite":
+            check_sqlite_examples(work)
             url = URL.create("sqlite+aiosqlite", database=str(work / "test.db"))
             asyncio.run(apply(url))
             asyncio.run(revert(url))
