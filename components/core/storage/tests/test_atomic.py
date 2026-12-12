@@ -266,16 +266,51 @@ def test_does_not_change_signal_configuration(tmp_path, monkeypatch):
 
 
 def test_thread_creation_failure(tmp_path, monkeypatch):
+    from shared_storage import _startup
+
     store = LocalStorage(tmp_path)
 
-    def fail(self):
+    def fail():
         raise RuntimeError("no thread available")
 
     with monkeypatch.context() as patch:
-        patch.setattr(threading.Thread, "start", fail)
+        patch.setattr(_startup, "_launch_args", lambda entry: (fail, ()))
         with pytest.raises(RuntimeError, match="no thread available"):
             store.put("key", b"data")
     assert not list(tmp_path.iterdir())
+
+
+def test_owner_failure_revokes_pending_publication(tmp_path, monkeypatch):
+    from shared_storage._operation import Operation
+
+    store = LocalStorage(tmp_path)
+    store.put("key", b"old")
+    commit, publish = Operation.commit, Operation.publish
+    revoked = Event()
+    denied = PermissionError("publication wait denied")
+
+    def fail_wait():
+        raise denied
+
+    def commit_then_fail(operation, action):
+        operation.release.wait = fail_wait
+        try:
+            commit(operation, action)
+        finally:
+            revoked.set()
+
+    def publish_after_revoke(operation, action):
+        assert revoked.wait(5)
+        publish(operation, action)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Operation, "commit", commit_then_fail)
+        patch.setattr(Operation, "publish", publish_after_revoke)
+        with pytest.raises(PermissionError) as error:
+            store.put("key", b"new", overwrite=True)
+    assert error.value is denied
+    assert store.get("key") == b"old"
+    assert not list(tmp_path.glob(".shared-storage-*"))
 
 
 def test_only_one_owner_and_publish_on_caller(tmp_path, monkeypatch):
@@ -284,18 +319,19 @@ def test_only_one_owner_and_publish_on_caller(tmp_path, monkeypatch):
     original_open, original_link = os.open, os.link
 
     def record_open(*args, **kwargs):
-        opened.add(threading.current_thread())
+        opened.add(threading.get_ident())
         return original_open(*args, **kwargs)
 
     def record_link(*args, **kwargs):
-        published.add(threading.current_thread())
+        published.add(threading.get_ident())
         return original_link(*args, **kwargs)
 
     monkeypatch.setattr(os, "open", record_open)
     monkeypatch.setattr(os, "link", record_link)
     store.put("first", b"data")
     (owner,) = opened
-    assert not owner.is_alive() and published == {threading.current_thread()}
+    assert owner not in sys._current_frames()
+    assert published == {threading.get_ident()}
     opened.clear()
     published.clear()
     with ThreadPoolExecutor(max_workers=1) as pool:
@@ -310,12 +346,26 @@ def test_only_one_owner_and_publish_on_caller(tmp_path, monkeypatch):
         "return",
         "before",
         "after",
-        "managed_after",
+        "owner_delay",
         "recovery_failure",
         "second_interrupt",
+        "trace_work",
+        "audit_trace",
+        "unreported_exit",
+        "host_dummy",
     ]
-    + (["monitor", "monitor_coordinator", "monitor_owner"] if sys.version_info >= (3, 12) else [])
-    + (["audit", "audit_error"] if sys.version_info >= (3, 13) else [])
+    + (
+        [
+            "monitor",
+            "monitor_launch_error",
+            "monitor_entry",
+            "monitor_entry_cancel",
+            "monitor_owner",
+        ]
+        if sys.version_info >= (3, 12)
+        else []
+    )
+    + (["audit", "audit_error", "audit_interrupt"] if sys.version_info >= (3, 13) else [])
     + (["sentinel_error"] if sys.version_info < (3, 13) else []),
 )
 def test_native_startup_interrupt(tmp_path, point):
@@ -328,8 +378,10 @@ def test_native_startup_interrupt(tmp_path, point):
 
 
 def test_no_restart_after_completed_thread(tmp_path, monkeypatch):
+    from shared_storage._startup import NativeOwner
+
     store = LocalStorage(tmp_path)
-    start, join = threading.Thread.start, threading.Thread.join
+    start, join = NativeOwner.start, NativeOwner.join
     calls = 0
     interrupted = False
 
@@ -346,8 +398,8 @@ def test_no_restart_after_completed_thread(tmp_path, monkeypatch):
             raise KeyboardInterrupt
 
     with monkeypatch.context() as patch:
-        patch.setattr(threading.Thread, "start", count_starts)
-        patch.setattr(threading.Thread, "join", interrupt_after_join)
+        patch.setattr(NativeOwner, "start", count_starts)
+        patch.setattr(NativeOwner, "join", interrupt_after_join)
         with pytest.raises(KeyboardInterrupt):
             store.put("key", b"published")
     assert calls == 1

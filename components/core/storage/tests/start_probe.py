@@ -1,7 +1,6 @@
 """Exercise native startup and cancellation in a fresh interpreter."""
 
 import gc
-import os
 import signal
 import sys
 import threading
@@ -27,57 +26,43 @@ def probe(folder: Path, point: str) -> None:
     handles = open_handles()
     sent = threading.Event()
     draining = threading.Event()
-    coordinator_exited = threading.Event()
-    owner_exited = threading.Event()
+    native_exited = threading.Event()
     second = False
     entry_rejected = False
+    rejected_ids = []
     retained = []
-    coordinators = []
-    owners = []
+    native_ids = []
+    dummy = []
     payloads = []
-    rejected = PermissionError("native launch denied")
-    bootstrap = threading.Thread._bootstrap_inner
-    original_serve = _startup.Startup._serve
-    original_join = _startup.Startup.join
-    original_start = threading.Thread.start
+    rejected = PermissionError("native launch or work entry denied")
+    cancelled = KeyboardInterrupt("native launch denied by audit hook")
+    original_serve = _startup.NativeOwner._serve
+    original_join = _startup.NativeOwner.join
     main_ident = threading.get_ident()
 
     def interrupt():
         sent.set()
-        signal.raise_signal(signal.SIGINT)
+        signal.pthread_kill(main_ident, signal.SIGINT)
 
-    def delayed_coordinator(startup):
+    def serve(owner):
         nonlocal second
-        coordinators.append(threading.get_ident())
+        native_ids.append(threading.get_ident())
         try:
-            if point in {"after", "second_interrupt", "monitor"}:
+            if point == "owner_delay":
+                interrupt()
+                threading.Event().wait(1.25)
+            if point in {"after", "second_interrupt", "monitor", "monitor_launch_error"}:
                 assert sent.wait(5)
                 if point == "second_interrupt":
                     assert draining.wait(5)
                     second = True
                     signal.pthread_kill(main_ident, signal.SIGINT)
-                # This exceeds the previous implementation's one-second limit.
+                # Exceeds the former one-second deadline.
                 threading.Event().wait(1.25)
-            original_serve(startup)
+            if point != "unreported_exit":
+                original_serve(owner)
         finally:
-            coordinator_exited.set()
-
-    def delayed_registration(worker):
-        try:
-            if point == "managed_after":
-                # pthread creation has succeeded; ident and registration are pending.
-                os.kill(os.getpid(), signal.SIGINT)
-                sent.set()
-                threading.Event().wait(1.25)
-            bootstrap(worker)
-        finally:
-            owner_exited.set()
-
-    def start(worker):
-        owners.append(worker)
-        if point == "recovery_failure":
-            raise RuntimeError("no native thread available during cancellation")
-        return original_start(worker)
+            native_exited.set()
 
     def trace(frame, event, argument):
         if frame.f_code is _startup._launch_args.__code__ and event == point and not sent.is_set():
@@ -86,7 +71,7 @@ def probe(folder: Path, point: str) -> None:
         return trace
 
     def profile(frame, event, func):
-        if sent.is_set() or frame.f_code is not _startup.Startup.start.__code__:
+        if sent.is_set() or frame.f_code is not _startup.NativeOwner.start.__code__:
             return
         if getattr(func, "__self__", None) is not frame.f_locals["self"]._receipt:
             return
@@ -94,32 +79,59 @@ def probe(folder: Path, point: str) -> None:
         if event == expected:
             interrupt()
 
-    def observe_drain(startup):
+    def observe_drain(owner):
         if sent.is_set():
             draining.set()
-        original_join(startup)
+        original_join(owner)
 
     def audit(event, args):
-        if event == "_thread.start_joinable_thread" and not retained:
+        if (
+            event == "_thread.start_joinable_thread"
+            and point in {"audit", "audit_error", "audit_interrupt"}
+            and not retained
+        ):
             retained.append(args)
             assert threading.current_thread() is threading.main_thread()
             if point == "audit_error":
                 raise rejected
+            if point == "audit_interrupt":
+                raise cancelled
             interrupt()
+        if event == "sys.settrace" and point == "audit_trace":
+            if threading.get_ident() != main_ident:
+                raise rejected
 
     def monitor(code, offset, func, arg):
-        if code is _startup.Startup.start.__code__ and getattr(func, "__name__", "") == "extend":
+        if (
+            code is _startup.NativeOwner.start.__code__
+            and getattr(func, "__name__", "") == "extend"
+        ):
+            if point == "monitor_launch_error":
+                sent.set()
+                raise rejected
             interrupt()
 
     def reject_entry(code, offset):
         nonlocal entry_rejected
         if entry_rejected or threading.get_ident() == main_ident:
             return
-        coordinator = code is _startup.Startup._coordinate.__code__
-        owner = code.co_name == "own_files"
-        if (point == "monitor_coordinator" and coordinator) or (point == "monitor_owner" and owner):
+        if code is _startup.NativeOwner._entry.__code__ or code.co_name == "own_files":
             entry_rejected = True
+            rejected_ids.append(threading.get_ident())
+            if point == "monitor_entry_cancel":
+                interrupt()
             raise rejected
+
+    def trace_before_work(frame, event, argument):
+        if event == "call" and frame.f_code.co_name == "own_files" and not dummy:
+            if point == "host_dummy":
+                dummy.append(threading.current_thread())
+            else:
+                raise rejected
+        return trace_before_work
+
+    def unavailable(*args):
+        raise RuntimeError("restarting the cancelled launch is forbidden")
 
     def fail_sentinel():
         raise rejected
@@ -133,72 +145,99 @@ def probe(folder: Path, point: str) -> None:
         except PermissionError as exc:
             assert point in {
                 "audit_error",
+                "audit_trace",
                 "sentinel_error",
-                "monitor_coordinator",
+                "monitor_entry",
                 "monitor_owner",
+                "monitor_launch_error",
+                "trace_work",
             }
             assert exc is rejected
             exc.__traceback__ = None
-        except KeyboardInterrupt:
-            assert sent.is_set()
+        except KeyboardInterrupt as exc:
+            if point == "audit_interrupt":
+                assert exc is cancelled
+                exc.__traceback__ = None
+            else:
+                assert sent.is_set()
+        except RuntimeError as exc:
+            assert point == "unreported_exit"
+            assert str(exc) == "Storage file owner exited before completing the operation"
         else:
-            raise AssertionError("startup was not interrupted or rejected")
+            assert point == "host_dummy", "startup was not interrupted or rejected"
 
     with ExitStack() as stack:
-        stack.enter_context(patch.object(_startup.Startup, "_serve", delayed_coordinator))
-        stack.enter_context(patch.object(_startup.Startup, "join", observe_drain))
-        stack.enter_context(
-            patch.object(threading.Thread, "_bootstrap_inner", delayed_registration)
-        )
-        stack.enter_context(patch.object(threading.Thread, "start", start))
+        stack.enter_context(patch.object(_startup.NativeOwner, "_serve", serve))
+        stack.enter_context(patch.object(_startup.NativeOwner, "join", observe_drain))
         if point in {"line", "return"}:
             sys.settrace(trace)
             stack.callback(sys.settrace, None)
         elif point in {"before", "after", "recovery_failure", "second_interrupt"}:
+            if point == "recovery_failure":
+                original_args = _startup._launch_args
+
+                def launch_args(entry):
+                    if sent.is_set():
+                        return unavailable, ()
+                    return original_args(entry)
+
+                stack.enter_context(patch.object(_startup, "_launch_args", launch_args))
             sys.setprofile(profile)
             stack.callback(sys.setprofile, None)
-        elif point in {"audit", "audit_error"}:
+        elif point in {"audit", "audit_error", "audit_interrupt", "audit_trace"}:
             sys.addaudithook(audit)
         elif point.startswith("monitor"):
             sys.monitoring.use_tool_id(3, "storage-startup-test")
             stack.callback(sys.monitoring.free_tool_id, 3)
-            if point == "monitor":
+            if point in {"monitor", "monitor_launch_error"}:
                 sys.monitoring.register_callback(3, sys.monitoring.events.C_RETURN, monitor)
                 sys.monitoring.set_events(3, sys.monitoring.events.CALL)
             else:
-                sys.monitoring.register_callback(3, sys.monitoring.events.PY_RESUME, reject_entry)
-                sys.monitoring.set_events(3, sys.monitoring.events.PY_RESUME)
+                event = (
+                    sys.monitoring.events.PY_START
+                    if point == "monitor_owner"
+                    else sys.monitoring.events.PY_RESUME
+                )
+                sys.monitoring.register_callback(3, event, reject_entry)
+                sys.monitoring.set_events(3, event)
             stack.callback(sys.monitoring.set_events, 3, 0)
         elif point == "sentinel_error":
             stack.enter_context(patch.object(_startup, "_set_sentinel", fail_sentinel))
+        if point in {"audit_trace", "trace_work", "host_dummy"}:
+            threading.settrace(trace_before_work)
+            stack.callback(threading.settrace, None)
         attempt()
 
-    assert threads == set(threading.enumerate())
+    if point == "host_dummy" and sys.version_info < (3, 13):
+        assert len(dummy) == 1 and set(threading.enumerate()) - threads == set(dummy)
+    else:
+        assert threads == set(threading.enumerate())
     if point in {
         "after",
         "second_interrupt",
         "monitor",
-        "managed_after",
-        "sentinel_error",
+        "monitor_launch_error",
+        "owner_delay",
         "monitor_owner",
+        "audit_trace",
+        "trace_work",
+        "host_dummy",
+        "unreported_exit",
     }:
-        assert len(coordinators) == 1 and coordinator_exited.is_set()
+        assert len(native_ids) == 1 and native_exited.is_set()
+        assert native_ids[0] not in sys._current_frames()
     else:
-        assert not coordinators
-    if point in {"managed_after", "monitor_owner"}:
-        assert len(owners) == 1 and owner_exited.is_set() and not owners[0].is_alive()
-    else:
-        assert not owners
+        assert not native_ids
     if point == "second_interrupt":
         assert second
-    if point in {"monitor_coordinator", "monitor_owner"}:
-        assert entry_rejected
+    if point in {"monitor_entry", "monitor_entry_cancel", "monitor_owner"}:
+        assert entry_rejected and rejected_ids[0] not in sys._current_frames()
     assert open_handles() == handles
     assert not list(folder.glob(".shared-storage-*"))
-    assert store.get("key") == b"old"
+    assert store.get("key") == (b"new" if point == "host_dummy" else b"old")
     gc.collect()
     assert payloads[0]() is None
-    if point in {"line", "return", "audit", "audit_error"}:
+    if point in {"line", "return", "audit", "audit_error", "audit_interrupt"}:
         assert len(retained) == 1
 
 

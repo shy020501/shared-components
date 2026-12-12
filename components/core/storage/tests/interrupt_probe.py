@@ -9,6 +9,7 @@ from contextlib import suppress
 from pathlib import Path
 
 from shared_storage import LocalStorage
+from shared_storage._startup import NativeOwner
 
 
 def open_handles():
@@ -88,27 +89,15 @@ def probe(folder: Path, operation: str, point: str, stage: str, idle: bool):
 
     threading.settrace(trace)
     threading.setprofile(profile)
-    original_start = threading.Thread.start
+    original_start = NativeOwner.start
 
     def interrupted_start(worker):
-        # The OS thread exists but its target has not entered yet. The wrapper
-        # never returns normally to the caller of Thread.start().
-        original_run = worker.run
-        delayed = threading.Event()
-
-        def wait_to_run():
-            delayed.wait()
-            original_run()
-
-        worker.run = wait_to_run
+        # The OS thread exists, but the caller has not authorized any work.
         original_start(worker)
-        try:
-            interrupt()
-        finally:
-            delayed.set()
+        interrupt()
 
     if point == "startup":
-        threading.Thread.start = interrupted_start
+        NativeOwner.start = interrupted_start
     sys.settrace(trace)
     sys.setprofile(profile)
     try:
@@ -128,7 +117,7 @@ def probe(folder: Path, operation: str, point: str, stage: str, idle: bool):
     else:
         raise AssertionError("did not receive SIGINT")
     finally:
-        threading.Thread.start = original_start
+        NativeOwner.start = original_start
         sys.setprofile(None)
         sys.settrace(None)
         threading.setprofile(None)

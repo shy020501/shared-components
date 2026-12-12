@@ -1,6 +1,7 @@
-"""Start a managed Thread where Python does not deliver process signals."""
+"""Start and join the native file owner without a Python Thread.start handshake."""
 
 import _thread
+import sys
 import threading
 from collections import deque
 from collections.abc import Callable, Generator
@@ -16,7 +17,7 @@ def available() -> bool:
     return callable(_start_joinable) or callable(_set_sentinel)
 
 
-def guarded_entry(job: Generator[None, None, None]) -> Callable[[], None]:
+def _guarded_entry(job: Generator[None, None, None]) -> Callable[[], None]:
     # Arm the job's exception handlers before giving the callback to a thread.
     # The C iterator resumes the guarded body even when a Python monitoring
     # hook prevents the thread from executing its first instruction there.
@@ -47,55 +48,80 @@ class _ExitLock:
             self.released.extend(starmap(self.lock.release, ((),)))
 
 
-class Startup:
+class NativeOwner:
     """The launch entry holds no file work until the caller confirms its launch."""
 
     def __init__(self) -> None:
         self._receipt: deque[Any] = deque(maxlen=1)
         self._admitted = threading.Event()
-        self._finished = threading.Event()
+        self._legacy_ready = threading.Event()
         self._exit: _ExitLock | None = None
-        self._pending: threading.Thread | None = None
+        self._pending: Callable[[], None] | None = None
+        self._trace = threading.gettrace()
+        self._profile = threading.getprofile()
         self.error: BaseException | None = None
-        self.started = False
 
     def start(self) -> None:
-        launch, args = _launch_args(guarded_entry(self._coordinate()))
+        launch, args = _launch_args(_guarded_entry(self._entry()))
         # Both the call and the publication of its return value stay in C.
         # The deque already has room. A trace/profile callback or SIGINT can
         # interrupt before creation or after the result is recorded.
         self._receipt.extend(starmap(launch, (args,)))
 
-    def admit(self, worker: threading.Thread) -> None:
-        self._pending = worker
+    def admit(self, work: Callable[[], None]) -> None:
+        self._pending = work
         self._admitted.set()
 
     def cancel(self) -> None:
         self._pending = None
         self._admitted.set()
 
-    def _coordinate(self) -> Generator[None, None, None]:
+    def _entry(self) -> Generator[None, None, None]:
+        attempted_exit_setup = False
         try:
             yield
+            if _start_joinable is None:
+                attempted_exit_setup = True
+                self._prepare_legacy_exit()
             self._serve()
         except GeneratorExit:
             raise
         except BaseException as exc:
             self.error = exc
+            if _start_joinable is None and not attempted_exit_setup:
+                # A resume hook can reject entry before the first instruction.
+                # Install the termination sentinel even on that early exit.
+                try:
+                    self._prepare_legacy_exit()
+                except BaseException:
+                    pass  # Preserve the launch failure. No file work was accepted.
         finally:
-            self._finished.set()
+            self._legacy_ready.set()
+
+    def _prepare_legacy_exit(self) -> None:
+        lock = _set_sentinel()
+        lock.acquire()
+        self._exit = _ExitLock(lock)
+        self._legacy_ready.set()
 
     def _serve(self) -> None:
-        if _start_joinable is None:
-            lock = _set_sentinel()
-            lock.acquire()
-            self._exit = _ExitLock(lock)
         self._admitted.wait()
-        worker = self._pending
+        work = self._pending
         self._pending = None
-        if worker is not None:
-            worker.start()
-            self.started = True
+        if work is None:
+            return
+        if self._trace is not None:
+            sys.settrace(self._trace)
+        if self._profile is not None:
+            sys.setprofile(self._profile)
+        work()
+
+    def is_done(self) -> bool:
+        if _start_joinable is not None:
+            return self._receipt[0].is_done()
+        if self._exit is not None:
+            return not self._exit.lock.locked()
+        return self._legacy_ready.is_set()
 
     def join(self) -> None:
         if not self._receipt:
@@ -103,27 +129,6 @@ class Startup:
         if _start_joinable is not None:
             self._receipt[0].join()
         else:
-            self._finished.wait()
+            self._legacy_ready.wait()
             if self._exit is not None:
                 self._exit.wait()
-
-
-class OwnerExit:
-    """Join the file owner after Startup has confirmed Thread.start()."""
-
-    def __init__(self, worker: threading.Thread) -> None:
-        self._worker = worker
-        self._exit: _ExitLock | None = None
-
-    def join(self) -> None:
-        if _start_joinable is None:
-            # Some older Thread.join implementations can mark a live thread
-            # stopped if interrupted. Wait for its thread-state sentinel
-            # first, then let Thread.join finish its own bookkeeping.
-            if self._exit is None:
-                lock = getattr(self._worker, "_tstate_lock", None)
-                if lock is not None:
-                    self._exit = _ExitLock(lock)
-            if self._exit is not None:
-                self._exit.wait()
-        self._worker.join()

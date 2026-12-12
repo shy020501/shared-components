@@ -2,12 +2,11 @@
 
 import sys
 import threading
-from collections.abc import Callable, Generator
-from concurrent.futures import Future
-from queue import SimpleQueue
+from collections.abc import Callable
+from queue import Empty, SimpleQueue
 from typing import TypeVar
 
-from ._startup import OwnerExit, Startup, available, guarded_entry
+from ._startup import NativeOwner, available
 
 _T = TypeVar("_T")
 _Action = Callable[[], None]
@@ -17,9 +16,11 @@ class Operation:
     """The caller alone can commit. A cancelled caller only releases the owner."""
 
     def __init__(self) -> None:
-        self.direct = threading.current_thread() is not threading.main_thread()
+        self.direct = threading.get_ident() != threading.main_thread().ident
         self.ready: SimpleQueue[_Action | None] = SimpleQueue()
         self.release = threading.Event()
+        self._publication = threading.Lock()
+        self._action: _Action | None = None
 
     def checkpoint(self) -> None:
         if self.release.is_set():
@@ -29,9 +30,21 @@ class Operation:
         if self.direct:
             action()
         else:
-            self.ready.put(action)
-            # Keep parent descriptors open until the caller has committed or cancelled.
-            self.release.wait()
+            try:
+                with self._publication:
+                    self._action = action
+                    self.ready.put(action)
+                # Keep parent descriptors open while the caller can publish.
+                self.release.wait()
+            finally:
+                with self._publication:
+                    self._action = None
+
+    def publish(self, action: _Action) -> None:
+        with self._publication:
+            # The owner may have failed after sending the request.
+            if self._action is action:
+                action()
 
 
 def _check_thread_support() -> None:
@@ -54,60 +67,50 @@ def run(work: Callable[[Operation], _T]) -> _T:
 
     _check_thread_support()
 
-    admission: SimpleQueue[Callable[[Operation], _T] | None] = SimpleQueue()
-    outcome: Future[_T] | None = Future()
+    result: list[_T] = []
 
-    def own_files() -> Generator[None, None, None]:
+    def own_files() -> None:
         try:
-            yield
-            assert outcome is not None
-            # No I/O until start() returned and the caller admitted this operation.
-            task = admission.get()
-            if task is not None and not operation.release.is_set():
-                outcome.set_result(task(operation))
-        except BaseException as exc:
-            if outcome is not None:
-                outcome.set_exception(exc)
+            operation.checkpoint()
+            result.append(work(operation))
         finally:
             operation.ready.put(None)
 
-    startup = Startup()
-    owner = threading.Thread(
-        target=guarded_entry(own_files()), name="shared-storage-io", daemon=False
-    )
-    owner_exit = OwnerExit(owner)
+    owner = NativeOwner()
     try:
-        startup.start()
-        startup.admit(owner)
-        startup.join()
-        if startup.error is not None:
-            raise startup.error
-        if not startup.started:
-            raise RuntimeError("Storage file owner was not started")
-        admission.put(work)
-        action = operation.ready.get()
-        if action is not None:
-            action()
+        owner.start()
+        owner.admit(own_files)
+        while True:
+            try:
+                action = operation.ready.get(timeout=0.05)
+            except Empty:
+                # A hook can end the owner before it sends a publication request.
+                # Only observed termination ends this wait, regardless of duration.
+                if owner.is_done():
+                    break
+            else:
+                if action is not None:
+                    operation.publish(action)
+                break
         operation.release.set()
-        owner_exit.join()
+        owner.join()
+        if owner.error is not None:
+            raise owner.error
+        if not result:
+            raise RuntimeError("Storage file owner exited before completing the operation")
+        return result[0]
     except BaseException:
         while True:
             try:
                 operation.release.set()
-                admission.put(None)
-                startup.cancel()
-                startup.join()
-                if startup.started:
-                    owner_exit.join()
+                owner.cancel()
+                owner.join()
                 break
             except KeyboardInterrupt:
                 # Finish draining before forwarding the caller's first exception.
                 continue
         raise
-    else:
-        return outcome.result()
     finally:
-        # Future -> exception -> traceback -> worker frame -> Future would
-        # otherwise retain the input and last chunk until cyclic collection.
-        outcome = None
-        startup.error = None
+        # A rejected startup can leave the unclaimed closure in the owner.
+        owner.cancel()
+        owner.error = None
