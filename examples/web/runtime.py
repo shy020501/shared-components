@@ -10,13 +10,13 @@ from pathlib import Path
 import uvicorn
 from server import application, migrate
 from shared_database import Database
-from sqlalchemy import URL
+from sqlalchemy import URL, text
 from sqlalchemy.exc import SQLAlchemyError
 
 
 async def run():
     logging.disable(logging.CRITICAL)
-    config = Path(os.environ["WEB_CONFIG"])
+    target = int(os.environ["SCHEMA_VERSION"])
     db = Database(
         URL.create(
             "postgresql+asyncpg",
@@ -27,11 +27,19 @@ async def run():
         )
     )
     try:
-        try:
-            await migrate(db, int(os.environ["SCHEMA_VERSION"]))
-        except SQLAlchemyError:
-            print("Schema migration failed", file=sys.stderr)
-            raise SystemExit(78) from None
+        if sys.argv[1:] == ["migrate"]:
+            try:
+                await migrate(db, target)
+            except (SQLAlchemyError, ValueError):
+                print("Schema migration failed", file=sys.stderr)
+                raise SystemExit(78) from None
+            return
+        async with db.engine.connect() as conn:
+            version = await conn.scalar(text("SELECT max(v) FROM revisions"))
+            if target not in (1, 2) or version != target:
+                print("Unexpected schema version", file=sys.stderr)
+                raise SystemExit(78)
+        config = Path(os.environ["WEB_CONFIG"])
         # Compose assigns the external loopback port only when it starts this service.
         deadline = time.monotonic() + 60
         while not (config / "origin").exists():

@@ -61,6 +61,15 @@ async def migrate(db: Database, target=2):
         if version < 2 and target == 2:
             await conn.execute(text("INSERT INTO revisions VALUES (2)"))
             await conn.execute(text("CREATE INDEX books_by_owner ON books(owner, id)"))
+        if conn.dialect.name == "postgresql":
+            for grant in (
+                "GRANT SELECT ON revisions TO reader",
+                "GRANT SELECT, INSERT ON books TO reader",
+                "GRANT SELECT, INSERT, UPDATE ON auth_accounts, auth_sessions TO reader",
+                "GRANT SELECT, INSERT, DELETE ON login_failures TO reader",
+                "GRANT USAGE ON SEQUENCE books_id_seq, auth_accounts_id_seq TO reader",
+            ):
+                await conn.execute(text(grant))
 
 
 class Limiter:

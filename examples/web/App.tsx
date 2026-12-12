@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AppLayout } from "@shared-components/app-layout";
 import { DataTable } from "@shared-components/data-table";
 import { Alert, Loading } from "@shared-components/feedback";
-import { Form } from "@shared-components/form-system";
+import { Form, type FormFields } from "@shared-components/form-system";
 import "./style.css";
 
 type Book = { id: number; title: string };
@@ -83,6 +83,30 @@ function SignIn({ open, uncertain }: { open: () => void; uncertain: () => void }
   </section>;
 }
 
+function BookFields({ fields, saved, busy }: {
+  fields: FormFields<{ title: string }>;
+  saved?: Book;
+  busy: boolean;
+}) {
+  const label = useRef<HTMLLabelElement>(null);
+  const cleared = useRef<Book | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (busy || fields.isSubmitting || !saved || saved === cleared.current) return;
+    cleared.current = saved;
+    fields.reset();
+    label.current?.control?.focus();
+  }, [busy, fields, saved]);
+  return <>
+    <label ref={label}>책 제목<input disabled={busy}
+      {...fields.register("title", { validate: value => {
+        const title = value.trim();
+        if (!title) return "책 제목을 입력하세요.";
+        return Array.from(title).length <= 100 || "책 제목은 100자까지 입력하세요.";
+      } })} /></label>
+    <button type="submit" disabled={busy}>목록에 추가</button>
+  </>;
+}
+
 function Library({ initial, logout, denied }: {
   initial: Shelf;
   logout: () => void;
@@ -91,18 +115,49 @@ function Library({ initial, logout, denied }: {
   const [books, setBooks] = useState(initial.books);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  function failed(e: unknown) {
-    if (e instanceof Failure && [401, 403].includes(e.status)) return denied();
-    setError(e instanceof Failure && e.status === 409 ? "이미 목록에 있는 책입니다." : unavailable);
+  const [saved, setSaved] = useState<Book>();
+  const [notice, setNotice] = useState("");
+  const [pending, setPending] = useState("");
+
+  // A lost response says nothing about the commit. Read by owner and title
+  // without replaying a write or clearing a draft edited since the attempt.
+  async function confirmTitle(title: string, duplicate = false) {
+    setBusy(true);
+    try {
+      const shelf = await request<Omit<Shelf, "csrf">>("/api/books");
+      if (shelf.email !== initial.email) return denied();
+      setBooks(shelf.books);
+      if (shelf.books.some(book => book.title === title)) {
+        setPending("");
+        setError(duplicate ? "이미 목록에 있는 책입니다." : "");
+        setNotice(duplicate ? "" : "목록에 같은 제목이 있음을 확인했습니다.");
+      } else {
+        setPending(title);
+        setError("방금 제출한 제목이 아직 목록에 없습니다.");
+      }
+    } catch (e) {
+      if (e instanceof Failure && [401, 403].includes(e.status)) return denied();
+      setPending(title);
+      setError("저장 여부를 확인하지 못했습니다.");
+    } finally { setBusy(false); }
   }
   async function add(values: { title: string }) {
+    if (busy) return;
     setBusy(true);
     setError("");
+    setNotice("");
+    setPending("");
     try {
       const book = await request<Book>("/api/books", initial.csrf, values);
       setBooks([book, ...books]);
-    } catch (e) { failed(e); }
-    finally { setBusy(false); }
+      setSaved(book);
+      setNotice("목록에 추가했습니다.");
+    } catch (e) {
+      if (e instanceof Failure && [401, 403].includes(e.status)) return denied();
+      if (!(e instanceof Failure) || e.status >= 500 || e.status === 409) {
+        await confirmTitle(values.title.trim(), e instanceof Failure && e.status === 409);
+      } else setError(unavailable);
+    } finally { setBusy(false); }
   }
   return <>
     <div className="account">{initial.email}
@@ -110,18 +165,12 @@ function Library({ initial, logout, denied }: {
     </div>
     <h2>나의 독서 목록</h2>
     {error && <Alert tone="error">{error}</Alert>}
-    <Form key={"form-" + books.length} defaultValues={{ title: "" }} onSubmit={add}>
-      {({ register }) => <>
-        <label>책 제목<input disabled={busy}
-          {...register("title", { validate: value => {
-            const title = value.trim();
-            if (!title) return "책 제목을 입력하세요.";
-            return Array.from(title).length <= 100 || "책 제목은 100자까지 입력하세요.";
-          } })} /></label>
-        <button type="submit" disabled={busy}>목록에 추가</button>
-      </>}
+    {notice && <Alert tone="success">{notice}</Alert>}
+    {pending && <button disabled={busy} onClick={() => confirmTitle(pending)}>저장 결과 확인</button>}
+    <Form defaultValues={{ title: "" }} onSubmit={add}>
+      {fields => <BookFields fields={fields} saved={saved} busy={busy} />}
     </Form>
-    <DataTable key={"table-" + books.length} rows={books} getRowId={book => book.id}
+    <DataTable rows={books} getRowId={book => book.id}
       caption="읽을 책" pageSize={8}
       columns={[{ id: "title", title: "제목", accessor: book => book.title, sortable: true }]} />
   </>;
@@ -182,7 +231,7 @@ export function App() {
     {view.kind === "guest" && <SignIn open={open} uncertain={() => recover(unavailable)} />}
     {view.kind === "library" && <Library initial={view.shelf}
       logout={() => logout(view.shelf.csrf)}
-      denied={() => recover("저장하지 못했습니다. 현재 계정을 확인하세요.")} />}
+      denied={() => recover("저장 상태와 현재 계정을 확인하세요.")} />}
     {view.kind === "recovery" && <>
       <Alert tone="error">{view.message}</Alert>
       {view.email && <p>현재 로그인 계정 {view.email}</p>}

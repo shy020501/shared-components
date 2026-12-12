@@ -21,8 +21,8 @@ function command(bin, args, options = {}) {
 function compose(...args) {
   return command("docker", ["compose", "-p", project, "-f", "compose.yaml", ...args]);
 }
-function sql(statement) {
-  return compose("exec", "-T", "db", "psql", "-U", "reader", "-d", "library",
+function sql(statement, role = "migrator") {
+  return compose("exec", "-T", "db", "psql", "-U", role, "-d", "library",
     "-XAt", "-v", "ON_ERROR_STOP=1", "-c", statement);
 }
 function check(value) {
@@ -52,7 +52,7 @@ function browserPath() {
 function certificate() {
   mkdirSync(config, { mode: 0o755 });
   chmodSync(config, 0o755);
-  for (const file of ["admin", "password"]) {
+  for (const file of ["admin", "migration", "password"]) {
     const value = randomBytes(32).toString("hex");
     remember(value);
     writeFileSync(join(run, file), value);
@@ -68,7 +68,32 @@ function certificate() {
   return createHash("sha256").update(publicKey.export({ type: "spki", format: "der" })).digest("base64");
 }
 
+function verifyPrivileges() {
+  check(sql("SELECT current_user", "reader") === "reader");
+  check(sql("SELECT count(*) FROM pg_stat_activity WHERE usename='reader' AND datname='library'") !== "0");
+  check(sql(`SELECT NOT (rolsuper OR rolcreatedb OR rolcreaterole
+    OR pg_has_role('migrator', 'MEMBER')
+    OR has_database_privilege('library', 'CREATE,TEMP')
+    OR has_schema_privilege('public', 'CREATE')
+    OR has_table_privilege('revisions', 'INSERT,UPDATE,DELETE'))
+    FROM pg_roles WHERE rolname=current_user`, "reader") === "t");
+  for (const statement of ["CREATE TABLE probe (id int)", "CREATE INDEX probe ON books(id)"]) {
+    let denied = false;
+    try {
+      sql("BEGIN; " + statement + "; ROLLBACK", "reader");
+    } catch (error) {
+      denied = /permission denied|must be owner/.test(error.stderr);
+    }
+    check(denied);
+  }
+  for (const secret of ["admin_password", "migration_password"]) {
+    compose("exec", "-T", "web", "test", "!", "-e", "/run/secrets/" + secret);
+  }
+  console.log("Web role denied schema changes and migration secrets");
+}
+
 async function up(page) {
+  output.push(compose("run", "--rm", "--no-deps", "migrate"));
   compose("up", "-d", "--no-build", "web");
   const address = compose("port", "web", "8443");
   check(/^127\.0\.0\.1:\d+$/.test(address));
@@ -90,6 +115,7 @@ async function up(page) {
     await wait(250);
   }
   check(sql("SELECT max(v) FROM revisions") === env.SCHEMA_VERSION);
+  verifyPrivileges();
   if (env.SCHEMA_VERSION === "2") {
     check(sql("SELECT count(*) FROM pg_indexes WHERE indexname='books_by_owner'") === "1");
   }
@@ -107,16 +133,20 @@ async function restart(page, expiry) {
     check(sql("SELECT count(*) FROM books") === "2");
     env.SCHEMA_VERSION = "2";
     sql("CREATE INDEX books_by_owner ON books(id)");
-    let failed = false;
-    try {
-      // Keep the valid origin. A server that ignores the failed migration must fail this test.
-      compose("run", "--rm", "--no-deps", "web", "timeout", "20",
-        "/tmp/env/bin/python", "-B", "runtime.py");
-    } catch (error) {
-      output.push(error.stderr, error.stdout);
-      failed = error.status === 78 && error.stderr.includes("Schema migration failed");
+    for (const [service, message] of [
+      ["migrate", "Schema migration failed"], ["web", "Unexpected schema version"],
+    ]) {
+      let failed = false;
+      try {
+        // Keep the valid origin so only the schema check blocks startup.
+        compose("run", "--rm", "--no-deps", service, "timeout", "20",
+          "/tmp/env/bin/python", "-B", "runtime.py", ...(service === "migrate" ? [service] : []));
+      } catch (error) {
+        output.push(error.stderr, error.stdout);
+        failed = error.status === 78 && error.stderr.includes(message);
+      }
+      check(failed && sql("SELECT max(v) FROM revisions") === "1");
     }
-    check(failed && sql("SELECT max(v) FROM revisions") === "1");
     sql("DROP INDEX books_by_owner");
     stage("Retry upgrade with original volume and browser session");
   } else {
@@ -150,6 +180,9 @@ try {
   stage("PostgreSQL readiness and HTTPS");
   compose("up", "-d", "--no-build", "--wait", "--wait-timeout", "90", "db");
   console.log(sql("SHOW server_version"));
+  const uid = Number(compose("run", "--rm", "--no-deps", "migrate", "id", "-u"));
+  check(uid > 0);
+  console.log("migrate uid", uid);
   browser = await chromium.launch({
     executablePath: process.env.CHROMIUM_PATH || browserPath(),
     args: ["--ignore-certificate-errors-spki-list=" + pin],

@@ -10,7 +10,7 @@ services:
     command: ["postgres", "-c", "log_min_error_statement=panic", "-c", "log_error_verbosity=terse"]
     environment:
       POSTGRES_PASSWORD_FILE: /run/secrets/admin_password
-    secrets: [admin_password, web_password]
+    secrets: [admin_password, migration_password, web_password]
     volumes:
       - data:/var/lib/postgresql/data
     healthcheck:
@@ -18,6 +18,23 @@ services:
       interval: 1s
       timeout: 3s
       retries: 60
+  migrate:
+    image: ${COMPOSE_PROJECT_NAME}:app
+    pull_policy: never
+    command: ["/tmp/env/bin/python", "-B", "runtime.py", "migrate"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DB_HOST: db
+      DB_NAME: library
+      DB_USER: migrator
+      DB_PASSWORD_FILE: /run/secrets/migration_password
+      SCHEMA_VERSION: ${SCHEMA_VERSION:-2}
+    secrets: [migration_password]
   web:
     image: ${COMPOSE_PROJECT_NAME}:app
     build: .
@@ -46,5 +63,7 @@ volumes:
 secrets:
   admin_password:
     file: ${WEB_RUN:?}/admin
+  migration_password:
+    file: ${WEB_RUN:?}/migration
   web_password:
     file: ${WEB_RUN:?}/password

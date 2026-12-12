@@ -28,19 +28,79 @@ test("keyboard validation, search, failed submission, recovery and logout", asyn
     await screen.findByText("책 제목은 100자까지 입력하세요.");
     expect((title as HTMLInputElement).value).toBe(long);
     await user.clear(title);
-    await user.type(screen.getByRole("searchbox"), "산");
+    const search = screen.getByRole<HTMLInputElement>("searchbox");
+    await user.type(search, "산");
     expect(screen.queryByText("바다")).toBeNull();
     await user.type(title, "산{Enter}");
     await screen.findByText("이미 목록에 있는 책입니다.");
     expect((title as HTMLInputElement).value).toBe("산");
     await user.clear(title);
     await user.type(title, "강{Enter}");
+    await screen.findByText("목록에 추가했습니다.");
+    expect(screen.getByLabelText("책 제목")).toBe(title);
+    expect((title as HTMLInputElement).value).toBe("");
+    expect(document.activeElement).toBe(title);
+    expect(screen.getByRole("searchbox")).toBe(search);
+    expect(search.value).toBe("산");
+    expect(screen.queryByText("강")).toBeNull();
+    await user.clear(search);
     await screen.findByText("강");
     expect(screen.getAllByRole("table")).toHaveLength(1);
     expect(screen.queryByRole("alert")).toBeNull();
     await user.click(screen.getByText("로그아웃"));
     await screen.findByLabelText("비밀번호");
     expect(screen.queryByRole("table")).toBeNull();
+  } finally {
+    view.unmount();
+    vi.unstubAllGlobals();
+  }
+});
+
+test.each(["lost", "duplicate", "unavailable", "pending", "rotated"])("confirm a write by reading the current shelf (%s)", async mode => {
+  const user = userEvent.setup();
+  let writes = 0;
+  let reads = 0;
+  vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
+    if (path === "/auth/csrf") return Response.json({ csrf_token: crypto.randomUUID() });
+    if (path === "/auth/me") return Response.json({ email: "next@example.org" });
+    if (init.method === "POST") {
+      writes++;
+      if (mode === "duplicate") return new Response(null, { status: 409 });
+      if (mode === "pending") return new Response(null, { status: 503 });
+      throw new TypeError();
+    }
+    reads++;
+    if (mode === "unavailable" && reads === 2) return new Response(null, { status: 503 });
+    return Response.json({
+      email: writes && mode === "rotated" ? "next@example.org" : "first@example.org",
+      books: writes && !(mode === "pending" && reads === 2) ? [{ id: 1, title: "강" }] : [],
+    });
+  });
+  const view = render(<App />);
+  try {
+    const title = await screen.findByLabelText<HTMLInputElement>("책 제목");
+    await user.type(title, " 강 {Enter}");
+    const retryRead = mode === "unavailable" || mode === "pending";
+    if (retryRead) {
+      const retry = await screen.findByText("저장 결과 확인");
+      await screen.findByText(mode === "pending" ?
+        "방금 제출한 제목이 아직 목록에 없습니다." : "저장 여부를 확인하지 못했습니다.");
+      expect(title.value).toBe(" 강 ");
+      await user.clear(title);
+      await user.type(title, "산");
+      await user.click(retry);
+      expect(title.value).toBe("산");
+    }
+    if (mode === "rotated") {
+      await screen.findByText(/현재 로그인 계정 next@example.org/);
+      expect(screen.queryByRole("table")).toBeNull();
+    } else {
+      await screen.findByRole("cell", { name: "강" });
+      await screen.findByText(mode === "duplicate" ?
+        "이미 목록에 있는 책입니다." : "목록에 같은 제목이 있음을 확인했습니다.");
+    }
+    expect(writes).toBe(1);
+    expect(reads).toBe(retryRead ? 3 : 2);
   } finally {
     view.unmount();
     vi.unstubAllGlobals();

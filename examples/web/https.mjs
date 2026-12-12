@@ -94,10 +94,18 @@ export async function exercise({ browser, up, restart, outage, remember, output,
   check(await status(page, "/auth/me") === 200);
   const field = page.getByLabel("책 제목");
   const row = title => page.getByRole("cell", { name: title, exact: true });
+  const search = page.getByRole("searchbox");
   stage("Submit, search and recover from server validation by keyboard");
   for (const title of ["바다", "산"]) {
+    if (title === "산") await search.fill("바다");
     await field.fill(title);
     await field.press("Enter");
+    await page.waitForFunction(() => document.activeElement?.name === "title" &&
+      document.activeElement.value === "");
+    if (title === "산") {
+      check(await search.inputValue() === "바다" && !(await row("산").count()));
+      await search.clear();
+    }
     await row(title).waitFor();
     check(await page.getByRole("table").count() === 1);
   }
@@ -105,7 +113,6 @@ export async function exercise({ browser, up, restart, outage, remember, output,
   await field.press("Enter");
   await page.getByText("이미 목록에 있는 책입니다.").waitFor();
   check(await field.inputValue() === "산");
-  const search = page.getByRole("searchbox");
   await search.fill("바다");
   await row("산").waitFor({ state: "hidden" });
   await row("바다").waitFor();
@@ -129,6 +136,29 @@ export async function exercise({ browser, up, restart, outage, remember, output,
   await storage(other);
   await outage(page, status);
   check((await session(page)).value === saved.value);
+  stage("Recover a committed book after losing its 201 response");
+  await page.evaluate(() => {
+    const original = window.fetch;
+    window.fetch = async (path, options) => {
+      if (path !== "/api/books" || options?.method !== "POST") return original(path, options);
+      window.fetch = original;
+      const response = await original(path, options);
+      if (response.status !== 201) return response;
+      await response.arrayBuffer();
+      throw new TypeError();
+    };
+  });
+  const writes = [];
+  const observe = request => {
+    if (request.method() === "POST" && request.url().endsWith("/api/books")) writes.push(1);
+  };
+  page.on("request", observe);
+  await field.fill("강");
+  await field.press("Enter");
+  await page.getByText("목록에 같은 제목이 있음을 확인했습니다.").waitFor();
+  await row("강").waitFor();
+  page.off("request", observe);
+  check(writes.length === 1 && await row("강").count() === 1);
   stage("Unicode title limits and request size");
   const oversized = "📚".repeat(101);
   await field.fill(oversized);
