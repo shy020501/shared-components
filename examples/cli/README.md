@@ -5,7 +5,7 @@
 ## 실행 계약
 
 - `INVENTORY_PORT`는 1~65535, `INVENTORY_ITEM`은 1~999999 사이의 정수다. 둘 다 필수이며 다른 `INVENTORY_` 설정은 거부한다. 신뢰하는 로컬 서비스의 포트만 지정한다.
-- `GET http://127.0.0.1:{port}/items/{item}`의 2xx 본문은 요청한 정수 `item`과 0~999999 사이의 정수 `count`를 담은 JSON 객체여야 한다. 두 필드는 공개 데이터다. 다른 필드는 출력하지 않는다.
+- `GET http://127.0.0.1:{port}/items/{item}`의 2xx 본문은 요청한 정수 `item`과 0~999999 사이의 정수 `count`를 담은 UTF-8 JSON 객체여야 한다. 추가 필드 안에서도 비표준 숫자 `NaN`, `Infinity`, `-Infinity`는 거부한다. 추가 필드에 있는 `"NaN"` 같은 문자열은 허용한다. `item`과 `count`는 공개 데이터다. 다른 필드는 출력하지 않는다.
 - 단계별 제한은 2초이며 리디렉션과 재시도는 없다. 작은 응답 전체가 메모리에 들어와야 한다. 실행이 끝나면 연결 풀과 로거를 닫는다. 파일, 영속 볼륨, 인증 정보는 필요 없다.
 
 | 상황 | 종료 코드 | 표준 출력 | 로그 |
@@ -38,18 +38,20 @@ Linux x86-64, CPython 3.13.18, venv, bubblewrap과 사용자·네트워크 네�
 )
 ```
 
-조합 검사는 [네 항목](components.txt)의 wheel과 호스트 모델에 직접 필요한 [Pydantic 제약](requirements.txt)을 함께 해석한다. 설치 후 원본과 빌드 경로를 가리고 [verify.py](verify.py)를 실행한다. 검증기는 루프백 포트 0으로 서버를 시작하고 별도 프로세스 12개를 순서대로 실행한다. 실제 GET 7건의 경로와 결과, 잘못된 설정 5건의 거부, 종료 코드, 두 출력의 줄 경계·JSON·임의 표식 비노출을 확인한다. 실제 외부 서비스에는 접속하지 않는다.
+조합 검사는 [네 항목](components.txt)의 wheel과 호스트 모델에 직접 필요한 [Pydantic 제약](requirements.txt)을 함께 해석한다. 설치 후 원본과 빌드 경로를 가리고 [verify.py](verify.py)를 실행한다. 검증기는 루프백 포트 0으로 서버를 시작하고 CLI 프로세스 21개를 순서대로 실행한다. GET 13건으로 정상 조회, 503, 연결 단절, 302의 후속 요청 차단, 품목·자료형·JSON 오류를 확인한다. 설정 시험 8건은 필수값 누락, 미등록 키, 범위와 형식 오류를 요청 전에 거부하는지 확인한다. 매번 종료 코드, 두 출력의 줄 경계·JSON·임의 표식 비노출을 검사한다. 예상 밖의 경로는 원문을 남기지 않고 404로 응답하며 요청 목록 검사가 실패한다. 실제 외부 서비스에는 접속하지 않는다.
 
 [Docker 검증](verify_docker.py)은 전용 임시 컨텍스트에서 [이미지](Dockerfile)를 빌드한다. 빌드 중 가상환경에 체크섬을 검증한 wheel만 오프라인 설치한다. [Compose](compose.yaml)는 매번 다른 프로젝트와 이미지로 같은 시험을 실행하고 종료 상태와 격리를 검사한 뒤 정리한다. 최종 환경은 UID/GID 10001, 읽기 전용 루트, 마운트 없음, 루프백 전용이다.
 
 ## 0.1.0 조합 복원과 업데이트
 
-2026-12-12 최초 조합은 `shy020501/shared-components`의 커밋 `e3ade642c09106377663a29b2a96e08507578612`에 보존했다. 네 항목 모두 `components/core/<id>`의 0.1.0이며 로컬 패치는 없다. [Component 잠금](components.lock)은 이 커밋에서 build 1.6.1과 Hatchling 1.33.0으로 만든 wheel의 버전과 SHA-256이다. [Configuration 최초 배포본](../../components/core/configuration/RELEASES.md)과는 README 메타데이터가 달라 wheel 해시가 다르다. [외부 런타임 잠금](runtime.lock)은 Linux x86-64, CPython 3.13용 wheel 11개의 버전과 SHA-256을 담는다.
+2026-12-12 `shy020501/shared-components`의 CLI 복원 기준은 `cb880dd5d8c301c4e412cc95eb54880eaddd35b8`이다. 최초 후보 `e3ade642c09106377663a29b2a96e08507578612`에서 추가 필드의 비표준 숫자를 성공으로 처리하던 오류를 수정했다. 수정본은 `invalid_response`와 종료 코드 1을 반환한다. 시험 서버의 예외 출력과 설정·리디렉션 검사도 보완했다. 두 잠금과 Component 버전은 동일하다.
+
+네 항목 모두 `components/core/<id>`의 0.1.0이며 로컬 패치는 없다. [Component 잠금](components.lock)은 이 커밋에서 build 1.6.1과 Hatchling 1.33.0으로 만든 wheel의 버전과 SHA-256이다. [Configuration 최초 배포본](../../components/core/configuration/RELEASES.md)과는 README 메타데이터가 달라 wheel 해시가 다르다. [외부 런타임 잠금](runtime.lock)은 Linux x86-64, CPython 3.13용 wheel 11개의 버전과 SHA-256을 담는다.
 
 ```bash
 (
   set -euo pipefail
-  revision=e3ade642c09106377663a29b2a96e08507578612
+  revision=cb880dd5d8c301c4e412cc95eb54880eaddd35b8
   work=$(mktemp -d)
   export PIP_CACHE_DIR="$work/cache" TMPDIR="$work"
   mkdir "$work/source" "$work/app"
