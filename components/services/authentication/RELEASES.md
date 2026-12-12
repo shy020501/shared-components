@@ -1,5 +1,40 @@
 # Authentication 배포 이력
 
+## 1.0.0 · 2026-12-13
+
+- `authentication`의 원본은 `shy020501/shared-components`의 `components/services/authentication`이며 배포 기준 커밋은 `b75b7df790e5f8030e4f98d5a44d656bb9c344a3`이다. Git 이력에 보존하는 로컬 기준본으로 외부 레지스트리에 발행하지 않았다.
+- **설치 변경**으로 기본 런타임 의존성 11개 중 `aiosqlite>=0.22.1,<1`을 `[sqlite]`로 옮겼다. SQLite 소스 복사는 같은 드라이버를 호스트에 명시한다. PostgreSQL 드라이버는 호스트가 선택한다. 다른 Component 의존성은 없다. [이전 가이드](MIGRATION.md)에 오프라인 설치·잠금 갱신·0.1.0 롤백을 정리했다.
+- Python 3.11 이상과 기존 호출, HTTP 오류, 계정·세션 스키마를 유지한다. [명세](component.yaml)의 create_auth와 Auth에서 로그인 제한 창(초), 식별자·IP별 실패 한도(회)를 키워드 전용으로 받는다. 기본 600초·5회·30회이며 [허용 범위](README.md#제한기-계약)를 벗어나면 구성 시 ValueError다. 주입한 제한기가 예약과 기록을 맡는다.
+- 소스 복사 대상 `src/shared_authentication`의 Git tree ID는 `04b73291a3964063dce431ea8b6aab980e9a027e`다. 기준 파일 `shared_components_authentication-1.0.0-py3-none-any.whl`의 SHA-256은 `25f956739f7c77db84082325ae46d0e9eaf70c3eeae07d1449bfd9e3a6357b5f`다. Ubuntu 22.04 x86-64, CPython 3.13.18, build 1.6.1, Hatchling 1.33.0으로 두 번 재빌드해 일치했다. 런타임 잠금은 호스트가 관리한다.
+
+### 검증과 복원
+
+wheel과 소스 복사에서 각각 드라이버 없는 기본 예제와 명시 설치 후 기존 SQLite 예제, 1.0.0 테스트 53건(기존 42건 포함)과 0.1.0 원본 테스트 42건을 확인했다. SQLite(aiosqlite 0.22.1)와 SQLite 드라이버 없는 PostgreSQL 17.12(asyncpg 0.32.0)에서 Chromium 160.0.8195.19 동일 출처 HTTPS로 기본·맞춤 정책을 시험했다. 두 DB의 0.1.0 계정·세션으로 이전하고 비밀번호 변경 후 세션을 폐기해 롤백을 확인했다. 다른 Python·OS·브라우저 조합, 운영 DB나 분산 제한기 성능은 이 검증에 포함하지 않았다.
+
+저장소 루트에서 실행한다. README가 wheel 메타데이터에 포함되므로 해당 커밋의 원본과 빌드 제약을 사용한다. 체크섬과 소스 트리 일치 후 [설치 절차](README.md#설치와-실행)에 따라 새 환경에 반입한다.
+
+```sh
+(
+  set -eu
+  rev=b75b7df790e5f8030e4f98d5a44d656bb9c344a3
+  path=components/services/authentication
+  restore=$(mktemp -d)
+  umask 022
+  mkdir "$restore/source"
+  git archive "$rev:$path" > "$restore/source.tar"
+  tar -xf "$restore/source.tar" -C "$restore/source"
+  test "$(git rev-parse "$rev:$path/src/shared_authentication")" = 04b73291a3964063dce431ea8b6aab980e9a027e
+  git show "$rev:requirements-dev.txt" > "$restore/constraints.txt"
+  python3 -m venv "$restore/builder"
+  "$restore/builder/bin/python" -m pip install -c "$restore/constraints.txt" build hatchling
+  "$restore/builder/bin/python" -m build --wheel --no-isolation --outdir "$restore" "$restore/source"
+  cd "$restore"
+  printf '%s  %s\n' 25f956739f7c77db84082325ae46d0e9eaf70c3eeae07d1449bfd9e3a6357b5f \
+    shared_components_authentication-1.0.0-py3-none-any.whl | sha256sum -c -
+  printf '%s\n' "$restore"
+)
+```
+
 ## 0.1.0 · 2026-12-12
 
 - ID는 `authentication`이고 출처는 `shy020501/shared-components`의 `components/services/authentication`이다. 배포 기준 커밋은 `fc50364baceace112ea48d28fab7ef515bd21a0f`다. Git 이력으로 보존하는 로컬 기준본이며 외부 레지스트리에 발행하지 않았다.
