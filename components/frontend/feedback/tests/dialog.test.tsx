@@ -98,3 +98,55 @@ test("a host update can change the close label and callback without reopening", 
   expect(current).toHaveBeenCalledOnce();
   expect(previous).not.toHaveBeenCalled();
 });
+
+test("a custom header keeps the modal name and uses the latest controlled close action", async () => {
+  const first = vi.fn();
+  const next = vi.fn();
+  const view = (title: string, onClose: () => void) => (
+    <Modal open title={title} onClose={onClose} closeLabel="끝내기"
+      renderContent={({ title, body, closeButton }) =>
+        <><header>{closeButton}{title}</header><section>{body}</section></>}>
+      <button>계속</button>
+    </Modal>
+  );
+  const { rerender } = render(view("요약", first));
+  const modal = screen.getByRole("dialog", { name: "요약" });
+  const button = screen.getByRole("button", { name: "끝내기" });
+  expect(document.activeElement).toBe(button);
+  rerender(view("상세", next));
+  expect(screen.getByRole("dialog", { name: "상세" })).toBe(modal);
+  expect(document.activeElement).toBe(button);
+  await userEvent.setup().keyboard("{Enter}");
+  fireEvent(modal, new Event("cancel", { cancelable: true }));
+  expect(next).toHaveBeenCalledTimes(2);
+  expect(first).not.toHaveBeenCalled();
+  expect(modal.isConnected).toBe(true);
+});
+
+test("custom confirmation keeps the description, cancel and non-submitting confirm actions", async () => {
+  const cancel = vi.fn();
+  const confirm = vi.fn();
+  const submit = vi.fn();
+  const user = userEvent.setup();
+  render(
+    <form onSubmit={submit}>
+      <ConfirmDialog open title="변경" onCancel={cancel} onConfirm={confirm}
+        cancelLabel="보류" confirmLabel="적용" renderContent={({ title, body, cancelButton, confirmButton }) =>
+          <article>{title}{body}<div>{cancelButton}</div><div>{confirmButton}</div></article>}>
+        <strong>변경합니다</strong>
+      </ConfirmDialog>
+    </form>
+  );
+  const dialog = screen.getByRole("dialog", { name: "변경", description: "변경합니다" });
+  expect(dialog.contains(screen.getByRole("article"))).toBe(true);
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "보류" }));
+  await user.keyboard(" ");
+  fireEvent(dialog, new Event("cancel", { cancelable: true }));
+  expect(cancel).toHaveBeenCalledTimes(2);
+  expect(confirm).not.toHaveBeenCalled();
+  await user.tab();
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "적용" }));
+  await user.keyboard("{Enter}");
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(submit).not.toHaveBeenCalled();
+});

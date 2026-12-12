@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
 
 type DialogProps = {
   open: boolean;
@@ -7,9 +7,12 @@ type DialogProps = {
   className?: string;
 };
 
+type DialogContent = { title: ReactElement; body: ReactElement };
+
 export type ModalProps = DialogProps & {
   onClose: () => void;
   closeLabel?: string;
+  renderContent?: (parts: DialogContent & { closeButton: ReactElement }) => ReactNode;
 };
 
 export type ConfirmDialogProps = DialogProps & {
@@ -17,6 +20,7 @@ export type ConfirmDialogProps = DialogProps & {
   onConfirm: () => void;
   cancelLabel?: string;
   confirmLabel?: string;
+  renderContent?: (parts: DialogContent & { cancelButton: ReactElement; confirmButton: ReactElement }) => ReactNode;
 };
 
 // showModal makes the rest of the document inert. Wrap at the edges before
@@ -41,8 +45,10 @@ function cycleFocus(event: KeyboardEvent<HTMLDialogElement>) {
   }
 }
 
-function Dialog({ title, children, className = "", onClose, closeLabel = "닫기", confirm }: Omit<ModalProps, "open"> & {
-  confirm?: { label: string; action: () => void };
+function Dialog({ title, children, className = "", onClose, describeBody, render }: DialogProps & {
+  onClose: () => void;
+  describeBody?: boolean;
+  render: (parts: DialogContent) => ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
@@ -62,36 +68,54 @@ function Dialog({ title, children, className = "", onClose, closeLabel = "닫기
 
   return (
     <dialog ref={ref} className={`sc-feedback-dialog ${className}`}
-      aria-modal="true" aria-labelledby={titleId} aria-describedby={confirm ? bodyId : undefined}
+      aria-modal="true" aria-labelledby={titleId} aria-describedby={describeBody ? bodyId : undefined}
       onKeyDown={cycleFocus}
       onCancel={event => {
         event.preventDefault();
         event.stopPropagation();
         onClose();
       }}>
-      <h2 id={titleId} className="sc-feedback-title">{title}</h2>
-      <div id={bodyId}>{children}</div>
-      <div className="sc-feedback-actions">
-        <button type="button" className="sc-feedback-button" onClick={onClose}>{closeLabel}</button>
-        {confirm && (
-          <button type="button" className="sc-feedback-button sc-feedback-primary" onClick={confirm.action}>
-            {confirm.label}
-          </button>
-        )}
-      </div>
+      {render({
+        title: <h2 id={titleId} className="sc-feedback-title">{title}</h2>,
+        body: <div id={bodyId}>{children}</div>,
+      })}
     </dialog>
   );
 }
 
-export function Modal({ open, ...props }: ModalProps) {
-  return open ? <Dialog {...props} /> : null;
+function defaultContent({ title, body }: DialogContent, close: ReactElement, confirm?: ReactElement) {
+  return (
+    <>
+      {title}
+      {body}
+      <div className="sc-feedback-actions">{close}{confirm}</div>
+    </>
+  );
+}
+
+export function Modal({ closeLabel = "닫기", renderContent, ...props }: ModalProps) {
+  if (!props.open) return null;
+  const closeButton = (
+    <button type="button" className="sc-feedback-button" onClick={props.onClose}>{closeLabel}</button>
+  );
+  return <Dialog {...props} render={parts => renderContent
+    ? renderContent({ ...parts, closeButton })
+    : defaultContent(parts, closeButton)} />;
 }
 
 export function ConfirmDialog({
-  open, onCancel, onConfirm, cancelLabel = "취소", confirmLabel = "확인", ...props
+  onCancel, onConfirm, cancelLabel = "취소", confirmLabel = "확인", renderContent, ...props
 }: ConfirmDialogProps) {
-  return open ? (
-    <Dialog {...props} onClose={onCancel} closeLabel={cancelLabel}
-      confirm={{ label: confirmLabel, action: onConfirm }} />
-  ) : null;
+  if (!props.open) return null;
+  const cancelButton = (
+    <button type="button" className="sc-feedback-button" onClick={onCancel}>{cancelLabel}</button>
+  );
+  const confirmButton = (
+    <button type="button" className="sc-feedback-button sc-feedback-primary" onClick={onConfirm}>
+      {confirmLabel}
+    </button>
+  );
+  return <Dialog {...props} onClose={onCancel} describeBody render={parts => renderContent
+    ? renderContent({ ...parts, cancelButton, confirmButton })
+    : defaultContent(parts, cancelButton, confirmButton)} />;
 }

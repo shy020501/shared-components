@@ -1,7 +1,7 @@
 schema_version: 1
 id: feedback
 name: Feedback System
-version: "0.1.0"
+version: "0.2.0"
 category: frontend
 summary: React Web에서 알림, 키보드로 조작하는 대화상자와 로딩·빈 상태를 표시한다.
 tags: [feedback, toast, alert, dialog, accessibility]
@@ -10,6 +10,7 @@ frameworks: [React]
 features:
   - Provider별 알림을 등록 순으로 표시하고 각각 자동 종료하거나 직접 닫는다.
   - 네이티브 모달과 확인 대화상자에서 포커스 순환, 복귀와 Escape 취소를 지원한다.
+  - 선택 렌더러로 알림과 두 대화상자의 내용을 배치하고 기본 버튼과 접근성 연결을 재사용한다.
   - 상태 안내와 호스트가 주입한 빈 상태 동작을 표시한다.
 runtime:
   node: ">=24"
@@ -27,8 +28,8 @@ public_api:
     signature: "ToastProvider(props: ToastProviderProps)"
     description: 자식 트리의 알림과 타이머를 관리하고 언마운트 시 정리한다. 포커스된 알림을 닫으면 이웃 알림 또는 목록 진입 전 요소로 복귀한다.
   - name: ToastProviderProps
-    signature: "type ToastProviderProps = { children: ReactNode; className?: string; dismissLabel?: string }"
-    description: 알림 목록의 클래스와 닫기 버튼 이름의 접두사(기본 알림 닫기)
+    signature: "type ToastProviderProps = { children: ReactNode; className?: string; dismissLabel?: string; renderToast?: (parts: { message: string; tone: Tone; dismissButton: ReactElement }) => ReactNode }"
+    description: 목록 클래스와 닫기 이름 접두사(기본 알림 닫기)를 받는다. renderToast는 알림마다 메시지와 닫기 버튼을 한 번씩 표시한다.
   - name: useToast
     signature: "useToast(): { push: (options: ToastOptions) => () => void }"
     description: 가장 가까운 Provider에 알림을 추가하고 개별 종료 함수를 받는다. Provider가 없으면 Error가 발생한다.
@@ -48,14 +49,14 @@ public_api:
     signature: "Modal(props: ModalProps)"
     description: open 동안 모달을 열고 닫기 버튼과 Escape에서 onClose를 호출한다.
   - name: ModalProps
-    signature: "type ModalProps = { open: boolean; title: string; children?: ReactNode; className?: string; onClose: () => void; closeLabel?: string }"
-    description: 호스트가 제어하는 모달의 제목, 내용, 클래스와 닫기 동작 및 문구(기본 닫기)
+    signature: "type ModalProps = { open: boolean; title: string; children?: ReactNode; className?: string; onClose: () => void; closeLabel?: string; renderContent?: (parts: { title: ReactElement; body: ReactElement; closeButton: ReactElement }) => ReactNode }"
+    description: 호스트가 제목, 내용, 클래스와 닫기 동작 및 문구(기본 닫기)를 정한다. renderContent로 제목, 본문과 닫기 버튼을 배치한다.
   - name: ConfirmDialog
     signature: "ConfirmDialog(props: ConfirmDialogProps)"
     description: 확인은 onConfirm, 취소와 Escape는 onCancel을 호출한다.
   - name: ConfirmDialogProps
-    signature: "type ConfirmDialogProps = { open: boolean; title: string; children?: ReactNode; className?: string; onCancel: () => void; onConfirm: () => void; cancelLabel?: string; confirmLabel?: string }"
-    description: 제목, 설명, 클래스, 독립 콜백과 두 버튼 문구(기본 취소와 확인)
+    signature: "type ConfirmDialogProps = { open: boolean; title: string; children?: ReactNode; className?: string; onCancel: () => void; onConfirm: () => void; cancelLabel?: string; confirmLabel?: string; renderContent?: (parts: { title: ReactElement; body: ReactElement; cancelButton: ReactElement; confirmButton: ReactElement }) => ReactNode }"
+    description: 제목, 설명, 클래스, 독립 콜백과 두 버튼 문구(기본 취소와 확인)를 받는다. renderContent로 제목, 본문과 두 버튼을 배치한다.
   - name: Loading
     signature: "Loading(props: LoadingProps)"
     description: 로딩 문구를 status로 표시하고 동작 줄이기 설정을 따른다.
@@ -80,7 +81,7 @@ integration:
     manifest: package.json
     install: |
       npm pack --ignore-scripts로 만든 tarball을 React 19 호스트로 옮긴다.
-      npm install --ignore-scripts --strict-peer-deps ./shared-components-feedback-0.1.0.tgz
+      npm install --ignore-scripts --strict-peer-deps ./shared-components-feedback-0.2.0.tgz
 usage: |
   import { ToastProvider, useToast } from "@shared-components/feedback";
   function SaveNotice() {
@@ -102,4 +103,5 @@ paths:
 limitations:
   - React Web 전용이며 네이티브 앱과 DOM 없는 실행을 지원하지 않는다.
   - 대화상자는 한 번에 하나씩 사용하고 본문은 일반 문서 순서의 컨트롤로 구성한다.
+  - 호스트는 렌더러에 전달한 요소를 변경 없이 한 번씩 표시하고 읽기와 탭 순서를 정한다. 알림의 조작 요소는 제공한 닫기 버튼 하나다.
   - 알림은 메모리에만 유지하며 호스트가 발행 빈도, 비밀 제외와 업무 처리를 책임진다.

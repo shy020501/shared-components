@@ -1,6 +1,6 @@
 import {
-  createContext, createRef, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState,
-  type ReactNode, type RefObject,
+  createContext, createRef, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState,
+  type ReactElement, type ReactNode, type RefCallback, type RefObject,
 } from "react";
 import type { Tone } from "./status";
 
@@ -15,13 +15,14 @@ export type ToastProviderProps = {
   children: ReactNode;
   className?: string;
   dismissLabel?: string;
+  renderToast?: (parts: { message: string; tone: Tone; dismissButton: ReactElement }) => ReactNode;
 };
 
 type Toast = Required<ToastOptions> & {
   id: number;
   button: RefObject<HTMLButtonElement | null>;
   dismiss: () => void;
-  beforeRemoval: () => void;
+  buttonRef: RefCallback<HTMLButtonElement>;
 };
 type ToastActions = { push: (options: ToastOptions) => () => void };
 const ToastContext = createContext<ToastActions | null>(null);
@@ -32,13 +33,13 @@ export function useToast(): ToastActions {
   return actions;
 }
 
-function Notice({ toast, label }: { toast: Toast; label: string }) {
+function Notice({ toast, label, renderToast }: {
+  toast: Toast;
+  label: string;
+  renderToast: ToastProviderProps["renderToast"];
+}) {
   const { message, tone, durationMs, className, dismiss } = toast;
   const [focused, setFocused] = useState(false);
-
-  // A transition can delay dismissal across unrelated commits. Check focus
-  // only when React is about to detach this notice's button.
-  useLayoutEffect(() => toast.beforeRemoval, [toast]);
 
   useEffect(() => {
     if (!durationMs || focused) return;
@@ -46,18 +47,27 @@ function Notice({ toast, label }: { toast: Toast; label: string }) {
     return () => window.clearTimeout(timer);
   }, [durationMs, focused, dismiss]);
 
+  const buttonRef = useCallback<RefCallback<HTMLButtonElement>>(node => {
+    const cleanup = toast.buttonRef(node);
+    // Detach can skip blur. Read focus after restoring it or yielding to the host.
+    if (node) setFocused(node === node.ownerDocument.activeElement);
+    return cleanup;
+  }, [toast]);
+
+  const dismissButton = (
+    <button ref={buttonRef} type="button" className="sc-feedback-button" aria-label={`${label} ${message}`}
+      onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} onClick={dismiss}>
+      <span aria-hidden="true">×</span>
+    </button>
+  );
   return (
-    <div className={`sc-feedback-notice sc-feedback-toast ${className}`} data-tone={tone}>
-      <span>{message}</span>
-      <button ref={toast.button} type="button" className="sc-feedback-button" aria-label={`${label} ${message}`}
-        onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} onClick={dismiss}>
-        <span aria-hidden="true">×</span>
-      </button>
+    <div className={`sc-feedback-notice ${renderToast ? "" : "sc-feedback-toast"} ${className}`} data-tone={tone}>
+      {renderToast ? renderToast({ message, tone, dismissButton }) : <><span>{message}</span>{dismissButton}</>}
     </div>
   );
 }
 
-export function ToastProvider({ children, className = "", dismissLabel = "알림 닫기" }: ToastProviderProps) {
+export function ToastProvider({ children, className = "", dismissLabel = "알림 닫기", renderToast }: ToastProviderProps) {
   const [items, setItems] = useState<Toast[]>([]);
   const next = useRef(0);
   const entry = useRef<HTMLElement | null>(null);
@@ -86,15 +96,29 @@ export function ToastProvider({ children, className = "", dismissLabel = "알림
         throw new RangeError("Expected durationMs between 0 and 2147483647");
       }
       const id = next.current++;
-      const button = createRef<HTMLButtonElement>();
       const dismiss = () => setItems(current => current.filter(item => item.id !== id));
-      const beforeRemoval = () => {
-        const active = button.current;
-        if (active && active === active.ownerDocument.activeElement) {
-          pendingFocus.current = { id, fallback: entry.current };
+      const button = createRef<HTMLButtonElement>();
+      const buttonRef: RefCallback<HTMLButtonElement> = node => {
+        button.current = node;
+        if (!node) return;
+        // A layout change can reattach this button without changing the queue.
+        const move = pendingFocus.current;
+        if (move?.id === id) {
+          pendingFocus.current = null;
+          if (node.ownerDocument.activeElement === node.ownerDocument.body) {
+            entry.current = move.fallback;
+            node.focus();
+          }
         }
+        // A transition may delay dismissal. Check focus at actual detach.
+        return () => {
+          if (node === node.ownerDocument.activeElement) {
+            pendingFocus.current = { id, fallback: entry.current };
+          }
+          button.current = null;
+        };
       };
-      const toast = { id, button, message, tone, durationMs, className, dismiss, beforeRemoval };
+      const toast = { id, button, buttonRef, message, tone, durationMs, className, dismiss };
       setItems(current => [...current, toast]);
       return dismiss;
     },
@@ -113,7 +137,7 @@ export function ToastProvider({ children, className = "", dismissLabel = "알림
         onBlur={({ currentTarget, relatedTarget }) => {
           if (!(relatedTarget instanceof Node) || !currentTarget.contains(relatedTarget)) entry.current = null;
         }}>
-        {items.map(toast => <Notice key={toast.id} toast={toast} label={dismissLabel} />)}
+        {items.map(toast => <Notice key={toast.id} toast={toast} label={dismissLabel} renderToast={renderToast} />)}
       </div>
     </ToastContext.Provider>
   );

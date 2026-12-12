@@ -227,3 +227,94 @@ test.each(["immediate", "transition", "host focus"])(
     expect(document.activeElement).toBe(target);
   },
 );
+
+test("custom notices keep independent clocks across providers, re-renders and unmount", () => {
+  vi.useFakeTimers();
+  function Host({ prefix }: { prefix: string }) {
+    return (
+      <ToastProvider className="outer" renderToast={({ message, tone, dismissButton }) =>
+        <article>{dismissButton}<strong>{prefix} {tone}</strong>{message}</article>}>
+        <Trigger options={{ message: "첫째", durationMs: 100 }} />
+        <Trigger options={{ message: "둘째", durationMs: 200, tone: "warning" }} />
+        <ToastProvider dismissLabel="지우기" renderToast={({ message, dismissButton }) =>
+          <aside>{message}{dismissButton}</aside>}>
+          <Trigger options={{ message: "<img>", durationMs: 300 }} />
+        </ToastProvider>
+      </ToastProvider>
+    );
+  }
+  const { rerender, unmount } = render(<Host prefix="유형" />);
+  screen.getAllByRole("button").forEach(button => fireEvent.click(button));
+  const region = document.querySelector(".outer")!;
+  expect(region.getAttribute("aria-live")).toBe("polite");
+  expect(screen.getAllByRole("article").map(node => node.textContent)).toEqual(["×유형 info첫째", "×유형 warning둘째"]);
+  expect(screen.getByRole("complementary").textContent).toBe("<img>×");
+  expect(document.querySelector("img")).toBeNull();
+  const focused = screen.getByRole("button", { name: "알림 닫기 둘째" });
+  act(() => focused.focus());
+  act(() => vi.advanceTimersByTime(50));
+  rerender(<Host prefix="상태" />);
+  expect(screen.getByText("상태 warning")).toBeTruthy();
+  act(() => vi.advanceTimersByTime(151));
+  expect(screen.getAllByRole("article")).toHaveLength(1);
+  expect(document.activeElement).toBe(focused);
+  act(() => screen.getByRole("button", { name: "지우기 <img>" }).focus());
+  act(() => vi.advanceTimersByTime(199));
+  expect(screen.getByText("둘째")).toBeTruthy();
+  act(() => vi.advanceTimersByTime(1));
+  expect(screen.queryByRole("article")).toBeNull();
+  act(() => screen.getAllByText("추가")[0].focus());
+  act(() => vi.advanceTimersByTime(0));
+  expect(vi.getTimerCount()).toBe(1);
+  unmount();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test("changing the layout of a focused notice preserves pause, dismissal and return focus", () => {
+  vi.useFakeTimers();
+  const publisher = <Trigger options={{ message: "내용", durationMs: 10 }} />;
+  const { rerender } = render(<ToastProvider>{publisher}</ToastProvider>);
+  const opener = screen.getByRole("button");
+  opener.focus();
+  fireEvent.click(opener);
+  act(() => screen.getByRole("button", { name: "알림 닫기 내용" }).focus());
+  rerender(<ToastProvider renderToast={({ message, dismissButton }) =>
+    <article>{dismissButton}{message}</article>}>{publisher}</ToastProvider>);
+  const button = screen.getByRole("button", { name: "알림 닫기 내용" });
+  expect(screen.getByRole("article").contains(button)).toBe(true);
+  expect(document.activeElement).toBe(button);
+  act(() => vi.advanceTimersByTime(20));
+  fireEvent.click(button);
+  expect(screen.queryByRole("article")).toBeNull();
+  expect(document.activeElement).toBe(opener);
+  act(() => vi.advanceTimersByTime(0));
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test.each([false, true])("host autofocus restarts the full timeout across layout changes (initial custom: %s)", custom => {
+  vi.useFakeTimers();
+  const view = (search: boolean) => (
+    <ToastProvider renderToast={search !== custom ? ({ message, dismissButton }) =>
+      <article>{message}{dismissButton}</article> : undefined}>
+      <Trigger options={{ message: "완료", durationMs: 700 }} />
+      {search && <input autoFocus aria-label="검색" />}
+    </ToastProvider>
+  );
+  const { rerender } = render(view(false));
+  fireEvent.click(screen.getByRole("button"));
+  act(() => vi.advanceTimersByTime(300));
+  const dismiss = screen.getByRole("button", { name: "알림 닫기 완료" });
+  act(() => dismiss.focus());
+  act(() => vi.advanceTimersByTime(850));
+  expect(document.activeElement).toBe(dismiss);
+  rerender(view(true));
+  const input = screen.getByRole("textbox", { name: "검색" });
+  expect(dismiss.isConnected).toBe(false);
+  expect(document.activeElement).toBe(input);
+  act(() => vi.advanceTimersByTime(699));
+  expect(screen.getByText("완료")).toBeTruthy();
+  act(() => vi.advanceTimersByTime(1));
+  expect(screen.queryByText("완료")).toBeNull();
+  expect(document.activeElement).toBe(input);
+  expect(vi.getTimerCount()).toBe(0);
+});
