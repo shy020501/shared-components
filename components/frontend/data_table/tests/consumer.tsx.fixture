@@ -1,0 +1,26 @@
+import { createRoot } from "react-dom/client";
+import { flushSync } from "react-dom";
+import { DataTable } from "@shared-components/data-table";
+import { BookCards, props } from "./examples/basic";
+
+const host = document.getElementById("root")!;
+const root = createRoot(host, {
+  onUncaughtError(error) {
+    if (error instanceof TypeError) host.textContent = error.message;
+    else throw error;
+  },
+});
+const View = location.search === "?cards" ? BookCards : DataTable;
+const rows = ["Ax1", "Bx2", "Ax3", "D4", "Ax5", "Ax6", "Ax7"].map((title, id) => ({
+  id, title, stock: [10, 1, 2, 0, 2, 4, 3][id],
+}));
+
+function show(state = "full") {
+  const data = state === "short" ? rows.slice(0, 5)
+    : state === "duplicate" ? [...rows, rows[6]] : rows;
+  flushSync(() => root.render(<View {...props} rows={data} getRowId={book => book.title}
+    loading={state === "loading" || state === "error"} error={state === "error" ? "<b>실패</b>" : undefined}
+  />));
+}
+Object.assign(window, { show });
+show();
