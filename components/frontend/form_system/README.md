@@ -31,7 +31,13 @@ export function ContactForm({ save }: { save: (data: Contact) => Promise<void> }
 }
 ```
 
-[브라우저 예제](examples/basic.tsx)는 예약자와 시간대를 받는다. `#root`가 있는 페이지에서 `verify()`를 호출하면 빈 폼 제출, 지연된 첫 요청의 실패, 같은 값으로 재시도, 초기화를 확인한다. 성공하면 다시 입력할 수 있는 폼이 남고 실패하면 예외를 던진다. 예제의 제출은 메모리에서만 실행한다.
+### 예약 예제 가져오기
+
+npm 패키지에는 `README.md`, `package.json`과 `src/`만 들어 있다. 소스 복사와 npm 설치 모두 [0.1.0 예약 예제 원본](https://github.com/shy020501/shared-components/blob/039509fc4ddad2eab5ff3fa40f5a983bd98f2864/components/frontend/form_system/examples/basic.tsx)에서 **파일 전체**를 호스트의 `src/basic.tsx`로 저장한다. 원본은 `shy020501/shared-components`의 커밋 `039509fc4ddad2eab5ff3fa40f5a983bd98f2864`, 경로 `components/frontend/form_system/examples/basic.tsx`다. 두 화면이 공유하는 `TimePicker`와 타입도 이 파일에 있다.
+
+예제에서 `Controller`를 직접 가져오므로 호스트에 `react-hook-form@^7.93.0`을 직접 의존성으로 선언한다. `src/` 안의 다른 TSX 파일에서 `import { BookingForm, DeskForm } from "./basic";`으로 가져와 원하는 화면의 `onSubmit`에 저장 함수를 전달한다. 기본 화면은 `{ name, slot }`, 맞춤 화면은 `{ profile: { name }, slot }`을 전달한다.
+
+두 화면의 동작을 자동으로 확인하려면 빈 `#root`가 있는 별도 페이지에서 같은 파일의 `verify`를 가져와 `await verify()`를 실행한다. 기본 화면과 맞춤 화면에서 차례로 빈 폼 제출, 지연된 첫 요청의 실패, 같은 값으로 재시도, 초기화를 확인한다. 성공하면 다시 입력할 수 있는 폼이 남고 실패하면 예외를 던진다. 예제의 제출은 메모리에서만 실행한다.
 
 ## 공개 계약
 
@@ -68,6 +74,21 @@ export function ContactForm({ save }: { save: (data: Contact) => Promise<void> }
 </>
 ```
 
+### 필드와 제출 버튼 배치 바꾸기
+
+[예약 예제](#예약-예제-가져오기)의 두 화면은 모두 `children`에서 JSX를 반환한다. `Form`이 검증·제출 상태를 관리하므로 호스트에 별도 폼이나 잠금 상태를 만들 필요가 없다.
+
+| 항목 | 기본 예제 `BookingForm` | 맞춤 예제 `DeskForm` |
+| --- | --- | --- |
+| 입력 | 예약자와 시간 선택기를 세로로 배치한다. | `profile.name`과 제어형 시간 선택기를 한 행에 놓고 폭이 좁으면 줄을 바꾼다. |
+| 검증 실패 | 폼 끝에서 오류 문구를 읽고 첫 오류를 수정한다. | 같은 안내에 더해 `errors.profile?.name`, `errors.slot`이 있는 항목에만 이동 버튼을 제공한다. |
+| 초기화 | 예약 버튼 아래에 `<button type="reset">초기화</button>`을 둔다. Form이 초기화 이벤트를 처리한다. | 렌더 함수에서 받은 `reset`을 `<button type="button" onClick={reset}>초기화</button>`에 연결한다. |
+| 제출 | `type="submit"` 버튼에 “예약” 또는 “예약 중”을 표시한다. | 초기화 버튼과 제출 버튼을 한 행 양끝에 둔다. `isSubmitting`이면 “접수 중”, 실패 후 `submitError`가 있으면 “다시 접수”로 표시한다. |
+
+- **입력과 키보드**. 호스트가 레이블과 실제 입력을 연결하고 읽기 순서대로 배치한다. 시간 선택기는 `Controller`의 `field`와 `describe`를 실제 `select`까지 전달한다. Tab으로 이동하고 Enter로 제출할 수 있도록 기본 입력과 `type="submit"`을 사용한다. 오류 이동 버튼은 `type="button"`으로 둔다. 초기화는 위 표의 화면별 조합을 사용한다. 모든 버튼에서 Enter와 Space 조작, 보이는 포커스 표시를 유지한다.
+- **포커스**. 검증 직후 첫 오류로 이동하는 일은 Form이 맡는다. 사용자가 “시간 수정”을 누르면 호스트가 직접 부여한 고유 ID로 선택기에 초점을 맞춘다. 입력을 고친 뒤에는 다시 제출해야 검증 결과와 이동 버튼이 갱신된다.
+- **스크린 리더**. Form이 폼 끝에 하나의 `role="alert"`로 오류를 출력한다. 입력에는 `describe`의 설명 연결을 유지한다. 호스트는 “수정할 항목” 그룹과 각 버튼의 이름을 제공하고, 같은 문구를 별도 경고나 라이브 영역에 반복하지 않는다. 이 방식은 기본 오류 영역을 유지한다. 해당 영역의 마크업을 교체하는 API는 없다.
+
 ## 테마와 운영 조건
 
 ```css
@@ -77,7 +98,7 @@ export function ContactForm({ save }: { save: (data: Contact) => Promise<void> }
 }
 ```
 
-[로컬 CSS](src/form.css)의 기본 간격은 0.75rem, 오류 색상은 currentColor다. 배경과 대비되는 색상, 레이블과 업무별 문구는 호스트가 정한다. 필드 이름과 검증 규칙은 신뢰할 수 있는 코드에서 정한다. 검증 메시지에는 입력 원문과 민감값을 넣지 않는다. 브라우저 입력은 서버에서 다시 검증한다. 호스트는 서버 중복 처리 방지와 요청 제한 시간도 관리한다.
+[로컬 CSS](src/form.css)의 `--sc-form-gap`은 폼 안의 직접 배치 항목 사이와 오류 문구 위 간격(기본 `0.75rem`), `--sc-form-error-color`는 오류 영역의 글자색(기본 `currentColor`)이다. 호스트가 추가한 행 내부의 배치와 간격은 그 행에 직접 지정한다. 배경과 대비되는 색상, 레이블과 업무별 문구는 호스트가 정한다. 필드 이름과 검증 규칙은 신뢰할 수 있는 코드에서 정한다. 검증 메시지에는 입력 원문과 민감값을 넣지 않는다. 브라우저 입력은 서버에서 다시 검증한다. 호스트는 서버 중복 처리 방지와 요청 제한 시간도 관리한다.
 
 React Native, Expo와 서버 전용 실행은 지원하지 않는다. 폼 밖의 입력, 동적 필드 배열 편집 및 파일 입력 복구는 검증 범위 밖이다. React Hook Form에서 등록 해제한 필드와 disabled 옵션을 지정한 값은 제출에서 빠질 수 있다. 호스트가 값 타입과 변환 규칙을 일치시켜야 한다.
 
@@ -95,9 +116,15 @@ python scripts/verify_components.py --component form_system
 python scripts/verify_portability.py --component form_system
 ```
 
-[사용자 이벤트 테스트](tests/form.test.tsx)는 필수값, 수량 경계, 오류와 재제출, 초기화와 언마운트를 확인한다. 두 반입 방식 모두 원본과 격리된 소비자에서 타입 검사와 실제 브라우저 예제를 통과해야 한다.
+[사용자 이벤트 테스트](https://github.com/shy020501/shared-components/blob/039509fc4ddad2eab5ff3fa40f5a983bd98f2864/components/frontend/form_system/tests/form.test.tsx)는 필수값, 수량 경계, 오류와 재제출, 초기화와 언마운트를 확인한다. 두 반입 방식 모두 원본과 격리된 소비자에서 타입 검사와 실제 브라우저 예제를 통과해야 한다.
 
-[CSS 타입 선언](src/form.css.d.ts)은 form.css에만 적용된다. 전역 CSS 선언이 없는 새 호스트에서 위 반입 방식 중 하나를 적용한 뒤 [타입 회귀 시험](tests/host-css.ts)을 호스트의 src/에 복사한다. TypeScript 6.0.3과 React 19 타입이 설치된 호스트 루트에서 다음 명령을 실행한다.
+브라우저에서 키보드로 확인하려면 [예약 예제](#예약-예제-가져오기)의 `BookingForm`과 `DeskForm`을 각각 새로 렌더한다. `onSubmit`은 첫 호출만 지연 후 거부하고 두 번째 호출은 성공시키도록 준비한다.
+
+1. Tab으로 예약자에 진입해 Enter를 누른다. 포커스가 예약자에 보이고 두 오류 문구가 한 번씩 나타난다. 맞춤 화면에서는 Tab으로 “시간 수정”에 이동해 Space를 누르면 선택기에 포커스가 보인다.
+2. 예약자만 입력하고 Enter를 누른다. 시간 오류만 남고 선택기에 포커스가 이동한다. 방향키로 시간을 선택하고 Tab으로 제출 버튼에 이동한다.
+3. Enter로 제출하고 응답 전에 Enter와 더블클릭을 반복한다. 첫 호출은 한 건이어야 한다. 실패 후 값이 유지되며 Tab으로 제출 버튼에 다시 접근해 같은 값으로 재시도할 수 있다. 성공 후 초기화하면 두 입력이 비워지고 예약자 도움말이 유지된다.
+
+[CSS 타입 선언](src/form.css.d.ts)은 form.css에만 적용된다. 전역 CSS 선언이 없는 새 호스트에서 위 반입 방식 중 하나를 적용한 뒤 [타입 회귀 시험](https://github.com/shy020501/shared-components/blob/039509fc4ddad2eab5ff3fa40f5a983bd98f2864/components/frontend/form_system/tests/host-css.ts)을 호스트의 src/에 복사한다. TypeScript 6.0.3과 React 19 타입이 설치된 호스트 루트에서 다음 명령을 실행한다.
 
 ```sh
 ./node_modules/.bin/tsc --noEmit --noUncheckedSideEffectImports -p tsconfig.json
@@ -105,4 +132,4 @@ python scripts/verify_portability.py --component form_system
 
 호스트의 tsconfig.json에 시험 파일을 포함한다. 컴포넌트의 CSS를 찾고 누락된 호스트 CSS에만 예상한 오류가 생기면 통과한다. 오류를 가리는 전역 선언이 생기면 사용하지 않은 `@ts-expect-error`로 실패한다.
 
-최초 버전은 0.1.0이다. 저장소의 [배포 이력](RELEASES.md)에서 기준 커밋, 복원과 롤백 절차를 확인한다. 업데이트 전 기존 tarball 또는 복사본, 사용자 패치와 호스트 잠금을 별도로 보관하고 새 환경에서 검증한다.
+최초 버전은 0.1.0이다. 저장소의 `components/frontend/form_system/RELEASES.md`에서 기준 커밋, 복원과 롤백 절차를 확인한다. 업데이트 전 기존 tarball 또는 복사본, 사용자 패치와 호스트 잠금을 별도로 보관하고 새 환경에서 검증한다.

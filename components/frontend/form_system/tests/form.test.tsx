@@ -481,3 +481,63 @@ test("rejects a noncanonical key in the data even without a named DOM control", 
   expect(submit).not.toHaveBeenCalled();
   expect(screen.getByRole("alert").textContent).toContain("필드 경로");
 });
+
+test("keeps error actions and a controlled field in sync with the single alert", async () => {
+  const user = userEvent.setup();
+  const submit = vi.fn();
+  render(
+    <Form defaultValues={{ profile: { name: "" }, slot: "" }} onSubmit={submit}>
+      {({ register, control, describe, errors, reset }) => (
+        <>
+          <input aria-label="예약자" {...register("profile.name", { required: "이름 필요" })} />
+          <Controller
+            name="slot"
+            control={control}
+            rules={{ required: "시간 필요" }}
+            render={({ field }) => (
+              <select id="time" aria-label="시간" {...field} {...describe(field.name, "hint")}>
+                <option value="">선택</option>
+                <option value="am">오전</option>
+              </select>
+            )}
+          />
+          <span id="hint">방문 시간</span>
+          {errors.profile?.name && <span>예약자 확인</span>}
+          {errors.slot && (
+            <button type="button" onClick={() => document.getElementById("time")?.focus()}>
+              시간 수정
+            </button>
+          )}
+          <button type="button" onClick={reset}>복원</button>
+          <button type="submit">접수</button>
+        </>
+      )}
+    </Form>,
+  );
+  const name = screen.getByRole<HTMLInputElement>("textbox", { name: "예약자" });
+  const slot = screen.getByRole<HTMLSelectElement>("combobox", { name: "시간" });
+  await user.tab();
+  await user.keyboard("{Enter}");
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("이름 필요");
+  expect(alert.textContent).toContain("시간 필요");
+  expect(document.activeElement).toBe(name);
+  expect(screen.getByText("예약자 확인")).toBeTruthy();
+  await user.keyboard("봄{Enter}");
+  await waitFor(() => expect(document.activeElement).toBe(slot));
+  expect(screen.queryByText("예약자 확인")).toBeNull();
+  expect(screen.getByRole("alert").textContent).toBe("시간 필요");
+  expect(screen.getByRole("combobox", { description: "방문 시간 시간 필요" })).toBe(slot);
+  await user.tab();
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "시간 수정" }));
+  await user.keyboard(" ");
+  expect(document.activeElement).toBe(slot);
+  await user.selectOptions(slot, "am");
+  await user.click(screen.getByText("복원"));
+  expect(submit).not.toHaveBeenCalled();
+  expect(name.value).toBe("");
+  expect(slot.value).toBe("");
+  expect(slot.getAttribute("aria-describedby")).toBe("hint");
+  expect(screen.queryByText("시간 수정")).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
