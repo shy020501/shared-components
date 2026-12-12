@@ -25,7 +25,7 @@ dependencies:
 public_api:
   - name: ToastProvider
     signature: "ToastProvider(props: ToastProviderProps)"
-    description: 자식 트리마다 알림 목록과 타이머를 관리하고 언마운트 시 정리한다.
+    description: 자식 트리의 알림과 타이머를 관리하고 언마운트 시 정리한다. 포커스된 알림을 닫으면 이웃 알림 또는 목록 진입 전 요소로 복귀한다.
   - name: ToastProviderProps
     signature: "type ToastProviderProps = { children: ReactNode; className?: string; dismissLabel?: string }"
     description: 알림 목록의 클래스와 닫기 버튼 이름의 접두사(기본 알림 닫기)

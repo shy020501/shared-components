@@ -1,4 +1,7 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  createContext, createRef, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState,
+  type ReactNode, type RefObject,
+} from "react";
 import type { Tone } from "./status";
 
 export type ToastOptions = {
@@ -14,7 +17,11 @@ export type ToastProviderProps = {
   dismissLabel?: string;
 };
 
-type Toast = Required<ToastOptions> & { id: number; dismiss: () => void };
+type Toast = Required<ToastOptions> & {
+  id: number;
+  button: RefObject<HTMLButtonElement | null>;
+  dismiss: () => void;
+};
 type ToastActions = { push: (options: ToastOptions) => () => void };
 const ToastContext = createContext<ToastActions | null>(null);
 
@@ -37,7 +44,7 @@ function Notice({ toast, label }: { toast: Toast; label: string }) {
   return (
     <div className={`sc-feedback-notice sc-feedback-toast ${className}`} data-tone={tone}>
       <span>{message}</span>
-      <button type="button" className="sc-feedback-button" aria-label={`${label} ${message}`}
+      <button ref={toast.button} type="button" className="sc-feedback-button" aria-label={`${label} ${message}`}
         onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} onClick={dismiss}>
         <span aria-hidden="true">×</span>
       </button>
@@ -48,6 +55,23 @@ function Notice({ toast, label }: { toast: Toast; label: string }) {
 export function ToastProvider({ children, className = "", dismissLabel = "알림 닫기" }: ToastProviderProps) {
   const [items, setItems] = useState<Toast[]>([]);
   const next = useRef(0);
+  const entry = useRef<HTMLElement | null>(null);
+  const pendingFocus = useRef<{ id: number; fallback: HTMLElement | null } | null>(null);
+
+  useLayoutEffect(() => {
+    const move = pendingFocus.current;
+    pendingFocus.current = null;
+    if (!move) return;
+    // Use surviving IDs so a batch of dismissals cannot shift the target.
+    const neighbor = items.find(item => item.id > move.id) ?? items.at(-1);
+    const target = neighbor?.button.current ?? move.fallback;
+    if (!target?.isConnected) return;
+    const doc = target.ownerDocument;
+    if (doc.activeElement !== doc.body) return;
+    entry.current = neighbor ? move.fallback : null;
+    target.focus();
+  }, [items]);
+
   const actions = useMemo<ToastActions>(() => ({
     push({ message, tone = "info", durationMs = 5000, className = "" }) {
       if (typeof message !== "string" || !message.trim()) {
@@ -57,8 +81,15 @@ export function ToastProvider({ children, className = "", dismissLabel = "알림
         throw new RangeError("Expected durationMs between 0 and 2147483647");
       }
       const id = next.current++;
-      const dismiss = () => setItems(current => current.filter(item => item.id !== id));
-      const toast = { id, message, tone, durationMs, className, dismiss };
+      const button = createRef<HTMLButtonElement>();
+      const dismiss = () => {
+        const active = button.current;
+        if (active && active === active.ownerDocument.activeElement) {
+          pendingFocus.current = { id, fallback: entry.current };
+        }
+        setItems(current => current.filter(item => item.id !== id));
+      };
+      const toast = { id, button, message, tone, durationMs, className, dismiss };
       setItems(current => [...current, toast]);
       return dismiss;
     },
@@ -68,7 +99,15 @@ export function ToastProvider({ children, className = "", dismissLabel = "알림
     <ToastContext.Provider value={actions}>
       {children}
       <div className={`sc-feedback-stack ${className}`} aria-live="polite"
-        aria-relevant="additions" aria-atomic="false">
+        aria-relevant="additions" aria-atomic="false"
+        onFocus={({ currentTarget, relatedTarget }) => {
+          if (relatedTarget instanceof HTMLElement && !currentTarget.contains(relatedTarget)) {
+            entry.current = relatedTarget;
+          }
+        }}
+        onBlur={({ currentTarget, relatedTarget }) => {
+          if (!(relatedTarget instanceof Node) || !currentTarget.contains(relatedTarget)) entry.current = null;
+        }}>
         {items.map(toast => <Notice key={toast.id} toast={toast} label={dismissLabel} />)}
       </div>
     </ToastContext.Provider>

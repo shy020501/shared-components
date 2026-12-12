@@ -122,3 +122,67 @@ test("missing provider and invalid inputs fail before scheduling", () => {
   }
   expect(vi.getTimerCount()).toBe(0);
 });
+
+test("keyboard dismissal moves to the next notice, then previous, then back outside", async () => {
+  const user = userEvent.setup();
+  function Publish() {
+    const { push } = useToast();
+    return <button onClick={() => {
+      for (const message of ["A", "B", "C"]) push({ message, durationMs: 0 });
+    }}>발행</button>;
+  }
+  render(<ToastProvider><Publish /></ToastProvider>);
+  const trigger = screen.getByRole("button");
+  await user.click(trigger);
+  await user.tab();
+  await user.tab();
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "알림 닫기 B" }));
+  await user.keyboard("{Enter}");
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "알림 닫기 C" }));
+  await user.keyboard(" ");
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "알림 닫기 A" }));
+  await user.keyboard("{Enter}");
+  expect(document.activeElement).toBe(trigger);
+});
+
+test("programmatic dismissal preserves unrelated focus and restores the latest entry point", async () => {
+  const user = userEvent.setup();
+  let dismiss: () => void;
+  function Publish() {
+    const { push } = useToast();
+    return <button onClick={() => { dismiss = push({ message: "확인", durationMs: 0 }); }}>발행</button>;
+  }
+  render(<ToastProvider><Publish /><button>계속</button></ToastProvider>);
+  const trigger = screen.getByText("발행");
+  const other = screen.getByText("계속");
+  await user.click(trigger);
+  await user.tab();
+  act(() => dismiss());
+  expect(document.activeElement).toBe(other);
+  await user.click(trigger);
+  await user.tab();
+  await user.tab();
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "알림 닫기 확인" }));
+  act(() => dismiss());
+  expect(document.activeElement).toBe(other);
+});
+
+test("batched removals focus the next surviving notice without overriding host focus", async () => {
+  const user = userEvent.setup();
+  const dismiss: Array<() => void> = [];
+  function Publish() {
+    const { push } = useToast();
+    return <button onClick={() => {
+      for (const message of ["A", "B", "C", "D"]) dismiss.push(push({ message, durationMs: 0 }));
+    }}>발행</button>;
+  }
+  render(<ToastProvider><Publish /></ToastProvider>);
+  const trigger = screen.getByRole("button");
+  await user.click(trigger);
+  await user.tab();
+  await user.tab();
+  act(() => { dismiss[0](); dismiss[1](); });
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "알림 닫기 C" }));
+  act(() => { dismiss[2](); trigger.focus(); });
+  expect(document.activeElement).toBe(trigger);
+});

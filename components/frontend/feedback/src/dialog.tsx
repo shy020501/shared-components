@@ -24,7 +24,11 @@ export type ConfirmDialogProps = DialogProps & {
 function cycleFocus(event: KeyboardEvent<HTMLDialogElement>) {
   if (event.key !== "Tab" || event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey) return;
   const dialog = event.currentTarget;
-  const controls = Array.from(dialog.querySelectorAll<HTMLElement>("*")).filter(element =>
+  // An anchor without href can report tabIndex 0 but cannot take focus.
+  const candidates = dialog.querySelectorAll<HTMLElement>(
+    "a[href], button, input:not([type=hidden]), select, textarea, [tabindex], [contenteditable=true]",
+  );
+  const controls = Array.from(candidates).filter(element =>
     element.tabIndex >= 0 && !element.matches(":disabled") && !element.closest("[inert]") &&
     element.getClientRects().length > 0 && getComputedStyle(element).visibility === "visible"
   );

@@ -42,16 +42,34 @@ try {
   await key("Tab");
   await focused("자세히 보기");
   await key("Enter");
-  await focused("돌아가기");
+  const search = page.getByRole("searchbox", { name: "검색" });
+  const link = page.getByRole("link", { name: "검색으로 이동" });
+  async function assertFocus(target) {
+    assert(await target.evaluate(el => el === document.activeElement && document.hasFocus()));
+  }
+  await assertFocus(search);
   const modalTree = await tree();
   const dialog = modalTree.find(node => node.role.value === "dialog");
   assert.equal(dialog.name.value, "동기화 상태");
   assert.equal(property(dialog, "modal"), true);
   assert(!modalTree.some(node => node.name?.value === "요청 취소"));
-  for (const [step, name] of [["Shift+Tab", "닫기"], ["Tab", "돌아가기"], ["Tab", "닫기"]]) {
-    await key(step);
-    await focused(name);
+  await key("Shift+Tab");
+  await focused("닫기");
+  await key("Tab");
+  await assertFocus(search);
+  for (const target of [link, button("돌아가기"), button("닫기"), search]) {
+    await key("Tab");
+    await assertFocus(target);
   }
+  // Same anchor, now a real link. Tab boundaries must update while open.
+  const section = page.getByText("현재 섹션", { exact: true });
+  await section.evaluate(el => el.setAttribute("href", "#details"));
+  await key("Shift+Tab");
+  await assertFocus(section);
+  await key("Shift+Tab");
+  await focused("닫기");
+  await key("Tab");
+  await assertFocus(section);
   await key("Escape");
   await page.getByRole("dialog").waitFor({ state: "hidden" });
   await focused("자세히 보기");
@@ -78,6 +96,26 @@ try {
   await focused("알림 닫기 취소했습니다");
   await key("Enter");
   assert.equal(await page.getByText("취소했습니다").count(), 0);
+  await focused("요청 취소");
+  await key("Shift+Tab");
+  await focused("자세히 보기");
+  // Dismissing one of several notices should not lose the original return target.
+  await key("Tab");
+  for (let i = 0; i < 2; i++) {
+    await focused("요청 취소");
+    await key("Enter");
+    await key("Tab");
+    await key("Space");
+    await page.getByRole("dialog").waitFor({ state: "hidden" });
+  }
+  const notices = button("알림 닫기 취소했습니다");
+  assert.equal(await notices.count(), 2);
+  await key("Tab");
+  await assertFocus(notices.first());
+  await key("Enter");
+  await focused("알림 닫기 취소했습니다");
+  await key("Enter");
+  await focused("요청 취소");
   assert.deepEqual(errors, []);
   console.log(browser.version(), "keyboard, accessibility tree, theme and reduced motion passed");
 } finally {

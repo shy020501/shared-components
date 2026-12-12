@@ -1,4 +1,3 @@
-/// <reference path="./assets.d.ts" />
 import "./feedback.css";
 
 export { Alert, EmptyState, Loading, type AlertProps, type EmptyStateProps, type LoadingProps, type Tone } from "./status";

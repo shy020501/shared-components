@@ -23,6 +23,9 @@ function FeedbackExample() {
       <button type="button" id="ask" onClick={() => setPanel("confirm")}>요청 취소</button>
       <Modal open={panel === "details"} title="동기화 상태" onClose={close}>
         <button type="button" disabled>연결 대기</button>
+        <a>현재 섹션</a>
+        <label>검색<input id="sync-search" type="search" /></label>
+        <a href="#sync-search">검색으로 이동</a>
         <button type="button" onClick={close}>돌아가기</button>
       </Modal>
       <ConfirmDialog open={panel === "confirm"} title="요청을 취소할까요?"
@@ -50,7 +53,7 @@ export async function verify() {
   if (!container.textContent?.includes("동기화 대기 중 (1)")) throw Error("retry");
   click("#details");
   const dialog = container.querySelector("dialog")!;
-  if (!dialog.matches(":modal") || document.activeElement?.textContent !== "돌아가기" ||
+  if (!dialog.matches(":modal") || !dialog.querySelector("input:focus") ||
       getComputedStyle(dialog).padding === "0px") throw Error("modal");
   click("dialog .sc-feedback-button");
   if (dialog.isConnected || !container.querySelector("#details:focus")) throw Error("close");

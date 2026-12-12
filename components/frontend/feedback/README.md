@@ -83,9 +83,13 @@ export function App() {
 | Loading | label 기본값 ‘불러오는 중’을 status로 표시한다. 장식용 회전 표시는 동작 줄이기 설정을 따른다. |
 | EmptyState | title을 status로 안내하고 action 슬롯에 선택적으로 호스트의 버튼이나 링크를 표시한다. |
 
-알림별 타이머는 표시 후 독립적으로 시작한다. 닫기 버튼에 포커스가 있으면 멈추고 벗어나면 전체 시간으로 다시 시작한다. 직접 닫거나 Provider가 사라지면 타이머를 정리한다. 수량 제한이나 영속 저장은 없다. 호스트가 발행 빈도를 조정하고 중요한 알림은 별도로 보존한다. 모달이 열린 동안 배경의 알림은 비활성 상태이므로 필요한 안내는 모달 안에 둔다.
+알림별 타이머는 표시 후 독립적으로 시작한다. 닫기 버튼에 포커스가 있으면 멈추고 벗어나면 전체 시간으로 다시 시작한다. 직접 닫거나 Provider가 사라지면 타이머를 정리한다.
 
-두 대화상자는 호스트가 open을 제어한다. 콜백에서 false로 바꾸면 닫히고 내용이 언마운트된다. 콜백의 예외와 비동기 작업은 호스트가 처리한다. 바깥 클릭은 닫기 동작이 아니다. 브라우저가 첫 포커스 대상을 정하므로 확인 설명에는 조작 요소를 넣지 않아야 취소에 먼저 진입한다. Tab과 Shift+Tab은 양 끝에서 순환한다. 닫을 때 기존 포커스가 여전히 연결되고 포커스 가능하면 복귀한다. 호출 요소가 제거됐다면 호스트가 대상을 정한다.
+포커스된 알림을 닫기 버튼이나 반환된 종료 함수로 제거하면 같은 위치의 다음 알림으로 이동한다. 맨 끝이면 이전 알림으로, 목록이 비면 진입 직전의 요소가 여전히 연결되고 포커스 가능할 때 그 요소로 돌아간다. 다른 곳에 있는 포커스는 옮기지 않는다.
+
+수량 제한이나 영속 저장은 없다. 호스트가 발행 빈도를 조정하고 중요한 알림은 별도로 보존한다. 모달이 열린 동안 배경의 알림은 비활성 상태이므로 필요한 안내는 모달 안에 둔다.
+
+두 대화상자는 호스트가 open을 제어한다. 콜백에서 false로 바꾸면 닫히고 내용이 언마운트된다. 콜백의 예외와 비동기 작업은 호스트가 처리한다. 바깥 클릭은 닫기 동작이 아니다. 브라우저가 첫 포커스 대상을 정하므로 확인 설명에는 조작 요소를 넣지 않아야 취소에 먼저 진입한다. Tab과 Shift+Tab은 양 끝에서 순환한다. href와 명시적인 tabIndex가 모두 없는 a 요소는 건너뛴다. 닫을 때 기존 포커스가 여전히 연결되고 포커스 가능하면 복귀한다. 호출 요소가 제거됐다면 호스트가 대상을 정한다.
 
 한 번에 하나의 대화상자를 사용한다. 일반 DOM 순서의 버튼, 링크, 텍스트 입력을 기준으로 하며 양수 tabIndex, Shadow DOM, iframe, 복합 포커스 위젯과 중첩 모달은 지원 범위 밖이다. dialog.close() 직접 호출과 method="dialog" 폼은 호스트의 open 상태와 어긋날 수 있어 사용하지 않는다. 제목과 버튼에는 의미 있는 문구를 지정한다. 문자열은 React 텍스트로 처리한다. children과 action의 JSX, 링크와 콜백은 신뢰할 수 있는 호스트가 제공하고 비밀이나 민감한 값을 넣지 않는다.
 
@@ -113,6 +117,17 @@ export function App() {
 python scripts/validate_registry.py --component feedback
 python scripts/verify_components.py --component feedback
 python scripts/verify_portability.py --component feedback
+```
+
+[CSS 타입 회귀 시험](tests/host-css.ts)은 위 두 방식에서 각각 실행한다. 전역 CSS 선언이 없는 새 호스트를 사용한다. [파일별 선언](src/feedback.css.d.ts)은 feedback.css에만 적용되므로 존재하지 않는 호스트 CSS는 여전히 타입 오류가 된다. 오류가 가려지면 사용하지 않은 `@ts-expect-error` 때문에 시험이 실패한다.
+
+```sh
+cp tests/host-css.ts "$host/"
+(
+  cd "$host" || exit 1
+  echo '{"extends":"./check.json","compilerOptions":{"noUncheckedSideEffectImports":true},"include":["host-css.ts"]}' > host-css.json
+  ./node_modules/.bin/tsc -p host-css.json
+)
 ```
 
 추가로 위에서 만든 호스트에서 [브라우저 시험](tests/browser.mjs)을 실행한다. Component 디렉터리에서 시작하고 CHROMIUM_PATH는 설치한 Chrome이나 Chromium 실행 파일로 지정한다. 실제 키 입력, 포커스 순환과 복귀, 접근성 트리, 테마와 동작 줄이기를 검증한다. 화면 낭독기의 실제 음성 출력은 시험하지 않았다.
