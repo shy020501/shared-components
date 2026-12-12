@@ -2,23 +2,25 @@
 
 ## task_manager 0.1.0 · 2026-12-12
 
-- 출처는 `shy020501/shared-components`의 `components/services/task_manager`다. 배포 기준 커밋은 `ba69677f47b73d9654a2a85595f94104991adbcc`다. Git에 보존한 로컬 기준본이며 패키지 서버에 발행하지 않았다.
+- 출처는 `shy020501/shared-components`의 `components/services/task_manager`다. 배포 기준 커밋은 `adae9ed4b4f44bd8fc2b731a5345d9cf98df8fc3`다. Git에 보존한 로컬 기준본이며 패키지 서버에 발행하지 않았다.
 - 최초 버전은 Python 3.10 이상에서 표준 라이브러리만 사용한다. 다른 Component 의존성은 없다. [공개 계약](README.md#공개-인터페이스)은 필수 동시 실행 상한을 받는 `LocalTaskManager`와 진행률 0에서 시작하는 `Snapshot`이다. 조회, 취소 요청, 새 ID 재시도 및 비동기 종료를 지원한다. 작업 실패 코드는 `task_failed`다.
-- 기준 wheel은 `shared_components_task_manager-0.1.0-py3-none-any.whl`이다. SHA-256은 `8209ad949c5cb2448812b85f9becfb3cffb9313ae6d3dd4e2f8031d9f17d6604`다. Ubuntu 22.04 x86-64, CPython 3.10.12, build 1.6.1, Hatchling 1.33.0과 기준 커밋의 루트 `requirements-dev.txt` 제약을 사용했다.
-- 소스 복사 대상은 `src/shared_task_manager`의 `__init__.py`와 `py.typed`다. 해당 디렉터리의 Git tree ID는 `b71024d8d253ab27aa4d507f60f16aa0dd2f79e4`다.
+- 기준 wheel은 `shared_components_task_manager-0.1.0-py3-none-any.whl`이다. SHA-256은 `601878ef529243c28eb081d80a549426349d1dabd995c969ac332bbaa3e3842c`다. Ubuntu 22.04 x86-64, CPython 3.10.12, build 1.6.1, Hatchling 1.33.0과 기준 커밋의 루트 `requirements-dev.txt` 제약을 사용했다.
+- 소스 복사 대상은 `src/shared_task_manager`의 `__init__.py`와 `py.typed`다. 해당 디렉터리의 Git tree ID는 `a38d0789d5632d374e65d3c44f0f9cc66457031b`다.
+
+최초 배포 전 검토에서 예외 그룹으로 종료된 작업의 실패 처리와 자기 취소 직후 반환한 작업의 상태를 바로잡았다. 실제 asyncio 작업의 종료 결과를 기준으로 예외를 회수하고, 취소를 처리한 뒤 정상 반환한 경우에는 성공을 유지한다. 위 커밋과 체크섬은 수정된 wheel에 적용한다. 소스 배포본(sdist)은 이 이력이 반영된 커밋에서 만들어야 README와 함께 최신 이력이 포함된다.
 
 ### 검증 범위
 
-Ubuntu x86-64의 CPython 3.10.12에서 개별 테스트 23개와 독립 예제를 확인했다. 원본과 네트워크를 가린 호스트에서 wheel과 소스 복사 예제를 각각 실행했다. Linux amd64 소비자 컨테이너에서는 CPython 3.13.18, UID/GID 10001, 읽기 전용 루트, 네트워크 차단 조건으로 wheel 설치본과 즉시 실행 팩토리(`asyncio.eager_task_factory`)를 확인했다. 호스트 전용 볼륨으로 ID 하나만 전달한 뒤 같은 컨테이너를 재시작해 [이전 ID 조회](tests/restart_probe.py)가 `KeyError`로 끝나는지 확인했다. 다른 OS·CPU 및 모든 Python 버전 조합은 검증하지 않았다.
+Ubuntu x86-64의 CPython 3.10.12에서 개별 테스트 27개와 독립 예제를 확인했다. 원본과 네트워크를 가린 호스트에서 wheel과 소스 복사 예제를 각각 실행했다. Linux amd64 소비자 컨테이너에서는 CPython 3.13.18, UID/GID 10001, 읽기 전용 루트, 네트워크 차단 조건으로 wheel 설치본에서 혼합 예외 그룹을 포함한 테스트 29개를 통과했다. 즉시 실행 팩토리(`asyncio.eager_task_factory`)에서 예외 그룹, 자기 취소 후 즉시 반환, 취소 처리 후 정상 반환을 각각 25회 확인했다. 호스트 전용 볼륨으로 ID 하나만 전달한 뒤 같은 컨테이너를 재시작해 [이전 ID 조회](tests/restart_probe.py)가 `KeyError`로 끝나는지 확인했다. 다른 OS·CPU 및 모든 Python 버전 조합은 검증하지 않았다.
 
 ### 복원과 롤백
 
 저장소 루트에서 다음 명령으로 원래 브랜치를 유지하면서 지정한 버전을 재빌드한다. 해시가 다르면 설치를 중단하고 기준 커밋과 도구 환경을 확인한다.
 
 ```sh
-rev=ba69677f47b73d9654a2a85595f94104991adbcc
+rev=adae9ed4b4f44bd8fc2b731a5345d9cf98df8fc3
 path=components/services/task_manager
-test "$(git rev-parse "$rev:$path/src/shared_task_manager")" = b71024d8d253ab27aa4d507f60f16aa0dd2f79e4 || exit 1
+test "$(git rev-parse "$rev:$path/src/shared_task_manager")" = a38d0789d5632d374e65d3c44f0f9cc66457031b || exit 1
 restore=$(mktemp -d)
 mkdir "$restore/source"
 git archive "$rev:$path" | tar -xf - -C "$restore/source"
@@ -30,7 +32,7 @@ git show "$rev:requirements-dev.txt" > "$restore/constraints.txt"
   builder/bin/python -m pip install -c constraints.txt build hatchling
   builder/bin/python -m build --wheel --no-isolation --outdir . source
   wheel=shared_components_task_manager-0.1.0-py3-none-any.whl
-  printf '%s  %s\n' 8209ad949c5cb2448812b85f9becfb3cffb9313ae6d3dd4e2f8031d9f17d6604 "$wheel" | sha256sum -c -
+  printf '%s  %s\n' 601878ef529243c28eb081d80a549426349d1dabd995c969ac332bbaa3e3842c "$wheel" | sha256sum -c -
   python3.10 -m venv host
   host/bin/python -m pip install --no-index "$wheel"
   host/bin/python -m pip check
