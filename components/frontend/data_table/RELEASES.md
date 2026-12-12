@@ -2,17 +2,19 @@
 
 ## data_table 0.1.0 · 2026-12-12
 
-최초 배포 기준은 `shy020501/shared-components`의 `8827ba4ce95d5b78ea85c474a5a92d2e9cd00174`, 경로는 `components/frontend/data_table`이다. 로컬 기준본이며 외부 레지스트리에 발행하지 않았다.
+최초 배포 기준은 `shy020501/shared-components`의 `f983065ce77c711dacd487e11516675d1aac0d79`, 경로는 `components/frontend/data_table`이다. 로컬 기준본이며 외부 레지스트리에 발행하지 않았다.
 
 | 대상 | 식별 정보 |
 | --- | --- |
-| 기본 소스 복사 | `src/` 전체, Git tree ID `2ab66c19137b204e87fddaa24020f063b628c416` |
+| 기본 소스 복사 | `src/` 전체, Git tree ID `3a167d533f9f7db7b7f1edb0e416973b1c5592f1` |
 | npm 패키지 | `@shared-components/data-table`, 파일 `shared-components-data-table-0.1.0.tgz` |
-| SHA-256 | `6a36bf4d4ca6f103dbaea4c0d147ec261ba010714d3a8de4e58f793e2119a1b7` |
+| SHA-256 | `9b5612c4b98fafb0da0fe95edcc5b123dbd1ac9ca5532058c944cec1275ec9e5` |
 | 빌드 | Ubuntu 22.04 x86-64, Node.js 24.23.0, npm 11.21.3, 기준 커밋의 package.json과 package-lock.json v3 |
 | 검증 | Python 3.13.18, React와 React DOM 19.3.1, TypeScript 6.0.3, Chrome 158.0.8127.107. 별도 Linux amd64 소비자 이미지에서는 Node.js 24.24.0과 npm 11.21.3으로 번들링하고 UID/GID 10001로 정적 파일을 제공했다. |
 
 [공개 계약](README.md#공개-계약)은 `DataTable<T>`, `DataTableProps<T>`, `DataTableColumn<T>`, `DataTableValue`다. 기본 10행, 검색어와 필터 없음, 입력 순서로 시작한다. 페이지 크기 위반은 RangeError, 열·ID·숫자 값 위반은 TypeError이며 콜백 예외는 전파한다. React Web 전용으로 Node.js 24 이상, 호스트의 React와 React DOM 각각 `^19.0.0`이 필요하다. 다른 Component 의존성과 이전 버전에서의 이행 단계는 없다.
+
+배포 전 검토에서 CSS 선언 범위를 표의 스타일 파일로 한정하고 검색과 기본 필터의 유니코드 대소문자 처리를 보완했다. 검토 전 임시 빌드는 배포하지 않았다. 기존 소스 사본을 시험 중이라면 이전 `assets.d.ts`가 남지 않도록 새 디렉터리에 전체 `src`를 다시 복사한다.
 
 ### 복원과 롤백
 
@@ -20,9 +22,9 @@ Git에 보관한 기준 소스에서 다음과 같이 복원한다. 저장소 �
 
 ```sh
 set -e
-revision=8827ba4ce95d5b78ea85c474a5a92d2e9cd00174
+revision=f983065ce77c711dacd487e11516675d1aac0d79
 component=components/frontend/data_table
-test "$(git rev-parse "$revision:$component/src")" = 2ab66c19137b204e87fddaa24020f063b628c416
+test "$(git rev-parse "$revision:$component/src")" = 3a167d533f9f7db7b7f1edb0e416973b1c5592f1
 restore=$(mktemp -d)
 mkdir "$restore/source"
 git archive "$revision:$component" | tar -xf - -C "$restore/source"
@@ -30,7 +32,7 @@ git archive "$revision:$component" | tar -xf - -C "$restore/source"
   cd "$restore/source"
   npm pack --offline --ignore-scripts --pack-destination "$restore"
   cd "$restore"
-  printf '%s  %s\n' 6a36bf4d4ca6f103dbaea4c0d147ec261ba010714d3a8de4e58f793e2119a1b7 \
+  printf '%s  %s\n' 9b5612c4b98fafb0da0fe95edcc5b123dbd1ac9ca5532058c944cec1275ec9e5 \
     shared-components-data-table-0.1.0.tgz | sha256sum -c -
   tar -tzf shared-components-data-table-0.1.0.tgz
 )
