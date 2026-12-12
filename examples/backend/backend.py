@@ -46,15 +46,24 @@ def fingerprint(path: Path):
     return size, digest.hexdigest()
 
 
+async def drain(operation):
+    """Delay even repeated caller cancellation until the operation has settled."""
+    worker = asyncio.create_task(operation)
+    cancelled = None
+    while not worker.done():
+        try:
+            # wait() leaves the child alone when the waiter is cancelled.
+            await asyncio.wait({worker})
+        except asyncio.CancelledError as exc:
+            cancelled = exc
+    result = worker.result()
+    if cancelled is not None:
+        raise cancelled
+    return result
+
+
 async def file_io(function, *args):
-    # The manager sends one cancellation. Drain the worker before releasing
-    # ownership of the source or compensating a possibly published write.
-    worker = asyncio.create_task(asyncio.to_thread(function, *args))
-    try:
-        return await asyncio.shield(worker)
-    except asyncio.CancelledError:
-        await asyncio.gather(worker, return_exceptions=True)
-        raise
+    return await drain(asyncio.to_thread(function, *args))
 
 
 class Backend:
@@ -228,7 +237,9 @@ async def open_backend(db, root, backend_type=Backend):
         try:
             yield backend
         finally:
-            await backend.tasks.close()
-            shutil.rmtree(backend.scratch)
+            try:
+                await drain(backend.tasks.close())
+            finally:
+                shutil.rmtree(backend.scratch)
     finally:
         os.close(fd)

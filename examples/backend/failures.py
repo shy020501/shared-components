@@ -6,6 +6,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from backend import Backend, open_backend
+from boundaries import cancelled_shutdown, encoding, error_boundary
 from checks import audit, check_result, client, put, wait
 from sqlalchemy import text
 
@@ -152,3 +153,10 @@ async def failures(db, root, expected):
         assert not backend.store.exists(row.object_key)
         assert (await backend.lookup("delete")).state == "failed"
         await retry("delete")
+        await encoding(backend, http)
+        expected.add("encoded")
+        await error_boundary(backend)
+        expected.add("upload")
+        await audit(backend, expected)
+
+    await cancelled_shutdown(db, root, expected)

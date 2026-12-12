@@ -13,6 +13,6 @@ FROM base
 COPY --from=install /tmp/env /tmp/env
 COPY --chown=10001:10001 empty /volume
 WORKDIR /app
-COPY runtime.lock api.py backend.py checks.py failures.py postgres.py exercise.py ./
+COPY runtime.lock api.py backend.py boundaries.py checks.py failures.py postgres.py exercise.py ./
 USER 10001:10001
 ENTRYPOINT ["/tmp/env/bin/python", "-B", "-u", "exercise.py"]

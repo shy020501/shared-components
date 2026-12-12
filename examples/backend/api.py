@@ -1,17 +1,37 @@
 """Private HTTP API for one trusted caller. No user-supplied filesystem paths."""
 
 import hashlib
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 from aiohttp import web
-from backend import CHUNK, Backend, file_io
+from backend import CHUNK, Backend, drain, file_io
+
+
+@web.middleware
+async def errors(request, handler):
+    try:
+        return await handler(request)
+    except web.HTTPException:
+        raise
+    except Exception:
+        # Never hand driver diagnostics or local paths to aiohttp's debug page.
+        logging.getLogger(__name__).error("backend request failed")
+        stream = request.get("download")
+        if stream is None:
+            return web.Response(status=500, text="internal error")
+        if request.transport is not None:
+            request.transport.abort()
+        return stream
 
 
 @asynccontextmanager
 async def serve(backend: Backend):
     async def upload(request):
+        if "Content-Encoding" in request.headers:
+            raise web.HTTPUnsupportedMediaType()
         digest = hashlib.sha256()
         size = 0
         output = NamedTemporaryFile(dir=backend.scratch, delete=False)
@@ -47,6 +67,7 @@ async def serve(backend: Backend):
             await file_io(backend.store.download_to, row.object_key, copy)
             response = web.StreamResponse(headers={"X-SHA256": row.digest})
             response.content_length = row.size_bytes
+            request["download"] = response
             await response.prepare(request)
             with copy.open("rb") as stream:
                 while chunk := await file_io(stream.read, CHUNK):
@@ -54,16 +75,16 @@ async def serve(backend: Backend):
             await response.write_eof()
             return response
 
-    app = web.Application()
+    app = web.Application(middlewares=[errors])
     path = "/results/{request:[A-Za-z0-9_-]{1,64}}"
     app.router.add_put(path, upload)
     app.router.add_get(path, download, allow_head=False)
     app.router.add_get("/tasks/{task}", inspect_task, allow_head=False)
     app.router.add_delete("/tasks/{task}", inspect_task)
-    runner = web.AppRunner(app, access_log=None)
+    runner = web.AppRunner(app, access_log=None, auto_decompress=False)
     await runner.setup()
     try:
         await web.TCPSite(runner, "127.0.0.1", 0).start()
         yield f"http://127.0.0.1:{runner.addresses[0][1]}"
     finally:
-        await runner.cleanup()
+        await drain(runner.cleanup())

@@ -19,6 +19,7 @@ def prepare(context):
     for name in (
         "api.py",
         "backend.py",
+        "boundaries.py",
         "checks.py",
         "failures.py",
         "exercise.py",
