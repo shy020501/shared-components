@@ -1,19 +1,20 @@
 """Run in a fresh interpreter so real SIGINT never reaches the test runner."""
 
+import errno
+import inspect
 import os
+import resource
 import signal
 import sys
 import threading
-import time
 from contextlib import suppress
 from pathlib import Path
 
 from shared_storage import LocalStorage
-from shared_storage._startup import NativeOwner
+from shared_storage._operation import Operation, _Descriptor, _Temporary, run
 
 
 def open_handles():
-    # The subprocess starts with only stdin, stdout and stderr.
     handles = set()
     for fd in range(3, 128):
         with suppress(OSError):
@@ -23,8 +24,7 @@ def open_handles():
 
 
 def probe(folder: Path, operation: str, point: str, stage: str, idle: bool):
-    volume = folder / "volume"
-    store = LocalStorage(volume)
+    store = LocalStorage(folder / "volume")
     store.put("key", b"old")
     store.put("input", b"new")
     source, target = folder / "input", folder / "output"
@@ -39,65 +39,89 @@ def probe(folder: Path, operation: str, point: str, stage: str, idle: bool):
     before = open_handles()
     threads = set(threading.enumerate())
     armed = None
-    sent = False
+    target_descriptor = None
     opened = 0
+    interrupts = 0
+    standby = os.open(os.devnull, os.O_RDONLY) if point == "close_reuse" else None
+    reused = None
+    lines, first = inspect.getsourcelines(run)
+    cleanup_line = first + next(
+        index for index, line in enumerate(lines) if "operation.clean()" in line
+    )
 
     def interrupt():
-        nonlocal sent
-        sent = True
-        os.kill(os.getpid(), signal.SIGINT)
-        # Allow delivery on a different, unmasked thread.
-        time.sleep(0.02)
+        nonlocal interrupts
+        interrupts += 1
+        signal.raise_signal(signal.SIGINT)
 
     def profile(frame, event, func):
-        nonlocal armed, opened
-        if sent:
+        nonlocal armed, opened, target_descriptor, reused
+        if interrupts:
             return
-        if point == "close" and event == "c_call" and func is os.close:
-            if frame.f_code.co_name == stage:
-                interrupt()
-        if point == "publish" and event == "c_call" and func is os.replace:
+        code = frame.f_code
+        name = getattr(func, "__name__", None)
+        bound = getattr(func, "__self__", None)
+        if code is Operation.open.__code__ and point == "entry" and event == "call":
             interrupt()
-        if point == "delete" and event == "c_call" and func is os.unlink:
-            interrupt()
-        if point == "exclusive" and event == "c_call" and func is os.link:
-            interrupt()
-        if point == "published" and event == "c_return" and func is os.replace:
-            interrupt()
-        if point == "unlink" and event == "c_call" and func is os.unlink:
-            interrupt()
-        if point == "handoff" and event == "call" and frame.f_code.co_name == "commit":
-            interrupt()
-        if (
-            point in ("before", "after")
-            and event == "c_return"
-            and func is os.open
-            and frame.f_code.co_name == stage
-        ):
-            opened += 1
-            if opened == (2 if stage == "_directory" else 1):
-                if point == "before":
-                    # C returned a live descriptor, STORE_FAST has not executed yet.
+        if code is _Descriptor.open.__code__:
+            caller = frame.f_back.f_back
+            descriptor = frame.f_locals["self"]
+            if (
+                caller.f_code.co_name == stage
+                and bound is descriptor.acquired
+                and event == "c_return"
+            ):
+                opened += 1
+                wanted = 2 if stage == "_directory" and point in {"before", "after"} else 1
+                if opened == wanted:
+                    target_descriptor = descriptor
+                    if point in {"before", "repeat_boundary", "repeat_clean", "repeat_unlink"}:
+                        interrupt()
+                    if point == "after":
+                        armed = caller
+        if code is _Descriptor.close.__code__ and point in {"close", "close_reuse"}:
+            descriptor = frame.f_locals["self"]
+            if descriptor is target_descriptor and bound is descriptor.closed:
+                expected = "c_call" if point == "close" else "c_return"
+                if event == expected:
+                    if point == "close_reuse":
+                        reused = descriptor.number
+                        os.dup2(standby, reused)
                     interrupt()
-                else:
-                    armed = frame
+        if code is _Temporary.unlink.__code__ and point == "unlink" and event == "call":
+            interrupt()
+        if point == "handoff" and func is os.fsync and event == "c_return":
+            interrupt()
+        if code is _Temporary.replace.__code__ and bound is frame.f_locals["self"].removed:
+            if point == "publish" and event == "c_call":
+                interrupt()
+            if point == "published" and event == "c_return":
+                interrupt()
+        if point == "exclusive" and func is os.link and event == "c_call":
+            interrupt()
+        if point == "delete" and func is os.unlink and event == "c_call":
+            interrupt()
+        if point == "copy" and name == "write" and func is os.write and event == "c_return":
+            interrupt()
 
     def trace(frame, event, arg):
-        if event == "line" and frame is armed and not sent:
+        if frame is armed and event == "line" and not interrupts:
             interrupt()
+        if (
+            point == "repeat_boundary"
+            and interrupts == 1
+            and event == "line"
+            and frame.f_code is run.__code__
+            and frame.f_lineno == cleanup_line
+        ):
+            interrupt()
+        if interrupts == 1 and event == "call":
+            if point == "repeat_clean" and frame.f_code is Operation.clean.__code__:
+                interrupt()
+            if point == "repeat_unlink" and frame.f_code is _Temporary.unlink.__code__:
+                interrupt()
         return trace
 
-    threading.settrace(trace)
-    threading.setprofile(profile)
-    original_start = NativeOwner.start
-
-    def interrupted_start(worker):
-        # The OS thread exists, but the caller has not authorized any work.
-        original_start(worker)
-        interrupt()
-
-    if point == "startup":
-        NativeOwner.start = interrupted_start
     sys.settrace(trace)
     sys.setprofile(profile)
     try:
@@ -113,26 +137,25 @@ def probe(folder: Path, operation: str, point: str, stage: str, idle: bool):
         else:
             store.download_to("input", target, overwrite=True)
     except KeyboardInterrupt:
-        assert sent
+        assert interrupts == (2 if point.startswith("repeat_") else 1)
     else:
         raise AssertionError("did not receive SIGINT")
     finally:
-        NativeOwner.start = original_start
         sys.setprofile(None)
         sys.settrace(None)
-        threading.setprofile(None)
-        threading.settrace(None)
         after = set(threading.enumerate())
         stop.set()
         if idle:
             sleeper.join()
+        if standby is not None:
+            assert reused in open_handles()
+            os.close(reused)
+            os.close(standby)
     assert threads == after
-
     assert signal.getsignal(signal.SIGINT) is handler
     assert signal.pthread_sigmask(signal.SIG_SETMASK, mask) == mask | {signal.SIGUSR1}
-    remaining = list(folder.rglob(".shared-storage-*"))
-    leaked = open_handles() - before
-    assert not remaining and not leaked, (remaining, leaked)
+    assert not list(folder.rglob(".shared-storage-*"))
+    assert open_handles() == before
     assert source.read_bytes() == store.get("input") == b"new"
     committed = point == "published" or (stage == "_reader" and point == "close")
     assert store.get("key") == (b"new" if committed else b"old")
@@ -145,5 +168,73 @@ def probe(folder: Path, operation: str, point: str, stage: str, idle: bool):
     assert store.get("key") == b"retry"
 
 
+def exhausted_descriptors(folder: Path) -> None:
+    store = LocalStorage(folder)
+    store.put("key", b"old")
+    before = open_handles()
+    _, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    resource.setrlimit(resource.RLIMIT_NOFILE, (min(64, hard) if hard >= 0 else 64, hard))
+    filler = []
+    open_fd = os.open
+
+    def fill_before_temporary_create(event, args):
+        if event != "open" or not str(args[0]).startswith(".shared-storage-"):
+            return
+        while True:
+            try:
+                filler.append(open_fd(os.devnull, os.O_RDONLY))
+            except OSError as exc:
+                assert exc.errno == errno.EMFILE
+                return
+
+    sys.addaudithook(fill_before_temporary_create)
+    try:
+        store.put("key", b"new", overwrite=True)
+    except OSError as exc:
+        assert exc.errno == errno.EMFILE and filler
+    else:
+        raise AssertionError("open should have exceeded the FD limit")
+    finally:
+        for fd in filler:
+            os.close(fd)
+    assert before == open_handles()
+    assert store.get("key") == b"old"
+    assert not list(folder.glob(".shared-storage-*"))
+
+
+def denied_open(folder: Path) -> None:
+    store = LocalStorage(folder)
+    store.put("key", b"old")
+    before = open_handles()
+    denied = PermissionError("host rejected temporary file acquisition")
+    touched = []
+
+    def audit(event, args):
+        if event.startswith("_thread.start") or event in {
+            "sys._current_exceptions",
+            "sys._current_frames",
+        }:
+            raise AssertionError("storage attempted thread management")
+        if event == "open" and str(args[0]).startswith(".shared-storage-"):
+            touched.append(event)
+            raise denied
+
+    sys.addaudithook(audit)
+    try:
+        store.put("key", b"new", overwrite=True)
+    except PermissionError as exc:
+        assert exc is denied and touched == ["open"]
+    else:
+        raise AssertionError("host rejection was ignored")
+    assert before == open_handles()
+    assert store.get("key") == b"old"
+    assert not list(folder.glob(".shared-storage-*"))
+
+
 if __name__ == "__main__":
-    probe(Path(sys.argv[1]), *sys.argv[2:5], idle=sys.argv[5] == "idle")
+    if sys.argv[2] == "emfile":
+        exhausted_descriptors(Path(sys.argv[1]))
+    elif sys.argv[2] == "audit":
+        denied_open(Path(sys.argv[1]))
+    else:
+        probe(Path(sys.argv[1]), *sys.argv[2:5], idle=sys.argv[5] == "idle")

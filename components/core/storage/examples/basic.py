@@ -16,6 +16,7 @@ def round_trip(storage: Storage, folder: Path) -> None:
     assert storage.exists("status") and storage.get("status") == b"downloaded"
     print(f"stored {storage.stat('reports/latest').size_bytes} bytes")
     assert storage.delete("status")
+    assert not storage.exists("status")
 
 
 with TemporaryDirectory() as tmp:

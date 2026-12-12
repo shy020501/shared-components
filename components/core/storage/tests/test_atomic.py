@@ -1,3 +1,4 @@
+import contextlib
 import errno
 import os
 import secrets
@@ -200,7 +201,7 @@ def test_sigint_at_descriptor_boundaries(tmp_path, operation, point, stage, host
 
 
 @pytest.mark.parametrize(
-    "point", ["startup", "handoff", "publish", "published", "exclusive", "unlink", "delete"]
+    "point", ["entry", "handoff", "publish", "published", "exclusive", "unlink", "delete"]
 )
 def test_sigint_at_publication(tmp_path, point):
     operation = "delete" if point == "delete" else "put"
@@ -236,6 +237,70 @@ def test_existing_temporary_name_is_never_removed(tmp_path, monkeypatch):
     assert collision.read_bytes() == b"in use" and not store.exists("new")
 
 
+def test_replace_releases_ownership_of_the_temporary_name(tmp_path, monkeypatch):
+    store = LocalStorage(tmp_path)
+    store.put("key", b"old")
+    token = "a" * 32
+    replacement = tmp_path / f".shared-storage-{token}.tmp"
+    replace = os.replace
+
+    def reuse_name(source, destination, **kwargs):
+        replace(source, destination, **kwargs)
+        replacement.write_bytes(b"another writer")
+
+    monkeypatch.setattr(secrets, "token_hex", lambda _: token)
+    monkeypatch.setattr(os, "replace", reuse_name)
+    store.put("key", b"new", overwrite=True)
+    assert store.get("key") == b"new"
+    assert replacement.read_bytes() == b"another writer"
+
+
+@pytest.mark.parametrize("failure", [errno.EIO, errno.EINTR])
+def test_close_error_does_not_close_a_reused_descriptor(tmp_path, monkeypatch, failure):
+    store = LocalStorage(tmp_path)
+    store.put("key", b"old")
+    open_fd, close_fd = os.open, os.close
+    other = tmp_path / "consumer-file"
+    standby = open_fd(other, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
+    created = None
+    reused = None
+    delayed_error = OSError(failure, "error reported after releasing the file descriptor")
+
+    def identify(path, flags, *args, **kwargs):
+        nonlocal created
+        fd = open_fd(path, flags, *args, **kwargs)
+        if str(path).startswith(".shared-storage-"):
+            created = fd
+        return fd
+
+    def fail_after_close(fd):
+        nonlocal reused
+        close_fd(fd)
+        if fd == created and reused is None:
+            reused = os.dup2(standby, fd)
+            raise delayed_error
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(os, "open", identify)
+            patch.setattr(os, "close", fail_after_close)
+            with pytest.raises(OSError) as caught:
+                store.put("key", b"new", overwrite=True)
+
+        assert caught.value is delayed_error
+        assert reused == created and reused is not None
+        os.write(reused, b"still open")
+        os.lseek(reused, 0, os.SEEK_SET)
+        assert os.read(reused, 10) == b"still open"
+        assert store.get("key") == b"old"
+        assert not list(tmp_path.glob(".shared-storage-*"))
+    finally:
+        if reused is not None:
+            with contextlib.suppress(OSError):
+                close_fd(reused)
+        close_fd(standby)
+
+
 def test_preserve_already_blocked_sigint(tmp_path):
     import signal
 
@@ -265,68 +330,23 @@ def test_does_not_change_signal_configuration(tmp_path, monkeypatch):
     assert store.delete("key")
 
 
-def test_thread_creation_failure(tmp_path, monkeypatch):
-    from shared_storage import _startup
-
-    store = LocalStorage(tmp_path)
-
-    def fail():
-        raise RuntimeError("no thread available")
-
-    with monkeypatch.context() as patch:
-        patch.setattr(_startup, "_launch_args", lambda entry: (fail, ()))
-        with pytest.raises(RuntimeError, match="no thread available"):
-            store.put("key", b"data")
-    assert not list(tmp_path.iterdir())
+@pytest.mark.parametrize("host", ["single", "idle"])
+@pytest.mark.parametrize("operation", ["put", "put_file", "download_to"])
+@pytest.mark.parametrize(
+    "point", ["repeat_boundary", "repeat_clean", "repeat_unlink", "close_reuse", "copy"]
+)
+def test_real_signals_during_cleanup_and_transfer(tmp_path, operation, point, host):
+    run_probe(tmp_path, operation, point, "_publish", host)
 
 
-def test_owner_failure_revokes_pending_publication(tmp_path, monkeypatch):
-    from shared_storage._operation import Operation
-
-    store = LocalStorage(tmp_path)
-    store.put("key", b"old")
-    commit, publish = Operation.commit, Operation.publish
-    revoked = Event()
-    denied = PermissionError("publication wait denied")
-
-    def fail_wait():
-        raise denied
-
-    def commit_then_fail(operation, action):
-        operation.release.wait = fail_wait
-        try:
-            commit(operation, action)
-        finally:
-            revoked.set()
-
-    def publish_after_revoke(operation, action):
-        assert revoked.wait(5)
-        publish(operation, action)
-
-    with monkeypatch.context() as patch:
-        patch.setattr(Operation, "commit", commit_then_fail)
-        patch.setattr(Operation, "publish", publish_after_revoke)
-        with pytest.raises(PermissionError) as error:
-            store.put("key", b"new", overwrite=True)
-    assert error.value is denied
-    assert store.get("key") == b"old"
-    assert not list(tmp_path.glob(".shared-storage-*"))
+@pytest.mark.parametrize("point", ["emfile", "audit"])
+def test_temporary_acquisition_fails_without_publishing(tmp_path, point):
+    script = Path(__file__).with_name("interrupt_probe.py")
+    subprocess.run([sys.executable, str(script), str(tmp_path), point], check=True, timeout=15)
 
 
-def test_unpublished_write_cannot_return_success(tmp_path, monkeypatch):
-    from shared_storage._operation import Operation
-
-    store = LocalStorage(tmp_path)
-    store.put("key", b"old")
-    with monkeypatch.context() as patch:
-        patch.setattr(Operation, "publish", lambda operation, action: None)
-        with pytest.raises(InterruptedError, match="publication did not complete"):
-            store.put("key", b"new", overwrite=True)
-    assert store.get("key") == b"old"
-    assert not list(tmp_path.glob(".shared-storage-*"))
-
-
-def test_only_one_owner_and_publish_on_caller(tmp_path, monkeypatch):
+@pytest.mark.parametrize("worker", [False, True])
+def test_file_work_stays_on_the_calling_thread(tmp_path, monkeypatch, worker):
     store = LocalStorage(tmp_path)
     opened, published = set(), set()
     original_open, original_link = os.open, os.link
@@ -339,99 +359,55 @@ def test_only_one_owner_and_publish_on_caller(tmp_path, monkeypatch):
         published.add(threading.get_ident())
         return original_link(*args, **kwargs)
 
-    monkeypatch.setattr(os, "open", record_open)
-    monkeypatch.setattr(os, "link", record_link)
-    store.put("first", b"data")
-    (owner,) = opened
-    assert owner not in sys._current_frames()
-    assert published == {threading.get_ident()}
-    opened.clear()
-    published.clear()
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        pool.submit(store.put, "second", b"data").result()
-    assert len(opened) == 1 and opened == published
+    def no_thread(*args, **kwargs):
+        raise AssertionError("Storage attempted to start a thread")
+
+    def write():
+        import _thread
+
+        with monkeypatch.context() as patch:
+            patch.setattr(threading.Thread, "start", no_thread)
+            patch.setattr(threading, "_start_new_thread", no_thread, raising=False)
+            patch.setattr(threading, "_start_joinable_thread", no_thread, raising=False)
+            patch.setattr(_thread, "start_new_thread", no_thread)
+            patch.setattr(_thread, "start_joinable_thread", no_thread, raising=False)
+            patch.setattr(os, "open", record_open)
+            patch.setattr(os, "link", record_link)
+            store.put("first", b"data")
+        return threading.get_ident()
+
+    if worker:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            caller = pool.submit(write).result()
+    else:
+        caller = write()
+    assert opened == published == {caller}
+    assert store.get("first") == b"data"
 
 
-@pytest.mark.parametrize(
-    "point",
-    [
-        "line",
-        "return",
-        "before",
-        "after",
-        "owner_delay",
-        "recovery_failure",
-        "second_interrupt",
-        "trace_work",
-        "audit_trace",
-        "unreported_exit",
-        "host_dummy",
-    ]
-    + (
-        [
-            "monitor",
-            "monitor_launch_error",
-            "monitor_entry",
-            "monitor_entry_cancel",
-            "monitor_owner",
-        ]
-        if sys.version_info >= (3, 12)
-        else []
-    )
-    + (["audit", "audit_error", "audit_interrupt"] if sys.version_info >= (3, 13) else [])
-    + (
-        ["sentinel_error", "legacy_put", "legacy_delete", "legacy_cleanup", "legacy_snapshot"]
-        if sys.version_info < (3, 13)
-        else []
-    ),
-)
-def test_native_startup_interrupt(tmp_path, point):
-    script = Path(__file__).with_name("start_probe.py")
-    subprocess.run(
-        [sys.executable, str(script), str(tmp_path), point],
-        check=True,
-        timeout=15,
-    )
-
-
-def test_no_restart_after_completed_thread(tmp_path, monkeypatch):
-    from shared_storage._startup import NativeOwner
-
+def test_host_pool_controls_the_lifetime_of_a_running_write(tmp_path, monkeypatch):
     store = LocalStorage(tmp_path)
-    start, join = NativeOwner.start, NativeOwner.join
-    calls = 0
-    interrupted = False
+    store.put("key", b"old")
+    entered, resume = Event(), Event()
+    write = os.write
 
-    def count_starts(worker):
-        nonlocal calls
-        calls += 1
-        return start(worker)
+    def paused_write(fd, data):
+        entered.set()
+        assert resume.wait(5)
+        return write(fd, data)
 
-    def interrupt_after_join(worker):
-        nonlocal interrupted
-        join(worker)
-        if not interrupted:
-            interrupted = True
-            raise KeyboardInterrupt
-
-    with monkeypatch.context() as patch:
-        patch.setattr(NativeOwner, "start", count_starts)
-        patch.setattr(NativeOwner, "join", interrupt_after_join)
-        with pytest.raises(KeyboardInterrupt):
-            store.put("key", b"published")
-    assert calls == 1
-    assert store.get("key") == b"published"
-
-
-def test_unsupported_native_start_before_io(tmp_path, monkeypatch):
-    from shared_storage import _startup
-
-    with monkeypatch.context() as patch:
-        patch.setattr(_startup, "_start_joinable", None)
-        patch.setattr(_startup, "_set_sentinel", None)
-        with pytest.raises(NotImplementedError):
-            LocalStorage(tmp_path / "uncreated")
-    assert not list(tmp_path.iterdir())
+    monkeypatch.setattr(os, "write", paused_write)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(store.put, "key", b"new", overwrite=True)
+        try:
+            assert entered.wait(5)
+            assert not pending.cancel()
+            assert store.get("key") == b"old"
+        finally:
+            resume.set()
+        pending.result(5)
+    assert store.get("key") == b"new"
+    assert not list(tmp_path.glob(".shared-storage-*"))
 
 
 def test_failed_operations_release_arguments_without_cyclic_gc(tmp_path, monkeypatch):
@@ -479,23 +455,3 @@ def test_failed_operations_release_arguments_without_cyclic_gc(tmp_path, monkeyp
     finally:
         if enabled:
             gc.enable()
-
-
-@pytest.mark.parametrize(
-    "feature", ["implementation", "free_threaded", "gil_disabled", "gil_unknown"]
-)
-def test_unsupported_main_thread_before_io(tmp_path, monkeypatch, feature):
-    from types import SimpleNamespace
-
-    with monkeypatch.context() as patch:
-        if feature == "implementation":
-            patch.setattr(sys, "implementation", SimpleNamespace(name="other"))
-        elif feature == "free_threaded":
-            patch.setattr(sys, "abiflags", "t", raising=False)
-        else:
-            patch.setattr(sys, "version_info", (3, 13))
-            query = (lambda: False) if feature == "gil_disabled" else None
-            patch.setattr(sys, "_is_gil_enabled", query, raising=False)
-        with pytest.raises(NotImplementedError):
-            LocalStorage(tmp_path / "uncreated")
-    assert not list(tmp_path.iterdir())
