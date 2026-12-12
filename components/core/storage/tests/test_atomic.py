@@ -3,6 +3,7 @@ import os
 import secrets
 import subprocess
 import sys
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Barrier, Event
@@ -182,7 +183,8 @@ def test_no_descriptor_leaks_on_copy_failure(tmp_path, monkeypatch):
     assert not list(tmp_path.rglob(".shared-storage-*"))
 
 
-@pytest.mark.parametrize("point", ["before", "after"])
+@pytest.mark.parametrize("host", ["single", "idle"])
+@pytest.mark.parametrize("point", ["before", "after", "close"])
 @pytest.mark.parametrize(
     ("operation", "stage"),
     [
@@ -193,7 +195,19 @@ def test_no_descriptor_leaks_on_copy_failure(tmp_path, monkeypatch):
         ("put", "_directory"),
     ],
 )
-def test_sigint_at_descriptor_acquisition(tmp_path, operation, point, stage):
+def test_sigint_at_descriptor_boundaries(tmp_path, operation, point, stage, host):
+    run_probe(tmp_path, operation, point, stage, host)
+
+
+@pytest.mark.parametrize(
+    "point", ["startup", "handoff", "publish", "published", "exclusive", "unlink", "delete"]
+)
+def test_sigint_at_publication(tmp_path, point):
+    operation = "delete" if point == "delete" else "put"
+    run_probe(tmp_path, operation, point, "_publish", "idle")
+
+
+def run_probe(tmp_path, operation, point, stage, host):
     script = Path(__file__).with_name("interrupt_probe.py")
     subprocess.run(
         [
@@ -205,6 +219,7 @@ def test_sigint_at_descriptor_acquisition(tmp_path, operation, point, stage):
             operation,
             point,
             stage,
+            host,
         ],
         check=True,
         timeout=15,
@@ -236,10 +251,53 @@ def test_preserve_already_blocked_sigint(tmp_path):
         signal.pthread_sigmask(signal.SIG_SETMASK, original)
 
 
-def test_missing_thread_mask_support(tmp_path, monkeypatch):
+def test_does_not_change_signal_configuration(tmp_path, monkeypatch):
     import signal
 
-    monkeypatch.delattr(signal, "pthread_sigmask")
-    with pytest.raises(NotImplementedError):
-        LocalStorage(tmp_path / "objects")
+    def forbidden(*args):
+        raise AssertionError("storage touched the process signal policy")
+
+    monkeypatch.setattr(signal, "pthread_sigmask", forbidden, raising=False)
+    monkeypatch.setattr(signal, "signal", forbidden)
+    store = LocalStorage(tmp_path / "objects")
+    store.put("key", b"hello")
+    assert store.get("key") == b"hello"
+    assert store.delete("key")
+
+
+def test_thread_creation_failure(tmp_path, monkeypatch):
+    store = LocalStorage(tmp_path)
+
+    def fail(self):
+        raise RuntimeError("no thread available")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(threading.Thread, "start", fail)
+        with pytest.raises(RuntimeError, match="no thread available"):
+            store.put("key", b"data")
     assert not list(tmp_path.iterdir())
+
+
+def test_only_one_owner_and_publish_on_caller(tmp_path, monkeypatch):
+    store = LocalStorage(tmp_path)
+    opened, published = set(), set()
+    original_open, original_link = os.open, os.link
+
+    def record_open(*args, **kwargs):
+        opened.add(threading.current_thread())
+        return original_open(*args, **kwargs)
+
+    def record_link(*args, **kwargs):
+        published.add(threading.current_thread())
+        return original_link(*args, **kwargs)
+
+    monkeypatch.setattr(os, "open", record_open)
+    monkeypatch.setattr(os, "link", record_link)
+    store.put("first", b"data")
+    (owner,) = opened
+    assert not owner.is_alive() and published == {threading.current_thread()}
+    opened.clear()
+    published.clear()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pool.submit(store.put, "second", b"data").result()
+    assert len(opened) == 1 and opened == published
