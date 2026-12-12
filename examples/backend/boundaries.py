@@ -2,6 +2,7 @@
 
 import asyncio
 import gzip
+import os
 import threading
 from unittest import TestCase
 from unittest.mock import patch
@@ -12,6 +13,7 @@ from checks import audit, check_result, client, put, wait
 
 
 async def encoding(backend, http):
+    before = set(backend.objects.iterdir())
     compressed = gzip.compress(b"raw content")
     for body in (compressed, compressed[:-11]):
         with patch.object(backend, "submit", wraps=backend.submit) as submit:
@@ -22,6 +24,8 @@ async def encoding(backend, http):
             submit.assert_not_called()
         assert await backend.lookup("encoded") is None
         await check_result(http, "encoded", None)
+        assert set(backend.objects.iterdir()) == before
+        assert not list(backend.scratch.iterdir())
     await wait(http, await put(http, "encoded", compressed))
     await check_result(http, "encoded", compressed)
 
@@ -81,15 +85,27 @@ async def cancelled_shutdown(db, root, expected):
 
     async def owner():
         async with open_backend(db, root) as backend:
-            write = backend.store.put_file
+            # Pause the real Storage copy with its input already open, just
+            # before creating the temporary object. A premature recovery can
+            # unlink the input name and still leave this FD readable.
+            original = os.open
+            source_fd = None
 
-            def blocked(key, source):
-                entered.set()
-                assert resume.wait(10)
-                write(key, source)
+            def gated_open(path, flags, mode=0o777, *, dir_fd=None):
+                nonlocal source_fd
+                if flags & os.O_CREAT and str(path).startswith(".shared-storage-"):
+                    assert source_fd is not None and os.fstat(source_fd).st_size == len(b"sample")
+                    entered.set()
+                    assert resume.wait(10)
+                fd = original(path, flags, mode, dir_fd=dir_fd)
+                if dir_fd is not None and os.path.samestat(
+                    os.fstat(dir_fd), backend.scratch.stat()
+                ):
+                    source_fd = fd
+                return fd
 
             async with client(backend) as http:
-                with patch.object(backend.store, "put_file", blocked):
+                with patch("os.open", gated_open):
                     task = await put(http, "shutdown")
                     assert await asyncio.to_thread(entered.wait, 10)
                 started.set_result((backend, task))
@@ -98,6 +114,8 @@ async def cancelled_shutdown(db, root, expected):
     try:
         async with asyncio.timeout(10):
             backend, task = await started
+            pending = await backend.lookup("shutdown")
+            assert pending.state == "writing"
             while not backend.tasks.get(task).cancel_requested:
                 await asyncio.sleep(0)
             for _ in range(2):
@@ -114,7 +132,10 @@ async def cancelled_shutdown(db, root, expected):
         await asyncio.gather(closing, return_exceptions=True)
     assert closing.cancelled() and not backend.scratch.exists()
     assert backend.tasks.get(task).status == "cancelled"
+    assert (await backend.lookup("shutdown")).state == "failed"
+    assert not backend.store.exists(pending.object_key)
     async with open_backend(db, root) as reopened, client(reopened) as http:
+        assert (await reopened.lookup("shutdown")).state == "failed"
         await check_result(http, "shutdown", None)
         await wait(http, await put(http, "shutdown"))
         await check_result(http, "shutdown")
