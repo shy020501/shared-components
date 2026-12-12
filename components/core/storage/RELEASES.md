@@ -2,21 +2,23 @@
 
 ## storage 0.1.0 · 2026-12-12
 
-최초 배포 기준은 `shy020501/shared-components`의 커밋 `7b51c9bdef198c8bafb32e3957588d74ac8527a0`, 경로 `components/core/storage`다. 외부 레지스트리 발행 전 Git 이력에서 재빌드하는 로컬 기준본이다.
+최초 배포 기준은 `shy020501/shared-components`의 커밋 `01349e675eaf7c3b156c8e82f5a6919d5ab23165`, 경로 `components/core/storage`다. 외부 레지스트리 발행 전 Git 이력에서 재빌드하는 로컬 기준본이다.
 
-- 소스 복사 대상은 `src/shared_storage` 전체다. Git tree ID는 `6110249d12918b5fb488856acdf0342b3b46e30d`다.
-- wheel은 `shared_components_storage-0.1.0-py3-none-any.whl`이며 SHA-256은 `34de1ce644153add04ef270f5b8b127cd6786a8ee3394098c1ccf64be2fbafbe`이다.
+- 소스 복사 대상은 `src/shared_storage` 전체다. Git tree ID는 `0641bab4cda571d4fd687dd6300220d5f2841236`다.
+- wheel은 `shared_components_storage-0.1.0-py3-none-any.whl`이며 SHA-256은 `21a78700d6f97ae9bf1a3e897c0dd7d8f4942d5f89ca8e874d702073e04ab109`이다.
 - Ubuntu 22.04 x86-64, CPython 3.10.12, build 1.6.1, Hatchling 1.33.0에서 기준 커밋의 `requirements-dev.txt` 도구 버전으로 두 번 빌드해 바이트 일치를 확인했다. 인수한 wheel과 체크섬, 소스 패치, 런타임 잠금은 소비자가 별도로 보관한다.
 
 [공개 계약](README.md#공개-계약)은 `Storage`, `LocalStorage`, `ObjectStat`과 7개 메서드다. 쓰기는 기본적으로 기존 파일과 충돌하면 `FileExistsError`를 낸다. 덮어쓰기는 명시적으로 켠다. Python 3.10 이상과 POSIX 로컬 파일 시스템이 필요하며 외부 패키지나 다른 Component에 의존하지 않는다. 첫 버전으로 이전 버전에서의 마이그레이션은 없다.
 
-배포 전 검토에서 파일 접근 전 덮어쓰기 값 검사와 취소 시 자원 정리를 보완했다. 메인 스레드의 호출마다 네이티브 파일 작업 스레드 하나가 FD와 임시 파일을 관리한다. 호출자는 시작이 확인된 뒤 작업을 넘기며 공개와 삭제를 직접 수행한다. 실제 공개나 삭제를 완료해야 성공하며, 파일 소유자가 오류로 정리를 시작하면 아직 실행하지 않은 공개 요청을 철회한다. 호스트의 신호 설정과 공개 시그니처 및 기본값을 유지한다.
+배포 전 검토에서 파일 접근 전 덮어쓰기 값 검사와 취소 시 자원 정리를 보완했다. 생성자와 메서드는 호출 스레드에서 동기 실행한다. 각 호출이 FD와 임시 이름을 관리하고 실제 공개나 삭제를 완료한 뒤 성공을 반환한다. 호스트가 비동기 실행과 스레드 수명을 관리한다. 공개 시그니처와 기본값을 유지한다.
 
-메인 스레드에서는 표준 GIL 사용 CPython 3.10 이상과 스레드 생성 권한이 필요하다. 호출자는 작업 응답과 종료 상태를 각각 확인한다. 구형 CPython에서 센티널 준비에 실패하면 Linux 스레드 항목이나 CPython 상태 스냅샷으로 정리 완료를 확인한다. 호스트의 `current_thread()` 호출이 만든 구버전 CPython 등록 항목과 런타임 요건은 [스레드 동작](README.md#공개-시점과-경로-보호)을 참고한다. Linux x86-64의 CPython 3.10.12와 3.11.18에서 각각 187건, 3.12.16에서 192건, 3.13.18·3.14.10·3.15.2에서 각각 190건을 검증했다. 다른 POSIX 시스템 및 다른 런타임의 비메인 스레드 경로는 미검증이다.
+이전 후보의 내부 스레드 시작·종료 관찰을 호출 스레드의 자원 정리로 교체했다. Linux x86-64의 CPython 3.10.12·3.11.18·3.12.16·3.13.18·3.14.10·3.15.2에서 각각 199건을 검증했다. FD 획득 전후, 정리 중 연속 SIGINT, 닫기 오류 뒤 번호 재사용, 실제 FD 한도, 외부 동시 공개와 256 MiB 제한 전송을 검사했다. 다른 POSIX 시스템 및 다른 Python 구현은 미검증이다.
 
-파일 이름은 대소문자와 유니코드 정규화 형태를 구분해야 한다. 서로게이트나 파일 시스템 인코딩으로 왕복할 수 없는 키는 거부하며 기존 바이트 이름은 변경하지 않는다. 상대 입출력 경로는 호출 스레드가 작업 인계 전에 절대 경로로 고정한다. 이 시점까지 호스트가 작업 디렉터리를 유지한다.
+파일 이름은 대소문자와 유니코드 정규화 형태를 구분해야 한다. 서로게이트나 파일 시스템 인코딩으로 왕복할 수 없는 키는 거부하며 기존 바이트 이름은 변경하지 않는다. 상대 입출력 경로는 호출 스레드가 파일을 열기 전에 절대 경로로 고정한다. 이 시점까지 호스트가 작업 디렉터리를 유지한다.
 
-이전 미발행 후보의 해시는 커밋 `0180b495df926ef9db7943f37e45a5291959a569`, `34a445e70ea9077e6dda0a7a1db8a66f7a389450`, `f2ef1c33cd54dc4e504b8ffb7f391449bd2688d6`, `58a754848f4e9d0fd157723b58894b1052669ca1`, `07887d30d463dc9b4dc7ef49dc9a1776b7fa44e9`, `c82ca002cc983544e2337c92ad8610b9046be5df`, `34603be76fa8eea9d24edba8edc17d5e8d52411f`의 이력에 보존했다. 이 버전을 복원할 때는 위 기준 커밋과 아래 체크섬을 적용한다.
+CPython 3.10.12와 3.13.18에서 네이티브 `open`이 성공한 직후 반환 정수의 할당 실패를 주입하면, 표준 `os.open` 자체가 `MemoryError`를 내며 FD 번호를 호출자에게 전달하지 않는다. 이 런타임 경계에서는 Storage의 FD 정리가 적용되지 않는다. 운영체제가 `EMFILE`을 반환하는 경로는 별도 시험에서 임시 파일 정리와 기존 데이터 보존을 확인했다.
+
+이전 미발행 후보의 해시는 커밋 `0180b495df926ef9db7943f37e45a5291959a569`, `34a445e70ea9077e6dda0a7a1db8a66f7a389450`, `f2ef1c33cd54dc4e504b8ffb7f391449bd2688d6`, `58a754848f4e9d0fd157723b58894b1052669ca1`, `07887d30d463dc9b4dc7ef49dc9a1776b7fa44e9`, `c82ca002cc983544e2337c92ad8610b9046be5df`, `34603be76fa8eea9d24edba8edc17d5e8d52411f`, `9e114a093fb4086dcdc1934eaedeba03ddb32910`의 이력에 보존했다. 이 버전을 복원할 때는 위 기준 커밋과 아래 체크섬을 적용한다.
 
 ### 복원과 롤백
 
@@ -24,9 +26,9 @@
 
 ```sh
 set -e
-rev=7b51c9bdef198c8bafb32e3957588d74ac8527a0
+rev=01349e675eaf7c3b156c8e82f5a6919d5ab23165
 path=components/core/storage
-test "$(git rev-parse "$rev:$path/src/shared_storage")" = 6110249d12918b5fb488856acdf0342b3b46e30d
+test "$(git rev-parse "$rev:$path/src/shared_storage")" = 0641bab4cda571d4fd687dd6300220d5f2841236
 work=$(mktemp -d)
 mkdir "$work/source"
 git archive "$rev:$path" | tar -xf - -C "$work/source"
@@ -36,7 +38,7 @@ python3 -m venv "$work/builder"
 "$work/builder/bin/python" -m build --wheel --no-isolation --outdir "$work" "$work/source"
 (
   cd "$work"
-  printf '%s  %s\n' 34de1ce644153add04ef270f5b8b127cd6786a8ee3394098c1ccf64be2fbafbe \
+  printf '%s  %s\n' 21a78700d6f97ae9bf1a3e897c0dd7d8f4942d5f89ca8e874d702073e04ab109 \
     shared_components_storage-0.1.0-py3-none-any.whl | sha256sum -c -
 )
 ```
