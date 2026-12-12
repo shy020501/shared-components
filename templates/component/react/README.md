@@ -22,6 +22,6 @@ python scripts/verify_portability.py --root "$repo" --component sample
 
 1. 이 디렉터리를 `components/frontend/<id>/`로 복사한다. Metadata와 package.json의 ID·이름·버전을 맞춘다. 예제와 테스트의 공개 import도 변경한다.
 2. `src/`와 `tests/`, `examples/`의 내용을 교체한다. 제네릭을 포함한 공개 props 타입도 `src/index.ts`에서 내보낸다. 호스트는 React 및 React DOM 19 계열을 한 번 제공한다. 자체 타입 선언과 CSS·자산은 src에 함께 둔다.
-3. `public_api`에 [공개 규칙](../../../docs/development/COMPONENT_SPEC.md#react-web-패키지)을 적용한다. 이름이 `Props`로 끝나거나 서명이 `type` 또는 `interface`와 공백으로 시작하면 타입 전용이다. 컴포넌트는 대문자, 함수·훅·상수 등 보조 값은 소문자로 시작한다. 컴포넌트는 `export { Counter }`처럼 값으로 내보내고 타입은 `export type { CounterProps }`처럼 구분한다.
+3. `public_api`에 [공개 규칙](../../../docs/development/COMPONENT_SPEC.md#react-web-패키지)을 적용한다. 이름이 `Props`로 끝나거나 서명이 `type` 또는 `interface`와 공백으로 시작하면 타입 전용이다. 컴포넌트는 대문자, 함수·훅·상수 등 보조 값은 소문자로 시작한다. 컴포넌트는 `export { Counter }`처럼 값을 내보내고, 타입은 `export type { CounterProps }`처럼 타입 위치에 쓸 수 있는 선언을 내보낸다. 예제에서 타입 주석과 JSX를 사용하고, 공개 함수·훅을 추가하면 해당 API를 실제로 호출해 검증한다.
 4. Component 디렉터리에서 `npm install --package-lock-only --ignore-scripts`로 잠금을 갱신한다. 루트에서 위 세 명령의 임시 경로를 생략하고 실제 ID로 재검증한다.
 5. 이 안내를 해당 항목의 README로 교체한다. 상위 README 양식에 따라 설치·오류·지원 조건과 시험 버전, 컨테이너, 한계와 배포 이력을 기록한다.

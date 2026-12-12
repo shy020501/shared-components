@@ -1,10 +1,9 @@
 // Runs inside the offline consumer. Tools live outside its module search path.
 import { strict as assert } from "node:assert";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { dirname, extname, join, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { chromium } from "playwright-core";
 import semver from "semver";
@@ -17,6 +16,7 @@ assert.notEqual(readlinkSync("/proc/self/ns/net"), network);
 const version = name => json(`node_modules/${name}/package.json`).version;
 assert.equal(version("react"), version("react-dom"), "React and React DOM versions differ");
 const api = [];
+const symbolChecks = new Map();
 const exportErrors = [];
 const assets = {
   ".svg": "image/svg+xml", ".jpeg": "image/jpeg", ".gif": "image/gif", ".woff": "font/woff",
@@ -61,14 +61,15 @@ for (const [name, item] of Object.entries(contracts)) {
   api.push(`type ${prefix} = keyof typeof import("${name}");`);
   let hasComponent = false;
   for (const key of keys) {
-    // Only the explicit type markers affect classification. Never compile a
-    // signature from metadata. Importing a generic type needs no type arguments.
+    // Keep metadata descriptive. Only the documented type and call forms
+    // determine which checks to apply to the actual consumer imports.
     const signature = item.api[key].trim();
     const typeOnly = props.includes(key) || /^(type|interface)\s/.test(signature);
     const binding = `${prefix}_${key}`;
     if (typeOnly) {
       api.push(`import type { ${key} as ${binding} } from "${name}";`);
       api.push(`const type_${binding}: "${key}" extends ${prefix} ? never : true = true;`);
+      symbolChecks.set(binding, { name, key, typeOnly });
       if (runtime.has(key)) exportErrors.push(`${name}: expected type-only export ${key}`);
       continue;
     }
@@ -79,11 +80,9 @@ for (const [name, item] of Object.entries(contracts)) {
     assert(component || /^[a-z]/.test(key), `${name}: expected a letter at the start of ${key}`);
     hasComponent ||= component;
     api.push(`import { ${key} as ${binding} } from "${name}";`);
-    let expected = "unknown";
-    if (component) {
-      expected = "React.JSXElementConstructor<any>";
-    } else if (signature.includes("=>") || signature.includes("(")) {
-      expected = "React.JSXElementConstructor<any> | ((...a: never[]) => unknown)";
+    const expected = component ? "React.JSXElementConstructor<any>" : "unknown";
+    if (!component && (signature.includes("=>") || signature.includes("("))) {
+      symbolChecks.set(binding, { name, key, typeOnly });
     }
     api.push(`const value_${binding}: ${expected} = ${binding};`);
     if (!runtime.has(key)) {
@@ -95,30 +94,58 @@ for (const [name, item] of Object.entries(contracts)) {
   sources[name] = aliases[name]?.[0] ?? `node_modules/${name}/src/index.ts`;
 }
 writeFileSync("public.ts", api.join("\n"));
-writeFileSync("tsconfig.json", JSON.stringify({
+const config = {
   compilerOptions: {
     strict: true, noEmit: true, module: "ESNext", moduleResolution: "Bundler",
     jsx: "react-jsx", target: "ES2022", paths: aliases, types: ["react", "react-dom"],
   },
   include: ["public.ts", ...Object.values(entries), ...Object.values(sources), ...(tests ? ["tests"] : [])],
-}));
-const tsc = fileURLToPath(new URL("node_modules/typescript/bin/tsc", import.meta.url));
-const compilation = spawnSync(process.execPath, [tsc, "--project", "tsconfig.json", "--listFiles",
-  "--pretty", "false"], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
-if (compilation.error) throw compilation.error;
-if (compilation.status !== 0 || exportErrors.length) {
+};
+writeFileSync("tsconfig.json", JSON.stringify(config));
+const parsed = ts.parseJsonConfigFileContent(config, ts.sys, ".");
+const program = ts.createProgram(parsed.fileNames, parsed.options);
+const diagnostics = [...parsed.errors, ...ts.getPreEmitDiagnostics(program)];
+const publicSource = program.getSourceFile("public.ts");
+assert(publicSource, "missing TypeScript public.ts input");
+const checker = program.getTypeChecker();
+for (const statement of publicSource.statements) {
+  if (!ts.isImportDeclaration(statement)) continue;
+  for (const { name: binding } of statement.importClause.namedBindings.elements) {
+    const check = symbolChecks.get(binding.text);
+    if (!check) continue;
+    const { name, key, typeOnly } = check;
+    if (typeOnly) {
+      // A type-only alias may point to a value. Inspect the final symbol without
+      // instantiating generic declarations or depending on their type parameters.
+      const alias = checker.getSymbolAtLocation(binding);
+      const target = alias && checker.getAliasedSymbol(alias);
+      if (!(target?.flags & ts.SymbolFlags.Type)) {
+        exportErrors.push(`${name}: ${key} must resolve to a type declaration`);
+      }
+    } else if (!checker.getSignaturesOfType(checker.getTypeAtLocation(binding), ts.SignatureKind.Call).length) {
+      exportErrors.push(`${name}: ${key} must have a call signature`);
+    }
+  }
+}
+if (diagnostics.length || exportErrors.length) {
   for (const error of exportErrors) console.error(error);
-  for (const line of compilation.stdout.split("\n")) {
-    if (!line.includes("error TS")) continue;
-    console.error(line);
-    const source = /^public\.ts\((\d+),/.exec(line);
-    if (source) console.error(api[Number(source[1]) - 1]);
+  const host = {
+    getCanonicalFileName: file => file,
+    getCurrentDirectory: ts.sys.getCurrentDirectory,
+    getNewLine: () => ts.sys.newLine,
+  };
+  for (const diagnostic of diagnostics) {
+    console.error(ts.formatDiagnostics([diagnostic], host).trimEnd());
+    if (diagnostic.file === publicSource && diagnostic.start !== undefined) {
+      const { line } = publicSource.getLineAndCharacterOfPosition(diagnostic.start);
+      console.error(api[line]);
+    }
   }
   throw new Error("TypeScript validation failed");
 }
 const standardLibrary = dirname(ts.getDefaultLibFilePath({}));
-for (const line of compilation.stdout.trimEnd().split("\n")) {
-  const input = realpathSync(line);
+for (const file of program.getSourceFiles()) {
+  const input = realpathSync(file.fileName);
   if (dirname(input) === standardLibrary && /\/lib(?:\.[\w.-]+)?\.d\.ts$/.test(input)) continue;
   const path = relative(".", input);
   assert(!path.startsWith("../"), `TypeScript input outside consumer: ${path}`);

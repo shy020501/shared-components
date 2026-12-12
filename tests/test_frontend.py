@@ -485,6 +485,47 @@ def test_each_documented_export_has_the_required_kind(
     assert name in output and "bundle and Chromium" not in output
 
 
+@pytest.mark.parametrize("script", ["verify_components.py", "verify_portability.py"])
+@pytest.mark.parametrize(
+    ("name", "signature", "declaration", "reexport", "diagnostic"),
+    [
+        (
+            "LabelProps",
+            "{ label: string }",
+            'export const Label = { label: "Count" };',
+            'export type { Label as LabelProps } from "./public";',
+            "LabelProps must resolve to a type declaration",
+        ),
+        (
+            "renderLabel",
+            "renderLabel(): string",
+            'import { Component } from "react";\n'
+            'export class Label extends Component { render() { return "Count"; } }',
+            'export { Label as renderLabel } from "./public";',
+            "renderLabel must have a call signature",
+        ),
+    ],
+)
+def test_public_export_resolves_to_usable_type_or_function(
+    tmp_path, candidate, script, name, signature, declaration, reexport, diagnostic
+):
+    base, item = candidate
+    item["public_api"].append(dict(name=name, signature=signature, description="Label API"))
+    dump(base / "component.yaml", item)
+    write(base / "src/Label.ts", declaration)
+    write(base / "src/public.ts", 'export { Label } from "./Label";')
+    entry = base / "src/index.ts"
+    write(entry, entry.read_text() + reexport)
+
+    # Counter still works by itself. The promised export must be checked even
+    # though the example doesn't use it. The two CLIs exercise copy and package.
+    result = invoke(tmp_path, script, "--component", "sample", success=False)
+    assert diagnostic in result and "TypeScript validation failed" in result
+    assert "bundle and Chromium" not in result
+    if script == "verify_portability.py":
+        assert "sample (package)" in result
+
+
 def test_generic_component_and_auxiliary_exports(tmp_path, candidate):
     base, item = candidate
     for name, signature in [
@@ -492,23 +533,61 @@ def test_generic_component_and_auxiliary_exports(tmp_path, candidate):
         ("List", "List<T>(props: ListProps<T>)"),
         ("Handler", "type Handler<T> = (value: T) => void"),
         ("Token", "interface Token<T>"),
-        ("useLabel", "useLabel(): string"),
+        ("Preview", "Preview(props: CounterProps)"),
+        ("readLabel", "readLabel<T>(label: T): T"),
         ("defaultLabel", "initial text"),
     ]:
         item["public_api"].append(dict(name=name, signature=signature, description="List API"))
     dump(base / "component.yaml", item)
     entry = base / "src/index.ts"
     write(
+        base / "src/List.ts",
+        """import { Component } from "react";
+import type { CounterProps } from "./Counter";
+export interface Items<T extends string> { values: T[] }
+export function List<T extends string>(props: Items<T>) { return String(props.values.length); }
+export type Handler<T> = (value: T) => void;
+export interface Token<T> { value: T }
+export class Preview extends Component<CounterProps> {
+  render() { return this.props.label; }
+}
+export const defaultLabel = "default";
+export function readLabel<T extends string>(label: T) { return label; }
+""",
+    )
+    write(base / "src/public.ts", 'export * from "./List";')
+    write(
         entry,
         entry.read_text()
         + """
-export type ListProps<T> = { values: T[] };
-export function List<T>(props: ListProps<T>) { return String(props.values.length); }
-export type Handler<T> = (value: T) => void;
-export interface Token<T> { value: T }
-export const defaultLabel = "default";
-export function useLabel() { return defaultLabel; }
+export {
+  List, Preview, readLabel, defaultLabel, type Items as ListProps, type Handler, type Token,
+} from "./public";
 """,
+    )
+    example = base / "examples/basic.tsx"
+    write(
+        example,
+        example.read_text()
+        .replace(
+            "Counter, type CounterProps",
+            "Counter, List, Preview, readLabel, defaultLabel, "
+            "type CounterProps, type ListProps, type Handler, type Token",
+        )
+        .replace(
+            '  const props: CounterProps = { label: "Count" };',
+            """  const token: Token<string> = { value: readLabel("Count") };
+  const list: ListProps<string> = { values: [readLabel(defaultLabel)] };
+  const checkLabel: Handler<string> = value => {
+    if (value !== "Count") throw Error("label");
+  };
+  checkLabel(token.value);
+  const props: CounterProps = { label: token.value };""",
+        )
+        .replace(
+            "root.render(<Counter {...props} />)",
+            "root.render(<><Counter {...props} /><List {...list} /><Preview {...props} /></>)",
+        ),
     )
     result = invoke(tmp_path, "verify_portability.py", "--component", "sample")
     assert result.count("bundle and Chromium") == 2
