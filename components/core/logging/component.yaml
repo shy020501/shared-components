@@ -14,8 +14,8 @@ features:
 runtime:
   python: ">=3.10"
 requirements:
-  - 기본 표준 오류 또는 호스트가 제공하는 쓰기와 flush가 가능한 텍스트 스트림을 사용한다.
-  - 파일 출력에는 기존 상위 디렉터리와 non-root 쓰기 권한이 필요하다. 영속화할 때는 호스트가 볼륨을 제공한다.
+  - 기본 표준 오류 또는 호스트가 새 줄 시작 위치에 제공하는 쓰기와 flush가 가능한 텍스트 스트림을 사용한다.
+  - 파일 출력에는 non-root로 읽기·탐색·추가 가능한 전용 일반 파일이 필요하다. 생성 시 기존 상위 디렉터리에 쓰기 권한이 필요하다. 영속화할 때는 호스트가 볼륨을 제공한다.
   - 별도 OS·CPU 제약, 추가 시스템 패키지, 프레임워크, 환경변수 및 외부 서비스 요구가 없다.
 dependencies:
   external: []
@@ -26,8 +26,8 @@ public_api:
       create_logger(name: str, *, level: str | int = "INFO", stream: TextIO | None = None,
       file: str | Path | None = None, redact_keys: Iterable[str] = ()) -> Logger
     description: >-
-      독립 로거를 만든다. 출력 미지정 시 표준 오류를 사용한다. 파일은 UTF-8 추가 모드로 열고
-      열기 오류를 전달한다. 사용자 키는 password, token, authorization, cookie에 추가한다.
+      독립 로거를 만든다. 출력 미지정 시 표준 오류를 사용한다. 파일을 읽기·추가 모드로 열고 UTF-8로 기록한다.
+      비어 있지 않은 파일 끝에 LF가 없으면 실제 기록 시 LF를 먼저 추가한다. 파일 오류는 호출자에게 전달한다. 사용자 키는 password, token, authorization, cookie에 추가한다.
       잘못된 이름과 수준은 TypeError 또는 ValueError로 거부한다.
   - name: shared_logging.Logger
     signature: >-
@@ -36,6 +36,7 @@ public_api:
     description: >-
       생성 조건은 create_logger와 같다. log(level: str | int, event: str, **fields: object) -> None은
       수준에 따라 timestamp, level, name, event, fields를 한 줄 JSON으로 기록하고 flush한다.
+      self, level, event는 예약 인자다. 이 키가 있는 원본은 source=original처럼 중첩해 전달한다.
       입력·직렬화 오류는 TypeError 또는 ValueError, 출력 오류는 원래 예외로 전달한다.
       close() -> None은 반복 가능하며 직접 연 파일만 닫는다. 종료 후 log는 RuntimeError를 낸다.
 integration:

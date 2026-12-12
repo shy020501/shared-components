@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import stat
 import sys
 from collections.abc import Iterable, Mapping
 from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import Lock
-from typing import TextIO
+from typing import BinaryIO, TextIO
 
 __all__ = ["Logger", "create_logger"]
 
@@ -62,6 +64,29 @@ class _LineHandler(logging.Handler):
         self._stream.flush()
 
 
+class _FileLineHandler(logging.Handler):
+    """Keep the last existing record separate, including after an interrupted write."""
+
+    def __init__(self, output: BinaryIO) -> None:
+        super().__init__()
+        self._output = output
+
+    def emit(self, record: logging.LogRecord) -> None:
+        output = self._output
+        line = (record.getMessage() + "\n").encode("utf-8")
+        # Inspect only the last byte. A filtered or unserializable event never gets here.
+        if output.seek(0, os.SEEK_END):
+            output.seek(-1, os.SEEK_END)
+            last = output.read(1)
+            if not last:
+                raise OSError("cannot read log file boundary")
+            if last != b"\n":
+                line = b"\n" + line
+        if output.write(line) != len(line):
+            raise OSError("incomplete log write")
+        output.flush()
+
+
 class Logger:
     """Independent logger. Close it after the last event, even on failure."""
 
@@ -99,14 +124,15 @@ class Logger:
                     getattr(stream, "flush", None)
                 ):
                     raise TypeError("expected a text stream")
-                self._attach(stream, resources)
+                self._attach(_LineHandler(stream), resources)
             if file is not None:
-                output = resources.enter_context(Path(file).open("a", encoding="utf-8"))
-                self._attach(output, resources)
+                output = resources.enter_context(Path(file).open("a+b", buffering=0))
+                if not stat.S_ISREG(os.fstat(output.fileno()).st_mode):
+                    raise OSError("expected a regular log file")
+                self._attach(_FileLineHandler(output), resources)
             self._resources = resources.pop_all()
 
-    def _attach(self, stream: TextIO, resources: ExitStack) -> None:
-        handler = _LineHandler(stream)
+    def _attach(self, handler: logging.Handler, resources: ExitStack) -> None:
         resources.callback(handler.close)
         self._logger.addHandler(handler)
         resources.callback(self._logger.removeHandler, handler)

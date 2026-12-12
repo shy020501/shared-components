@@ -14,11 +14,4 @@ dependencies = []
 packages = ["src/shared_logging"]
 
 [tool.hatch.build.targets.sdist]
-include = [
-    "/component.yaml",
-    "/src/**/*.py",
-    "/src/**/py.typed",
-    "/examples/*.py",
-    "/tests/*.py",
-    "/tests/requirements.txt",
-]
+include = ["/src/**/*.py", "/src/**/py.typed"]

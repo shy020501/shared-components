@@ -1,5 +1,6 @@
 import json
 import logging
+import os
 import subprocess
 import sys
 from collections import UserDict
@@ -280,3 +281,82 @@ def test_no_fallback_for_unavailable_console(monkeypatch):
     monkeypatch.setattr(sys, "stderr", None)
     with pytest.raises(TypeError, match="text stream"):
         create_logger("job")
+
+
+@pytest.mark.parametrize("key", ["self", "level", "event"])
+def test_reserved_arguments_can_be_nested(key):
+    stream = StringIO()
+    logger = create_logger("job", stream=stream)
+    original = {key: 1, "Token": None}
+    try:
+        with pytest.raises(TypeError):
+            logger.log("INFO", "received", **original)
+        assert not stream.getvalue()
+        logger.log(level="INFO", event="received", source=original)
+    finally:
+        logger.close()
+    assert json.loads(stream.getvalue())["fields"] == {"source": {key: 1, "Token": "***"}}
+
+
+@pytest.mark.parametrize("ending", [b"", b"\n", b"\r\n"])
+def test_append_preserves_existing_bytes_and_separates_records(tmp_path, ending):
+    path = tmp_path / "existing.log"
+    original = '{"event":"이전"}'.encode() + ending
+    path.write_bytes(original)
+    stream = StringIO()
+    first = create_logger("job", file=path, stream=stream)
+    second = create_logger("job", file=path)
+    try:
+        first.log("DEBUG", "ignored")
+        with pytest.raises(TypeError):
+            first.log("INFO", "invalid", data=object())
+        assert path.read_bytes() == original
+        first.log("INFO", "first")
+        second.log("INFO", "second")
+    finally:
+        first.close()
+        second.close()
+    raw = path.read_bytes()
+    assert raw.startswith(original)
+    assert [json.loads(line)["event"] for line in raw.splitlines()] == ["이전", "first", "second"]
+    assert raw.splitlines()[1] == stream.getvalue().rstrip("\n").encode()
+
+
+def test_boundary_checked_at_each_write(tmp_path):
+    path = tmp_path / "events.log"
+    logger = create_logger("job", file=path)
+    try:
+        logger.log("INFO", "first")
+        with path.open("ab") as other:
+            other.write(b'{"event":"external"}')
+        logger.log("INFO", "last")
+    finally:
+        logger.close()
+    lines = path.read_bytes().splitlines()
+    assert [json.loads(line)["event"] for line in lines] == ["first", "external", "last"]
+
+
+def test_reject_non_regular_output_without_closing_host_stream():
+    stream = StringIO()
+    with pytest.raises(OSError):
+        create_logger("job", stream=stream, file=os.devnull)
+    assert not stream.closed
+
+
+@pytest.mark.parametrize(("operation", "result"), [("read", b""), ("write", 0)])
+def test_incomplete_file_io_aborts_without_overwriting(tmp_path, monkeypatch, operation, result):
+    path = tmp_path / "existing.log"
+    original = b'{"event":"original"}'
+    path.write_bytes(original)
+    with path.open("a+b", buffering=0) as output:
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "open", lambda *args, **kwargs: output)
+            patch.setattr(output, operation, lambda arg: result)
+            logger = create_logger("job", file=path)
+            try:
+                with pytest.raises(OSError):
+                    logger.log("INFO", "new")
+            finally:
+                logger.close()
+        assert output.closed
+    assert path.read_bytes() == original
