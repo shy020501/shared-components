@@ -6,28 +6,30 @@
 
 | 기준 | 값 |
 | --- | --- |
-| 구현 커밋 | `fad30abce879fdc0572c99c06b4c617aac6870bd` |
-| `src/shared_http_client` Git tree | `3cb69e6c3af7fdb3e86a967dca68300609c88771` |
+| 구현 커밋 | `c7ca1c232bcf7643f9fa91b2c75a18f1fc140da8` |
+| `src/shared_http_client` Git tree | `5be447425eb994e69aa323d2ee25f3debca99cf2` |
 | wheel | `shared_components_http_client-0.2.0-py3-none-any.whl` |
-| SHA-256 | `190e70ed26ab5e8bc53e9eb5b2d0cf58749d4dd0e58eb4a3efd8b5460c166798` |
+| SHA-256 | `f54d44cc593f716925aa49de4152437f3bdc8b30d33ddf56bb419f4d3903a900` |
 | 빌드 | Ubuntu 22.04 x86-64, CPython 3.13.18, build 1.6.1, Hatchling 1.33.0, 구현 커밋의 `requirements-dev.txt` |
 | 런타임 | Python >=3.10, HTTPX >=0.28.1,<0.29, HTTPcore ==1.0.9, 필수 Component 없음 |
 
 두 클라이언트에 [스트림과 응답 한도](README.md#스트림과-응답-한도)를 추가했다. `content`로 요청 반복자를 넘기고 `stream`과 `StreamResponse.body`로 한 번만 읽는 응답을 받을 수 있다. `max_response_bytes` 초과 시 `HttpClientError.kind`는 `too_large`다. 새 인자는 모두 기본 `None`이며 기존 버퍼 호출, 단계별 타임아웃, 재시도 기본값과 의존성은 유지한다. 기존 소비자는 코드 변경 없이 패키지 또는 두 소스 파일과 호스트 잠금을 교체할 수 있다. 새 경로에서는 요청 반복자 소유권, 응답 컨텍스트, 압축 형식과 부분 소비 시 부작용을 확인한다.
 
-초기 후보에서는 비동기 주입 전송과 반복자의 실행 문맥이 끊기고 일반 awaitable을 반환하는 `aclose()`가 실패했다. 수정본은 한 요청의 전송·읽기·종료를 같은 asyncio 작업에서 수행하고 반복자의 종료 결과를 기다린다. 초기 후보의 구현 커밋 `2bd6975c4ce9cd1398cea7fae9b179e595be2f9f`와 해시·소스 기록은 이력 커밋 `858f7d7a269ed7ae8edd526809a90641df15fbf6`에 보존했다. 복원에는 위 수정본을 사용한다.
+초기 후보에서는 비동기 주입 전송과 반복자의 실행 문맥이 끊기고 일반 awaitable을 반환하는 `aclose()`가 실패했다. 수정본은 한 요청의 전송·읽기·종료를 같은 asyncio 작업에서 수행하고 반복자의 종료 결과를 기다린다. 초기 후보의 구현 커밋 `2bd6975c4ce9cd1398cea7fae9b179e595be2f9f`와 해시·소스 기록은 이력 커밋 `858f7d7a269ed7ae8edd526809a90641df15fbf6`에 보존했다.
+
+추가 검토에서 읽기 중단을 처리하고 스트림을 닫을 때 호출자의 취소가 사라지는 문제를 수정했다. 또 양쪽 스트림 모두 원본 헤더의 독립 사본을 제공해 중계용 헤더를 편집해도 디코딩과 한도 판정이 유지된다. 직전 후보 `fad30abce879fdc0572c99c06b4c617aac6870bd`의 해시와 소스 정보는 이력 커밋 `d4c6e9d02f95136e8d18ccee54d638cf2ad43ea0`에 남아 있다. 복원에는 위 수정본을 사용한다.
 
 ### 0.2.0 검증과 복원
 
-HTTPX 0.28.1과 HTTPcore 1.0.9로 wheel과 소스 복사 각각 기본 시험 236건, 실제 루프백 48건과 예제를 확인했다. wheel의 별도 송수신 2건은 동기·비동기 각각 64 MiB씩 양방향으로 보내 해시와 점진적 전달을 확인했다. Linux에서 서버 포함 최대 RSS 증가량은 각각 4.25 MiB와 4.5 MiB였다. 같은 조건의 측정 예이며 메모리 상한 보장은 아니다. 기준선 `63b412d1b7fe70e5b5528311dd42295c07a01597`의 CLI를 변경 없이 로컬과 Linux amd64 컨테이너에서 실행했다. 컨테이너는 임시 빌드 사본에서 HTTP wheel과 해당 잠금 행만 교체하고 UID/GID 10001, 읽기 전용 루트, 외부 네트워크 차단 상태로 확인했다. 다른 Python 버전·OS·외부 서비스는 이번에 검증하지 않았다.
+HTTPX 0.28.1과 HTTPcore 1.0.9로 wheel과 소스 복사 각각 기본 시험 236건, 실제 루프백 58건과 예제를 확인했다. wheel의 별도 송수신 2건은 동기·비동기 각각 64 MiB씩 양방향으로 보내 해시와 점진적 전달을 확인했다. Linux에서 서버 포함 최대 RSS 증가량은 각각 4.125 MiB와 4.5 MiB였다. 같은 조건의 측정 예이며 메모리 상한 보장은 아니다. 기준선 `63b412d1b7fe70e5b5528311dd42295c07a01597`의 CLI를 변경 없이 로컬과 Linux amd64 컨테이너에서 실행했다. 컨테이너는 임시 빌드 사본에서 HTTP wheel과 해당 잠금 행만 교체하고 UID/GID 10001, 읽기 전용 루트, 외부 네트워크 차단 상태로 확인했다. 다른 Python 버전·OS·외부 서비스는 이번에 검증하지 않았다.
 
 저장소 루트에서 별도 환경에 복원한다. 두 사본에서 재빌드한 wheel과 그 안의 두 소스 파일을 대조했다.
 
 ```sh
 set -eu
-revision=fad30abce879fdc0572c99c06b4c617aac6870bd
+revision=c7ca1c232bcf7643f9fa91b2c75a18f1fc140da8
 component=components/core/http_client
-test "$(git rev-parse "$revision:$component/src/shared_http_client")" = 3cb69e6c3af7fdb3e86a967dca68300609c88771
+test "$(git rev-parse "$revision:$component/src/shared_http_client")" = 5be447425eb994e69aa323d2ee25f3debca99cf2
 restore=$(mktemp -d)
 umask 022
 mkdir "$restore/source"
@@ -39,7 +41,7 @@ python3.13 -m venv "$restore/builder"
 (
   cd "$restore"
   wheel=shared_components_http_client-0.2.0-py3-none-any.whl
-  printf '%s  %s\n' 190e70ed26ab5e8bc53e9eb5b2d0cf58749d4dd0e58eb4a3efd8b5460c166798 "$wheel" | sha256sum -c -
+  printf '%s  %s\n' f54d44cc593f716925aa49de4152437f3bdc8b30d33ddf56bb419f4d3903a900 "$wheel" | sha256sum -c -
   builder/bin/python -m zipfile -e "$wheel" unpacked
   diff -r source/src/shared_http_client unpacked/shared_http_client
 )
