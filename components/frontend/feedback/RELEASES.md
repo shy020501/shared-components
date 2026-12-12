@@ -2,9 +2,10 @@
 
 ## feedback 0.1.0 · 2026-12-12
 
-- 원본은 `shy020501/shared-components`의 `components/frontend/feedback`, 배포 기준 커밋은 `c7ba2747505c7de74f36f6beb043fcd1ee6fc220`이다. 소스 복사 대상 `src/`의 Git tree ID는 `4ebb745633290b6a50116de900baf2699e000015`다.
-- `@shared-components/feedback`의 기준 파일은 `shared-components-feedback-0.1.0.tgz`, SHA-256은 `7f2290e30a8a12c67ff0d199a6b17ea7db70f28de92c15133c83d7a8956f98f3`다. 외부에 발행하지 않은 로컬 기준본으로 Git에서 복원한다. 소비자는 도입한 파일과 체크섬을 호스트의 배포 보관소에 함께 보존한다.
+- 원본은 `shy020501/shared-components`의 `components/frontend/feedback`, 배포 기준 커밋은 `785851776b883cc38c53761f6cd7e9786033d30a`이다. 소스 복사 대상 `src/`의 Git tree ID는 `9abaf0358d4275a44ec082332dddfc1ef78941bc`다.
+- `@shared-components/feedback`의 기준 파일은 `shared-components-feedback-0.1.0.tgz`, SHA-256은 `4177d9c283704656ed79847f771a90b940b90120a415c76a588683104365e271`다. 외부에 발행하지 않은 로컬 기준본으로 Git에서 복원한다. 소비자는 도입한 파일과 체크섬을 호스트의 배포 보관소에 함께 보존한다.
 - 최초 공개 항목은 ToastProvider, useToast, Alert, Modal, ConfirmDialog, Loading, EmptyState와 [공개 타입](component.yaml)이다. 알림 기본 시간은 5000ms, 0이면 수동으로 닫는다. Provider 누락은 Error, 잘못된 메시지는 TypeError, 잘못된 시간은 RangeError다. [기본 문구와 콜백 계약](README.md#공개-계약)을 따른다. 이전 공개 버전이나 필수 마이그레이션은 없다.
+- CSS 선언은 feedback.css에만 적용한다. 호스트의 누락 CSS 진단, href 없는 요소가 있는 모달의 포커스 순환과 알림을 닫은 뒤의 포커스 복귀를 두 반입 방식에서 확인했다.
 - Node.js 24 이상, React와 React DOM 각각 `^19.0.0`을 제공하는 React Web 호스트용이다. 다른 Component 의존성은 없다. TSX 및 CSS 변환과 네이티브 dialog가 필요하다.
 - Ubuntu 22.04.5 x86-64, Node.js 24.23.0, npm 11.21.3으로 패키징했다. 기준 커밋의 Component와 저장소 루트에 있는 각 package-lock.json을 사용했다. React와 React DOM 19.3.1, TypeScript 6.0.3, Vitest 5.1.2, esbuild 0.28.2, Playwright Core 1.66.0, Chrome 158.0.8127.107에서 확인했다.
 - 별도 Linux amd64 Docker 소비자는 Node.js 24.24.0과 npm 11.21.3으로 두 방식의 오프라인 설치와 번들링을 수행했다. UID/GID 1000, 읽기 전용 루트, 마운트 없는 정적 서버에서 Chrome 키보드와 접근성 트리 시험을 통과했다. 다른 브라우저, 화면 낭독기의 음성 출력과 전체 지원 버전 조합은 미검증이다.
@@ -15,16 +16,16 @@
 
 ```sh
 set -e
-revision=c7ba2747505c7de74f36f6beb043fcd1ee6fc220
+revision=785851776b883cc38c53761f6cd7e9786033d30a
 component=components/frontend/feedback
-test "$(git rev-parse "$revision:$component/src")" = 4ebb745633290b6a50116de900baf2699e000015
+test "$(git rev-parse "$revision:$component/src")" = 9abaf0358d4275a44ec082332dddfc1ef78941bc
 restore=$(mktemp -d)
 mkdir "$restore/source"
 git archive "$revision:$component" | tar -xf - -C "$restore/source"
 (cd "$restore/source" && npm pack --offline --ignore-scripts --pack-destination "$restore")
 (
   cd "$restore"
-  echo '7f2290e30a8a12c67ff0d199a6b17ea7db70f28de92c15133c83d7a8956f98f3  shared-components-feedback-0.1.0.tgz' | sha256sum -c -
+  echo '4177d9c283704656ed79847f771a90b940b90120a415c76a588683104365e271  shared-components-feedback-0.1.0.tgz' | sha256sum -c -
   tar -xzf shared-components-feedback-0.1.0.tgz
   diff -r source/src package/src
   cmp source/package.json package/package.json
