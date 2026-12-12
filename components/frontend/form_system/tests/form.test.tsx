@@ -250,3 +250,189 @@ test("a rejected validator releases the lock and allows a clean retry", async ()
   await waitFor(() => expect(submit).toHaveBeenCalledWith({ title: "제목" }));
   expect(screen.queryByRole("alert")).toBeNull();
 });
+
+test("blocks the reserved root field even when it passes its own rules", async () => {
+  const user = userEvent.setup();
+  const submit = vi.fn();
+  render(
+    <Form defaultValues={{ root: "" }} onSubmit={submit}>
+      {({ register }) => (
+        <>
+          <input aria-label="예약 경로" {...register("root", { required: true })} />
+          <button>전송</button>
+          <button type="reset">초기화</button>
+        </>
+      )}
+    </Form>,
+  );
+  const button = screen.getByText("전송");
+  await user.click(button);
+  expect(submit).not.toHaveBeenCalled();
+  expect(screen.getByRole("alert").textContent).toContain("root");
+  await user.type(screen.getByLabelText("예약 경로"), "봄");
+  await user.click(button);
+  expect(submit).not.toHaveBeenCalled();
+  await user.click(screen.getByText("초기화"));
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("blocks reserved root descendants on a controlled field without a form default", async () => {
+  const user = userEvent.setup();
+  const submit = vi.fn();
+  render(
+    <Form<{ root?: { name: string } }> defaultValues={{}} onSubmit={submit}>
+      {({ control, describe }) => (
+        <>
+          <Controller
+            name="root.name"
+            control={control}
+            defaultValue=""
+            rules={{ required: true }}
+            render={({ field }) => <input {...field} {...describe(field.name)} />}
+          />
+          <button>전송</button>
+        </>
+      )}
+    </Form>,
+  );
+  await user.click(screen.getByText("전송"));
+  expect(submit).not.toHaveBeenCalled();
+  expect(screen.getByRole("alert").textContent).toContain("root");
+});
+
+test("preserves host help and focuses only this submission's errors, in DOM order", async () => {
+  const user = userEvent.setup();
+  const submit = vi.fn();
+  render(
+    <Form defaultValues={{ detail: "", profile: { root: "" }, form: "" }} onSubmit={submit}>
+      {({ register, describe, control }) => (
+        <>
+          <input {...register("detail")} aria-invalid="true" aria-describedby="help" />
+          <p id="help">입력 도움말</p>
+          <input
+            aria-label="첫째"
+            {...register("profile.root", { required: "첫째 오류" })}
+            {...describe("profile.root", "help")}
+          />
+          <Controller
+            name="form"
+            control={control}
+            rules={{ required: "둘째 오류" }}
+            render={({ field }) => (
+              <input aria-label="둘째" {...field} {...describe(field.name, "help")} />
+            )}
+          />
+          <button>전송</button>
+          <button type="reset">초기화</button>
+        </>
+      )}
+    </Form>,
+  );
+  const first = screen.getByLabelText("첫째");
+  const second = screen.getByLabelText("둘째");
+  const button = screen.getByText("전송");
+  expect(first.getAttribute("aria-describedby")).toBe("help");
+  await user.click(button);
+  expect(document.activeElement).toBe(first);
+  for (const [field, message] of [[first, "첫째 오류"], [second, "둘째 오류"]] as const) {
+    const ids = field.getAttribute("aria-describedby")!.split(" ");
+    expect(ids.map((id) => document.getElementById(id)?.textContent)).toEqual(["입력 도움말", message]);
+  }
+  await user.click(screen.getByText("초기화"));
+  expect(first.getAttribute("aria-describedby")).toBe("help");
+  expect(second.getAttribute("aria-describedby")).toBe("help");
+  expect(screen.queryByRole("alert")).toBeNull();
+  await user.type(first, "봄");
+  await user.click(button);
+  expect(document.activeElement).toBe(second);
+  expect(first.getAttribute("aria-describedby")).toBe("help");
+  await user.type(second, "가을");
+  await user.click(button);
+  await waitFor(() => expect(submit).toHaveBeenCalledWith({
+    detail: "", profile: { root: "봄" }, form: "가을",
+  }));
+  expect(document.activeElement).not.toBe(screen.getAllByRole("textbox")[0]);
+  expect(second.getAttribute("aria-describedby")).toBe("help");
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("blocks a root field created only through register", async () => {
+  const user = userEvent.setup();
+  const submit = vi.fn();
+  render(
+    <Form<{ root?: string }> defaultValues={{}} onSubmit={submit}>
+      {({ register }) => (
+        <>
+          <input {...register("root", { required: true })} />
+          <button>전송</button>
+        </>
+      )}
+    </Form>,
+  );
+  await user.click(screen.getByText("전송"));
+  expect(submit).not.toHaveBeenCalled();
+  expect(screen.getByRole("alert").textContent).toContain("root");
+});
+
+test("leaves a host's unrelated invalid control alone on failure and success", async () => {
+  const user = userEvent.setup();
+  const submit = vi.fn();
+  render(
+    <Form defaultValues={{ detail: "", name: "" }} onSubmit={submit}>
+      {({ register }) => (
+        <>
+          <input aria-label="부가" {...register("detail")} aria-invalid="true" />
+          <input aria-label="이름" {...register("name", { required: true })} />
+          <button>전송</button>
+        </>
+      )}
+    </Form>,
+  );
+  const name = screen.getByLabelText("이름");
+  await user.click(screen.getByText("전송"));
+  expect(document.activeElement).toBe(name);
+  await user.type(name, "봄{Enter}");
+  await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+  expect(document.activeElement).not.toBe(screen.getByLabelText("부가"));
+});
+
+test.each(["nested._f", "prototype", "name.constructor", "__proto__"])(
+  "rejects reserved path segments before registering %s",
+  (name) => {
+    let fields!: FormFields<Record<string, string>>;
+    render(
+      <Form<Record<string, string>> defaultValues={{}} onSubmit={vi.fn()}>
+        {(current) => { fields = current; return null; }}
+      </Form>,
+    );
+    expect(() => fields.register(name)).toThrow(TypeError);
+    expect(() => fields.describe(name)).toThrow(TypeError);
+  },
+);
+
+test.each(["nested._f", "nested.constructor", "nested.prototype", "nested.__proto__"])(
+  "blocks Controller path %s even without register or describe",
+  async (name) => {
+    const user = userEvent.setup();
+    const submit = vi.fn();
+    render(
+      <Form<Record<string, string>> defaultValues={{}} onSubmit={submit}>
+        {({ control }) => (
+          <>
+            <Controller
+              name={name}
+              control={control}
+              defaultValue=""
+              rules={{ required: true }}
+              render={({ field }) => <input {...field} />}
+            />
+            <button>전송</button>
+          </>
+        )}
+      </Form>,
+    );
+    await user.click(screen.getByText("전송"));
+    expect(submit).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert").textContent).toContain("예약");
+  },
+);

@@ -47,11 +47,24 @@ export function ContactForm({ save }: { save: (data: Contact) => Promise<void> }
 ### FormFields 속성
 
 - `register(name, options?)`의 결과를 입력에 펼친다. React Hook Form의 `FieldPath<T>`, `RegisterOptions`와 반환 속성에 오류 설명 속성을 더한다. 규칙 기본값은 없다. 예를 들어 숫자는 숫자 초기값과 `valueAsNumber: true`를 함께 사용한다. 기본 텍스트 값은 문자열이며 공백 제거는 자동으로 하지 않는다.
+- 최상위 `root`와 그 하위 경로는 React Hook Form의 전역 오류에 예약되어 있다. 초기값이나 현재 값, 제출 데이터에 최상위 `root` 키가 있으면 값과 무관하게 제출을 차단하고 `submitError`로 필드 이름 변경을 안내한다. `profile.root`처럼 다른 키 아래의 root는 사용할 수 있다. 경로 중 어느 위치든 `_f`, `__proto__`, `constructor`, `prototype`은 사용할 수 없다. `register`와 `describe`는 이런 경로에 TypeError를 던진다. 이 함수를 거치지 않은 제어형 입력도 초기값, 현재 값 또는 제출 데이터에 예약된 키가 있거나 폼 내부 컨트롤 이름에 위 네 경로 조각이 있으면 제출을 차단하고 `submitError`로 알린다.
 - `control`은 React Hook Form의 `Control<T>`다. 제어형 입력에서는 `Controller`에 넘기고 실제 입력에 `{...field} {...describe(field.name)}`를 전달한다. 같은 필드에 register를 중복 적용하지 않는다. 사용자 정의 입력은 ref, 이름, 입력·포커스 이벤트, ARIA 속성을 실제 포커스 가능한 DOM 요소까지 전달한다.
-- `errors: FieldErrors<T>`는 초기에는 비어 있다. 제출할 때마다 검증한다. 다음 제출이나 초기화까지 이전 오류가 보일 수 있다. 중첩 경로는 `profile.name`처럼 점으로 구분한다. `describe(name)`은 오류가 없으면 빈 객체, 있으면 `aria-invalid`와 오류 설명을 가리키는 `aria-describedby`를 반환한다. 첫 번째 포커스 가능한 오류 입력으로 DOM 순서에 따라 이동한다. 설명은 폼 끝의 경고 영역에 일반 텍스트로 표시한다. 메시지가 없는 규칙의 기본 문구는 “입력값을 확인해 주세요.”다.
+- `errors: FieldErrors<T>`는 초기에는 비어 있다. 제출할 때마다 검증한다. 다음 제출이나 초기화까지 이전 오류가 보일 수 있다. 중첩 경로는 `profile.name`처럼 점으로 구분한다. `describe(name, helpId?)`는 오류가 없으면 빈 객체 또는 도움말을 가리키는 `aria-describedby`를 반환한다. 오류가 있으면 `aria-invalid`를 설정하고 도움말 뒤에 오류 설명 ID를 붙인다. 검증 실패 시 이번 폼의 오류 설명과 연결된 첫 번째 포커스 가능한 입력으로 DOM 순서에 따라 이동한다. 성공 시 포커스를 옮기지 않는다. 설명은 폼 끝의 경고 영역에 일반 텍스트로 표시한다. 메시지가 없는 규칙의 기본 문구는 “입력값을 확인해 주세요.”다.
 - `isSubmitting`은 기본 false다. 검증과 제출 중 내부 fieldset이 비활성화되고 폼에 aria-busy가 설정된다. 같은 폼의 중복 제출과 초기화는 무시한다. DOM 밖에서 작동하는 커스텀 컨트롤은 이 값을 사용해 호스트가 비활성화한다.
 - `submitError: string | undefined`는 초기에는 undefined다. 검증 함수나 제출 콜백에서 예외가 발생하면 “제출하지 못했습니다. 다시 시도해 주세요.”를 표시한다. 원래 예외를 기록하거나 화면에 표시하지 않는다. 다음 제출 시작 또는 초기화 시 지운다. 예상 가능한 필드 오류는 검증 함수에서 설명 문자열로 반환한다.
 - `reset(): void` 또는 `type="reset"` 버튼으로 최초 값과 빈 오류 상태를 복원한다. 성공하거나 실패해도 자동으로 초기화하지 않는다. 마운트가 끝나면 폼 상태가 사라진다. 검증 중 언마운트하면 제출을 시작하지 않는다. 이미 시작한 요청은 호스트가 관리한다.
+
+### 기존 도움말과 오류 설명을 함께 표시하기
+
+호스트가 정한 고유한 도움말 ID를 `describe`에 넘긴다. 기본 입력은 `register` 결과 다음에, 제어형 입력은 `field` 다음에 펼친다. 이후 `aria-describedby`를 다시 덮어쓰지 않는다. 오류가 사라지거나 초기화되면 도움말만 연결된다.
+
+```tsx
+<>
+  <p id="contact-help">이름을 성과 함께 입력하세요.</p>
+  <input aria-label="이름" {...register("name", { required: true })}
+    {...describe("name", "contact-help")} />
+</>
+```
 
 ## 테마와 운영 조건
 
@@ -81,5 +94,13 @@ python scripts/verify_portability.py --component form_system
 ```
 
 [사용자 이벤트 테스트](tests/form.test.tsx)는 필수값, 수량 경계, 오류와 재제출, 초기화와 언마운트를 확인한다. 두 반입 방식 모두 원본과 격리된 소비자에서 타입 검사와 실제 브라우저 예제를 통과해야 한다.
+
+[CSS 타입 선언](src/form.css.d.ts)은 form.css에만 적용된다. 전역 CSS 선언이 없는 새 호스트에서 위 반입 방식 중 하나를 적용한 뒤 [타입 회귀 시험](tests/host-css.ts)을 호스트의 src/에 복사한다. TypeScript 6.0.3과 React 19 타입이 설치된 호스트 루트에서 다음 명령을 실행한다.
+
+```sh
+./node_modules/.bin/tsc --noEmit --noUncheckedSideEffectImports -p tsconfig.json
+```
+
+호스트의 tsconfig.json에 시험 파일을 포함한다. 컴포넌트의 CSS를 찾고 누락된 호스트 CSS에만 예상한 오류가 생기면 통과한다. 오류를 가리는 전역 선언이 생기면 사용하지 않은 `@ts-expect-error`로 실패한다.
 
 최초 버전은 0.1.0이다. 저장소의 [배포 이력](RELEASES.md)에서 기준 커밋, 복원과 롤백 절차를 확인한다. 업데이트 전 기존 tarball 또는 복사본, 사용자 패치와 호스트 잠금을 별도로 보관하고 새 환경에서 검증한다.

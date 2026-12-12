@@ -22,7 +22,7 @@ export type FormFields<T extends FieldValues> = {
     options?: RegisterOptions<T, K>,
   ) => UseFormRegisterReturn<K> & Description;
   control: Control<T>;
-  describe: (name: FieldPath<T>) => Description;
+  describe: (name: FieldPath<T>, helpId?: string) => Description;
   errors: FieldErrors<T>;
   isSubmitting: boolean;
   submitError: string | undefined;
@@ -35,6 +35,22 @@ export type FormProps<T extends FieldValues> = {
   children: (fields: FormFields<T>) => ReactNode;
   className?: string;
 };
+
+// RHF stores field metadata at _f and cannot register prototype paths.
+const internalKeys = new Set(["_f", "__proto__", "constructor", "prototype"]);
+
+function hasInternalPath(name: string) {
+  return name.split(".").some((part) => internalKeys.has(part));
+}
+
+// Controller can supply values without going through register or describe.
+function hasInternalKey(value: unknown, seen = new WeakSet<object>()): boolean {
+  if (!value || typeof value !== "object" || seen.has(value)) return false;
+  seen.add(value);
+  return Object.entries(value).some(([key, child]) =>
+    hasInternalPath(key) || hasInternalKey(child, seen)
+  );
+}
 
 // Stop at each FieldError. Its ref may point into a cyclic DOM tree.
 function collectErrors(errors: object, messages: Map<string, string>, prefix = "") {
@@ -60,6 +76,7 @@ export function Form<T extends FieldValues>({
   const {
     register,
     handleSubmit,
+    getValues,
     control,
     reset,
     formState: { errors, isSubmitting, submitCount },
@@ -70,6 +87,7 @@ export function Form<T extends FieldValues>({
   });
   const fields = useRef<HTMLFieldSetElement>(null);
   const busy = useRef(false);
+  const focusInvalid = useRef(false);
   const id = useId();
   const messages = new Map<string, string>();
   collectErrors(errors, messages);
@@ -78,21 +96,44 @@ export function Form<T extends FieldValues>({
     return id + "-" + encodeURIComponent(name);
   }
 
-  function describe(name: FieldPath<T>): Description {
-    return messages.has(name)
-      ? { "aria-invalid": true, "aria-describedby": errorId(name) }
-      : {};
+  function describe(name: FieldPath<T>, helpId?: string): Description {
+    if (hasInternalPath(name)) throw new TypeError("예약된 필드 경로입니다.");
+    if (!messages.has(name)) return helpId ? { "aria-describedby": helpId } : {};
+    return {
+      "aria-invalid": true,
+      "aria-describedby": helpId ? helpId + " " + errorId(name) : errorId(name),
+    };
   }
 
-  // Focus after the disabled fieldset has reopened and descriptions exist.
+  // Wait until controls are enabled and this submission's descriptions exist.
   useLayoutEffect(() => {
-    if (!submitCount || !fields.current) return;
-    const inputs = fields.current.querySelectorAll<HTMLElement>('[aria-invalid="true"]');
+    if (!focusInvalid.current || !fields.current) return;
+    focusInvalid.current = false;
+    const errorIds = new Set(Array.from(messages.keys(), errorId));
+    const inputs = fields.current.querySelectorAll<HTMLElement>("[aria-describedby]");
     for (const input of inputs) {
+      const ids = input.getAttribute("aria-describedby")!.split(/\s+/);
+      if (!ids.some((token) => errorIds.has(token))) continue;
       input.focus();
       if (input.ownerDocument.activeElement === input) break;
     }
   }, [submitCount]);
+
+  // React Hook Form clears the root error tree before deciding whether to submit.
+  function rejectReservedKeys(...sources: T[]) {
+    if (sources.some((values) => Object.hasOwn(values, "root"))) {
+      setSubmitError("root는 예약된 필드 이름입니다. 다른 이름을 사용해 주세요.");
+      return true;
+    }
+    // Prototype paths may have been discarded before getValues can see them.
+    const inputs = fields.current?.elements ?? [];
+    if (sources.some((values) => hasInternalKey(values)) ||
+        Array.from(inputs).some((input) => hasInternalPath(input.getAttribute("name") ?? ""))) {
+      setSubmitError("예약된 필드 경로입니다. 다른 이름을 사용해 주세요.");
+      return true;
+    }
+    return false;
+  }
 
   async function submit() {
     // Two submit events can arrive before React renders isSubmitting.
@@ -100,9 +141,13 @@ export function Form<T extends FieldValues>({
     busy.current = true;
     setSubmitError(undefined);
     try {
-      await handleSubmit((values) => {
-        if (fields.current) return onSubmit(values);
-      })();
+      if (rejectReservedKeys(initial, getValues())) return;
+      await handleSubmit(
+        (values) => {
+          if (fields.current && !rejectReservedKeys(values)) return onSubmit(values);
+        },
+        () => { focusInvalid.current = true; },
+      )();
     } catch {
       if (fields.current) setSubmitError("제출하지 못했습니다. 다시 시도해 주세요.");
     } finally {
@@ -132,7 +177,7 @@ export function Form<T extends FieldValues>({
     >
       <fieldset ref={fields} className="sc-form__fields" disabled={isSubmitting}>
         {children({
-          register: (name, options) => ({ ...register(name, options), ...describe(name) }),
+          register: (name, options) => ({ ...describe(name), ...register(name, options) }),
           control,
           describe,
           errors,

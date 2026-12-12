@@ -26,8 +26,12 @@ function BookingForm({ onSubmit }: Pick<FormProps<Booking>, "onSubmit">) {
         <>
           <label>
             예약자
-            <input {...register("name", { required: "예약자를 입력하세요." })} />
+            <input
+              {...register("name", { required: "예약자를 입력하세요." })}
+              {...describe("name", "booking-help")}
+            />
           </label>
+          <span id="booking-help">예약 확인에 사용할 이름입니다.</span>
           <Controller
             name="slot"
             control={control}
@@ -51,7 +55,7 @@ async function until(condition: () => boolean) {
 }
 
 function checkDescription(input: HTMLElement, expected: string) {
-  const id = input.getAttribute("aria-describedby");
+  const id = input.getAttribute("aria-describedby")?.split(" ").at(-1);
   if (!id || input.getAttribute("aria-invalid") !== "true" ||
       document.getElementById(id)?.textContent !== expected) {
     throw Error("Missing error description");
@@ -71,6 +75,16 @@ export async function verify() {
       throw Error("Simulated failure");
     }
   };
+  let reservedCalls = 0;
+  flushSync(() => root.render(
+    <Form key="reserved" defaultValues={{ root: "" }} onSubmit={() => { reservedCalls++; }}>
+      {({ register }) => <input {...register("root", { required: true })} />}
+    </Form>,
+  ));
+  host.querySelector("form")!.requestSubmit();
+  await until(() => !!host.querySelector('[role="alert"]'));
+  if (reservedCalls || !host.textContent?.includes("root")) throw Error("Reserved field submitted");
+
   flushSync(() => root.render(<BookingForm onSubmit={submit} />));
 
   const form = host.querySelector<HTMLFormElement>("form.booking")!;
@@ -81,8 +95,16 @@ export async function verify() {
   if (getComputedStyle(form.querySelector("fieldset")!).rowGap !== "12px" ||
       !name.getClientRects().length) throw Error("Missing form styles or input");
 
+  // Simulate an independent host error before the registered fields.
+  const detail = document.createElement("input");
+  detail.setAttribute("aria-invalid", "true");
+  detail.setAttribute("aria-describedby", "booking-help");
+  form.querySelector("fieldset")!.prepend(detail);
   save.click();
   await until(() => document.activeElement === name);
+  if (!name.getAttribute("aria-describedby")?.startsWith("booking-help ")) {
+    throw Error("Help disconnected on failure");
+  }
   checkDescription(name, "예약자를 입력하세요.");
   checkDescription(slot, "시간을 선택하세요.");
   if (requests.length) throw Error("Invalid submission");
@@ -108,10 +130,12 @@ export async function verify() {
 
   save.click();
   await until(() => requests.length === 2 && form.getAttribute("aria-busy") === "false");
-  if (form.querySelector('[role="alert"]') ||
+  if (document.activeElement === detail || form.querySelector('[role="alert"]') ||
       requests.some((data) => data.name !== "봄" || data.slot !== "morning")) {
     throw Error("Retry did not submit the expected values");
   }
+  detail.remove();
   form.querySelector<HTMLButtonElement>('button[type="reset"]')!.click();
   await until(() => name.value === "" && slot.value === "");
+  if (name.getAttribute("aria-describedby") !== "booking-help") throw Error("Help lost on reset");
 }
