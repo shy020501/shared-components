@@ -1,0 +1,25 @@
+[build-system]
+requires = ["hatchling>=1.26,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "shared-components-storage"
+version = "0.1.0"
+description = "Atomic local object storage with bounded file transfers."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/shared_storage"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "/component.yaml",
+    "/src/**/*.py",
+    "/src/**/py.typed",
+    "/examples/*.py",
+    "/tests/*.py",
+    "/tests/*.sh",
+    "/tests/requirements.txt",
+]

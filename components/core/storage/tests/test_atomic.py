@@ -1,0 +1,178 @@
+import errno
+import os
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier, Event
+
+import pytest
+from shared_storage import LocalStorage
+
+
+@pytest.mark.parametrize("operation", ["put", "put_file", "download_to"])
+def test_one_winner_even_when_both_writers_reach_publication(tmp_path, monkeypatch, operation):
+    store = LocalStorage(tmp_path / "volume")
+    output = tmp_path / "output"
+    for label in ["a", "b"]:
+        store.put(label, label.encode())
+        (tmp_path / label).write_bytes(label.encode())
+    link = os.link
+    ready = Barrier(2, timeout=10)
+
+    def simultaneous(*args, **kwargs):
+        ready.wait()
+        return link(*args, **kwargs)
+
+    def save(label):
+        try:
+            if operation == "put":
+                store.put("nested/key", label.encode())
+            elif operation == "put_file":
+                store.put_file("nested/key", tmp_path / label)
+            else:
+                store.download_to(label, output)
+        except FileExistsError:
+            return None
+        return label.encode()
+
+    monkeypatch.setattr(os, "link", simultaneous)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(save, ["a", "b"]))
+    assert results.count(None) == 1
+    actual = output.read_bytes() if operation == "download_to" else store.get("nested/key")
+    assert actual in results
+    assert not list(tmp_path.rglob(".shared-storage-*"))
+
+
+def test_overwrite_last_publication_wins(tmp_path, monkeypatch):
+    store = LocalStorage(tmp_path / "volume")
+    store.put("key", b"old")
+    data = b"a" * (2**20 + 7)
+    source = tmp_path / "source"
+    source.write_bytes(data)
+    writing, resume = Event(), Event()
+    write = os.write
+
+    def pause(fd, pending):
+        count = write(fd, pending)
+        if not writing.is_set():
+            writing.set()
+            assert resume.wait(10)
+        return count
+
+    monkeypatch.setattr(os, "write", pause)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        first = pool.submit(store.put_file, "key", source, overwrite=True)
+        try:
+            assert writing.wait(10)
+            assert store.get("key") == b"old"
+            store.put("key", b"second", overwrite=True)
+            assert store.get("key") == b"second"
+        finally:
+            resume.set()
+        first.result()
+    assert store.get("key") == data
+    assert not list(tmp_path.rglob(".shared-storage-*"))
+
+
+@pytest.mark.parametrize("operation", ["put", "put_file", "download_to"])
+@pytest.mark.parametrize("fault", ["space", "interrupt", "fsync", "replace", "link", "zero"])
+def test_failed_write_keeps_previous_state(tmp_path, monkeypatch, operation, fault):
+    store = LocalStorage(tmp_path / "volume")
+    overwrite = fault != "link"
+    target = tmp_path / "output"
+    if overwrite:
+        store.put("key", b"old")
+        target.write_bytes(b"old")
+    store.put("input", b"new")
+    source = tmp_path / "input"
+    source.write_bytes(b"new")
+    write = os.write
+
+    def fail(*args, **kwargs):
+        if fault == "zero":
+            return 0
+        if fault in {"space", "interrupt"}:
+            write(args[0], args[1][:1])
+            if fault == "interrupt":
+                raise KeyboardInterrupt
+        raise OSError(errno.ENOSPC, "no space")
+
+    method = fault if fault in {"fsync", "replace", "link"} else "write"
+    with monkeypatch.context() as patch:
+        patch.setattr(os, method, fail)
+        with pytest.raises(KeyboardInterrupt if fault == "interrupt" else OSError) as raised:
+            if operation == "put":
+                store.put("key", b"new", overwrite=overwrite)
+            elif operation == "put_file":
+                store.put_file("key", source, overwrite=overwrite)
+            else:
+                store.download_to("input", target, overwrite=overwrite)
+    if fault != "interrupt":
+        assert raised.value.errno == (errno.EIO if fault == "zero" else errno.ENOSPC)
+    if overwrite:
+        assert store.get("key") == target.read_bytes() == b"old"
+    else:
+        assert not store.exists("key") and not target.exists()
+    assert source.read_bytes() == store.get("input") == b"new"
+    assert not list(tmp_path.rglob(".shared-storage-*"))
+
+
+@pytest.mark.parametrize("download", [True, False])
+def test_read_error_after_first_block(tmp_path, monkeypatch, download):
+    store = LocalStorage(tmp_path / "volume")
+    source, output = tmp_path / "source", tmp_path / "output"
+    source.write_bytes(b"new")
+    output.write_bytes(b"old")
+    store.put("input", b"new")
+    store.put("key", b"old")
+    read = os.read
+
+    def partial(fd, size):
+        if os.lseek(fd, 0, os.SEEK_CUR):
+            raise OSError(errno.EIO, "read error")
+        return read(fd, 1)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "read", partial)
+        with pytest.raises(OSError, match="read error"):
+            if download:
+                store.download_to("input", output, overwrite=True)
+            else:
+                store.put_file("key", source, overwrite=True)
+    assert store.get("key") == output.read_bytes() == b"old"
+    assert not list(tmp_path.rglob(".shared-storage-*"))
+
+
+def test_short_writes_are_retried(tmp_path, monkeypatch):
+    store = LocalStorage(tmp_path)
+    write = os.write
+    monkeypatch.setattr(os, "write", lambda fd, data: write(fd, data[:2]))
+    store.put("key", b"abcdefg")
+    assert store.get("key") == b"abcdefg"
+
+
+def test_no_descriptor_leaks_on_copy_failure(tmp_path, monkeypatch):
+    store = LocalStorage(tmp_path / "volume")
+    store.put("key", b"data")
+    handles = set()
+    original_open, original_close = os.open, os.close
+
+    def tracked_open(*args, **kwargs):
+        fd = original_open(*args, **kwargs)
+        handles.add(fd)
+        return fd
+
+    def tracked_close(fd):
+        handles.remove(fd)
+        original_close(fd)
+
+    def fail(fd, data):
+        raise InterruptedError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "open", tracked_open)
+        patch.setattr(os, "close", tracked_close)
+        patch.setattr(os, "write", fail)
+        with pytest.raises(InterruptedError):
+            store.download_to("key", tmp_path / "out")
+    assert not handles
+    assert not list(tmp_path.rglob(".shared-storage-*"))

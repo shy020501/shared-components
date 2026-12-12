@@ -1,0 +1,107 @@
+# Storage Manager
+
+호스트가 지정한 로컬 볼륨에 논리 키로 파일을 보관한다. 보고서나 첨부 파일을 복사하는 동안 독자에게 기존 완성본을 계속 제공하고, 쓰기가 끝난 뒤 새 파일을 한 번에 공개할 때 쓴다. 작은 값은 바이트로 읽고 쓸 수 있다.
+
+## 지원 환경과 설치
+
+Python 3.10 이상에서 표준 라이브러리만 사용한다. 별도 서비스, 프레임워크, 다른 Component, CPU별 드라이버나 설정용 환경변수가 필요 없다. 대소문자를 구분하고 디렉터리 파일 디스크립터(FD), `O_DIRECTORY`, `O_NOFOLLOW`, 하드 링크와 원자적 이름 교체를 지원하는 POSIX 로컬 파일 시스템이 필요하다. Linux x86-64에서 검증했다. Windows, S3와 네트워크 파일 시스템은 지원하지 않는다.
+
+아래 명령은 이 디렉터리에서 실행한다. 두 방식은 각각 새 환경에서 사용한다.
+
+**wheel 설치가 기본이다.** 새 소비자 디렉터리에 예제와 wheel만 가져간다.
+
+```sh
+host=$(mktemp -d)
+python -m pip wheel --no-deps -w "$host" .
+cp examples/basic.py "$host/"
+python -m venv "$host/env"
+"$host/env/bin/python" -m pip install --no-index "$host"/*.whl
+"$host/env/bin/python" "$host/basic.py"
+```
+
+**소스 복사** 시에는 [src/shared_storage](src/shared_storage)의 Python 파일과 타입 표시 파일을 같은 이름의 패키지로 가져간다.
+
+```sh
+host=$(mktemp -d)
+mkdir "$host/shared_storage"
+cp src/shared_storage/*.py src/shared_storage/py.typed "$host/shared_storage/"
+cp examples/basic.py "$host/"
+python -m venv "$host/env"
+"$host/env/bin/python" "$host/basic.py"
+```
+
+두 경우 모두 [실행 예제](examples/basic.py)는 임시 루트에 파일을 저장하고 다운로드한 뒤 `stored 5 bytes`를 출력한다.
+
+## 최소 사용법
+
+```python
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from shared_storage import LocalStorage, Storage
+
+with TemporaryDirectory() as folder:
+    store: Storage = LocalStorage(Path(folder) / "objects")
+    store.put("notes/1", b"hello")
+    assert store.get("notes/1") == b"hello"
+    assert store.stat("notes/1").size_bytes == 5
+```
+
+## 공개 계약
+
+[명세](component.yaml)의 세 타입을 `shared_storage`에서 import한다. `Storage`는 호스트가 구현체를 주입할 수 있는 동기 `Protocol`이다. `isinstance`는 메서드 존재만 확인한다. 블로킹 I/O를 실행할 스레드와 호출 수명은 호스트가 정한다.
+
+- `LocalStorage(root: Path)`는 루트가 없으면 부모와 함께 생성한다. 상대 루트는 생성 당시 작업 디렉터리를 기준으로 고정한다. 인스턴스는 루트 경로와 파일 시스템 식별 정보를 보관하며, 호출이 끝나면 모든 FD를 닫는다. 루트가 사라지거나 다른 장치·inode로 바뀌면 오류를 낸다.
+- `ObjectStat(size_bytes: int, modified_at: datetime | None = None)`은 경로를 담지 않는 불변 값이다. 로컬 구현은 시간대가 있는 UTC 수정 시각을 제공한다.
+
+| Storage와 LocalStorage의 메서드 | 결과와 부작용 |
+| --- | --- |
+| `put(key: str, data: bytes, *, overwrite: bool = False) -> None` | 전체 바이트를 저장한다. |
+| `get(key: str) -> bytes` | 객체 전체를 메모리에 읽는다. |
+| `put_file(key: str, source: Path, *, overwrite: bool = False) -> None` | 원본을 그대로 두고 1 MiB씩 복사한다. |
+| `download_to(key: str, destination: Path, *, overwrite: bool = False) -> None` | 기존 부모 디렉터리에 1 MiB씩 복사한다. |
+| `exists(key: str) -> bool` | 정상 키가 누락된 경우에만 False다. |
+| `stat(key: str) -> ObjectStat` | 파일 크기와 수정 시각을 반환한다. |
+| `delete(key: str) -> bool` | 객체를 삭제하면 True, 누락이면 False다. 빈 부모 디렉터리는 유지한다. |
+
+- 키는 `reports/2026/result`처럼 슬래시로 구분한다. 절대 경로, 드라이브 경로, 빈 문자열·구간, `.`, `..`, 역슬래시, NUL, `.shared-storage-`로 시작하는 구간은 `ValueError`다. 다운로드 파일명에도 이 접두사를 쓸 수 없다. 객체와 디렉터리는 같은 이름을 공유할 수 없다.
+- `get`, `stat`, `download_to`의 객체 누락, 원본 또는 다운로드 부모 누락은 `FileNotFoundError`다. 기존 일반 파일과 충돌하면 `FileExistsError`다. `overwrite=True`로만 교체한다. 바이트가 아닌 데이터나 bool 이외의 덮어쓰기 값은 `TypeError`다.
+- 접근 거부는 `PermissionError`, 디렉터리·특수 파일·링크·디스크 오류는 `OSError` 계열로 전달한다. OS 오류에는 파일명이 포함될 수 있으므로 민감한 키와 경로를 로그에 노출하지 않는다.
+
+## 공개 시점과 경로 보호
+
+루트, 키, 업로드 원본, 다운로드 대상 모두 경로 구간을 하나씩 링크 비추적 모드로 연다. 이후 작업은 열린 부모 FD를 기준으로 진행한다. 기존 심볼릭 링크를 거부한다. 검사 직후 부모가 링크로 교체돼도 이미 연 디렉터리에서 작업한다. 최종 검사와 교체·삭제 시스템 호출 사이에 링크가 생기면 링크 항목 자체가 교체·삭제될 수 있다. 링크가 가리키는 파일에는 접근하지 않는다.
+
+쓰기 세 메서드는 대상과 같은 디렉터리에 고유 임시 파일을 만들고 쓰기·`fsync`·닫기를 마친다. 기본 저장은 하드 링크 생성에 성공한 한 요청만 공개한다. 덮어쓰기는 원자적 교체로 마지막에 공개한 완성본이 남는다. 이미 연 독자는 이전 파일을 끝까지 읽을 수 있다. 새 파일과 디렉터리의 생성 모드는 각각 `0600`, `0700`이며 호스트의 umask가 적용된다. 교체된 파일의 기존 권한과 소유자를 복사하지 않는다.
+
+공개 전에 복사·동기화가 실패하거나 쓰기가 취소되면 임시 파일을 지우고 기존 파일을 유지한다. 새로 만든 부모 디렉터리는 남을 수 있다. 공개 후 임시 이름 제거 실패나 응답 유실 시에는 이미 저장됐을 수 있으므로 재시도 전에 실제 내용과 소유권을 확인한다. 파일 단위 원자성을 제공한다. 전원 장애 시 디렉터리 내구성, 여러 키 또는 DB와의 일괄 확정, 자동 재시도는 호스트가 관리한다.
+
+## 컨테이너와 복구
+
+이미지 빌드 중 wheel을 설치한다. 실행 시 호스트가 non-root 계정 전용 영속 볼륨을 마운트하고 경로를 주입한다. 생성 전에 마운트를 확인해야 한다. 컨테이너 쓰기 레이어에 둔 파일은 교체 시 소실될 수 있다. 원본 읽기, 상위 디렉터리 탐색, 대상 디렉터리 생성·쓰기·삭제 권한과 새 파일 전체를 담을 공간이 필요하다.
+
+호스트가 신뢰하는 일반 파일 경로만 입출력에 사용한다. 상대 입출력 경로는 호출 시점 작업 디렉터리 기준이다. 외부 입력을 그대로 경로로 넘기지 않는다. 전송 중 원본 수정, 외부 사용자의 디렉터리 이동·하드 링크 삽입·마운트 변경·임시 이름 조작을 허용하지 않는다. 전용 루트와 입출력 폴더를 분리한다.
+
+강제 종료 시 루트 하위 또는 다운로드 부모에 `.shared-storage-<소문자 16진수 32자리>.tmp`가 남을 수 있다. **해당 볼륨을 쓰는 모든 프로세스를 중지하고 종료를 확인한 뒤** 호스트가 전용 경로에서 이 패턴과 일치하는 소유 파일만 링크를 따라가지 않고 제거한다. 수정 시각만으로 활성 쓰기를 판별하지 않는다. 공개한 이름은 남겨 둔다.
+
+## 검증과 업데이트
+
+이 디렉터리에서 non-root 계정과 새 가상환경을 사용한다.
+
+```sh
+python -m pip install . -r tests/requirements.txt
+python -m pytest -q tests
+python examples/basic.py
+```
+
+[공통 계약](tests/test_contract.py)은 메모리 대역과 임시 볼륨에서 실행한다. 로컬 구현에는 [경로·권한·링크 교체](tests/test_paths.py)와 [동시 공개·중단·디스크 오류](tests/test_atomic.py) 시험을 적용한다. 테스트 도구는 런타임에 필요 없다.
+
+별도 부하 시험은 Linux Docker Engine, Compose, cgroup v2의 `memory.peak`, 기본 이미지 공급원과 4 GiB 이상 여유 공간이 필요하다.
+
+```sh
+python -m pip install 'build>=1.2,<2' 'hatchling>=1.26,<2'
+sh tests/verify_docker.sh
+```
+
+[컨테이너 시험](tests/transfer.py)은 전용 볼륨을 새 컨테이너에서 다시 열어 중단 복구를 확인한다. 256 MiB 제한에서 64 MiB와 1 GiB를 각각 생성·업로드·다운로드하고 중간 취소를 주입한다. 크기·SHA-256·청크·최대 RSS·컨테이너 메모리를 출력한다. 해시 일치, 최대 RSS 64 MiB 미만, OOM 없음, 임시 파일 정리가 성공 조건이다. 컨테이너 사용량에는 페이지 캐시도 포함된다.
+
+[배포 이력](RELEASES.md)의 기준 커밋과 해시를 보존한다. 업데이트 시 공개 계약과 파일 형식을 비교하고 별도 볼륨의 복사본으로 복원과 호스트 동작을 먼저 확인한다.
