@@ -78,13 +78,26 @@ async function exercise(page, url, cards, width) {
   if (cards) await press("Tab");
   await press("Space");
   await check(["Ax1"], 5, "3 / 3", "오름차순");
+  if (cards) await focused(role("button", "3페이지"));
   await show("short");
+  if (cards) await focused(next);
   await check(["Ax1"], 3, "2 / 2", "오름차순");
   await show("full");
   await check(["Ax7", "Ax6"], 5, "2 / 3", "오름차순");
-  await filter.focus();
+  if (cards) {
+    await focused(next);
+    await press("Shift+Tab");
+    await focused(role("button", "1페이지"));
+    await press("Shift+Tab");
+    await press("Shift+Tab");
+    await focused(filter);
+  } else {
+    await filter.focus();
+  }
+  await press("End");
   await press("z");
   await check([], 0, "", "오름차순");
+  await focused(filter);
   await press("Backspace");
   await check(["Ax3", "Ax5"], 5, "1 / 3", "오름차순");
   await show("loading");
@@ -95,6 +108,25 @@ async function exercise(page, url, cards, width) {
   assert.equal(await status.count(), 0);
   await show("full");
   await check(["Ax1", "Bx2"], 7, "1 / 4");
+  if (cards) {
+    // A page removed by the host must not strand keyboard focus on the body.
+    await page.goto(url + "?cards");
+    await search.waitFor();
+    for (let i = 0; i < 7; i++) await press("Tab");
+    await focused(role("button", "4페이지"));
+    await press("Enter");
+    assert.equal(await role("button", "4페이지").getAttribute("aria-current"), "page");
+    await show("short");
+    const third = role("button", "3페이지");
+    await focused(third);
+    assert.equal(await third.getAttribute("aria-current"), "page");
+    await show("empty");
+    await focused(search);
+    await show("full");
+    await press("Tab");
+    await show("short");
+    await focused(filter);
+  }
   await show("duplicate");
   await page.getByText("DataTable requires unique, non-empty IDs", { exact: true }).waitFor();
   return snapshots;

@@ -17,6 +17,7 @@ const rows = ["Ax1", "Bx2", "Ax3", "D4", "Ax5", "Ax6", "Ax7"].map((title, id) =>
 
 function show(state = "full") {
   const data = state === "short" ? rows.slice(0, 5)
+    : state === "empty" ? []
     : state === "duplicate" ? [...rows, rows[6]] : rows;
   flushSync(() => root.render(<View {...props} rows={data} getRowId={book => book.title}
     loading={state === "loading" || state === "error"} error={state === "error" ? "<b>실패</b>" : undefined}

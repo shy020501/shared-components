@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { DataTable, useDataTable, type DataTableProps } from "@shared-components/data-table";
@@ -24,6 +25,18 @@ export const props: DataTableProps<Book> = {
 // The host owns the entire view, including the controls and announcements.
 export function BookCards(input: DataTableProps<Book>) {
   const table = useDataTable(input);
+  const search = useRef<HTMLInputElement>(null);
+  const currentPage = useRef<HTMLButtonElement>(null);
+  const focusedPage = useRef<HTMLButtonElement | null>(null);
+
+  useLayoutEffect(() => {
+    // Restore only when the host removed the focused button.
+    if (focusedPage.current && !focusedPage.current.isConnected) {
+      focusedPage.current = null;
+      (currentPage.current ?? search.current)?.focus();
+    }
+  });
+
   if (table.status === "error") return <p role="alert">{table.error}</p>;
   if (table.status === "loading") return <p role="status">도서 조회 중…</p>;
 
@@ -32,7 +45,7 @@ export function BookCards(input: DataTableProps<Book>) {
   return (
     <section key={table.viewKey} aria-label="도서 카드">
       <label>도서 검색
-        <input type="search" value={table.search} onChange={e => table.setSearch(e.currentTarget.value)} />
+        <input ref={search} type="search" value={table.search} onChange={e => table.setSearch(e.currentTarget.value)} />
       </label>
       <div>
         <label>제목 필터
@@ -48,6 +61,9 @@ export function BookCards(input: DataTableProps<Book>) {
         <nav aria-label="카드 페이지 이동">
           {Array.from({ length: table.pageCount }, (_, index) => (
             <button key={index} type="button" aria-current={index + 1 === table.page ? "page" : undefined}
+              ref={index + 1 === table.page ? currentPage : undefined}
+              onFocus={event => { focusedPage.current = event.currentTarget; }}
+              onBlur={() => { focusedPage.current = null; }}
               onClick={() => table.setPage(index + 1)}>{index + 1}페이지</button>
           ))}
         </nav>
@@ -92,7 +108,9 @@ export async function verify() {
   if (books() !== "산,강" || !status()?.includes("오름차순")) throw Error("card sort");
   flushSync(() => button("2페이지").click());
   if (books() !== "바다" || button("2페이지").getAttribute("aria-current") !== "page") throw Error("card page");
+  button("2페이지").focus();
   cards({ rows: props.rows.slice(0, 2) });
+  if (document.activeElement !== button("1페이지")) throw Error("card page focus");
   if (books() !== "산,바다" || !status()?.includes("1 / 1")) throw Error("card shrink");
 
   show({ loading: true });
