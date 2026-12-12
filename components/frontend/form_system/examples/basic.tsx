@@ -85,6 +85,27 @@ export async function verify() {
   await until(() => !!host.querySelector('[role="alert"]'));
   if (reservedCalls || !host.textContent?.includes("root")) throw Error("Reserved field submitted");
 
+  // A Controller can bypass both register and describe. RHF may drop the
+  // invalid key entirely, so the mounted input name must also be checked.
+  for (const path of ["nested.'constructor'", 'nested["constructor"]', "nested[_f]"]) {
+    flushSync(() => root.render(
+      <Form<Record<string, string>> key={path} defaultValues={{}} onSubmit={() => { reservedCalls++; }}>
+        {({ control }) => (
+          <Controller
+            name={path}
+            control={control}
+            defaultValue=""
+            rules={{ required: true }}
+            render={({ field }) => <input {...field} />}
+          />
+        )}
+      </Form>,
+    ));
+    host.querySelector("form")!.requestSubmit();
+    await until(() => !!host.querySelector('[role="alert"]'));
+    if (reservedCalls || !host.textContent?.includes("필드 경로")) throw Error("Invalid path submitted");
+  }
+
   flushSync(() => root.render(<BookingForm onSubmit={submit} />));
 
   const form = host.querySelector<HTMLFormElement>("form.booking")!;

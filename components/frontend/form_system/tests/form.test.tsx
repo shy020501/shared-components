@@ -396,8 +396,15 @@ test("leaves a host's unrelated invalid control alone on failure and success", a
   expect(document.activeElement).not.toBe(screen.getByLabelText("부가"));
 });
 
-test.each(["nested._f", "prototype", "name.constructor", "__proto__"])(
-  "rejects reserved path segments before registering %s",
+const invalidPaths = [
+  "nested._f", "nested.constructor", "nested.prototype", "nested.__proto__",
+  "nested.'constructor'", 'nested["constructor"]', "nested['prototype']",
+  'nested."__proto__"', "nested[_f]", 'nested["_f"]', "nested.'_f'",
+  "nested..name", ".nested", "nested.", "nested[name]", "nested'field",
+];
+
+test.each([...invalidPaths, "", "prototype", "name.constructor", "__proto__"])(
+  "rejects ambiguous or reserved paths before registering %s",
   (name) => {
     let fields!: FormFields<Record<string, string>>;
     render(
@@ -410,7 +417,7 @@ test.each(["nested._f", "prototype", "name.constructor", "__proto__"])(
   },
 );
 
-test.each(["nested._f", "nested.constructor", "nested.prototype", "nested.__proto__"])(
+test.each(invalidPaths)(
   "blocks Controller path %s even without register or describe",
   async (name) => {
     const user = userEvent.setup();
@@ -433,6 +440,44 @@ test.each(["nested._f", "nested.constructor", "nested.prototype", "nested.__prot
     );
     await user.click(screen.getByText("전송"));
     expect(submit).not.toHaveBeenCalled();
-    expect(screen.getByRole("alert").textContent).toContain("예약");
+    expect(screen.getByRole("alert").textContent).toContain("필드 경로");
   },
 );
+
+test("submits a numeric dot path and resets with unnamed controls", async () => {
+  const user = userEvent.setup();
+  const submit = vi.fn();
+  render(
+    <Form defaultValues={{ rows: [{ name: "" }] }} onSubmit={submit}>
+      {({ register }) => (
+        <>
+          <input aria-label="첫 행" {...register("rows.0.name", { required: "이름 필요" })} />
+          <output>안내</output>
+          <button>전송</button>
+          <button type="reset">초기화</button>
+        </>
+      )}
+    </Form>,
+  );
+  const name = screen.getByLabelText<HTMLInputElement>("첫 행");
+  await user.click(screen.getByText("전송"));
+  expect(explanation(name)).toBe("이름 필요");
+  expect(submit).not.toHaveBeenCalled();
+  await user.type(name, "봄");
+  await user.click(screen.getByText("전송"));
+  expect(submit).toHaveBeenCalledWith({ rows: [{ name: "봄" }] });
+  await user.click(screen.getByText("초기화"));
+  expect(name.value).toBe("");
+});
+
+test("rejects a noncanonical key in the data even without a named DOM control", async () => {
+  const submit = vi.fn();
+  render(
+    <Form defaultValues={{ nested: { '["constructor"]': "" } }} onSubmit={submit}>
+      {() => <button>전송</button>}
+    </Form>,
+  );
+  await userEvent.setup().click(screen.getByText("전송"));
+  expect(submit).not.toHaveBeenCalled();
+  expect(screen.getByRole("alert").textContent).toContain("필드 경로");
+});

@@ -39,16 +39,19 @@ export type FormProps<T extends FieldValues> = {
 // RHF stores field metadata at _f and cannot register prototype paths.
 const internalKeys = new Set(["_f", "__proto__", "constructor", "prototype"]);
 
-function hasInternalPath(name: string) {
-  return name.split(".").some((part) => internalKeys.has(part));
+function isUnsupportedPath(name: string) {
+  // RHF also splits on quotes and brackets, dropping empty segments. Accept
+  // only dot paths so registration, error IDs and submitted names agree.
+  return /[\[\]'"]/.test(name) ||
+    name.split(".").some((part) => !part || internalKeys.has(part));
 }
 
 // Controller can supply values without going through register or describe.
-function hasInternalKey(value: unknown, seen = new WeakSet<object>()): boolean {
+function hasUnsupportedKey(value: unknown, seen = new WeakSet<object>()): boolean {
   if (!value || typeof value !== "object" || seen.has(value)) return false;
   seen.add(value);
   return Object.entries(value).some(([key, child]) =>
-    hasInternalPath(key) || hasInternalKey(child, seen)
+    isUnsupportedPath(key) || hasUnsupportedKey(child, seen)
   );
 }
 
@@ -97,7 +100,7 @@ export function Form<T extends FieldValues>({
   }
 
   function describe(name: FieldPath<T>, helpId?: string): Description {
-    if (hasInternalPath(name)) throw new TypeError("예약된 필드 경로입니다.");
+    if (isUnsupportedPath(name)) throw new TypeError("지원하지 않는 필드 경로입니다.");
     if (!messages.has(name)) return helpId ? { "aria-describedby": helpId } : {};
     return {
       "aria-invalid": true,
@@ -120,16 +123,19 @@ export function Form<T extends FieldValues>({
   }, [submitCount]);
 
   // React Hook Form clears the root error tree before deciding whether to submit.
-  function rejectReservedKeys(...sources: T[]) {
+  function rejectUnsupportedKeys(...sources: T[]) {
     if (sources.some((values) => Object.hasOwn(values, "root"))) {
       setSubmitError("root는 예약된 필드 이름입니다. 다른 이름을 사용해 주세요.");
       return true;
     }
     // Prototype paths may have been discarded before getValues can see them.
     const inputs = fields.current?.elements ?? [];
-    if (sources.some((values) => hasInternalKey(values)) ||
-        Array.from(inputs).some((input) => hasInternalPath(input.getAttribute("name") ?? ""))) {
-      setSubmitError("예약된 필드 경로입니다. 다른 이름을 사용해 주세요.");
+    const unsupportedName = Array.from(inputs).some((input) => {
+      const name = input.getAttribute("name");
+      return name !== null && isUnsupportedPath(name);
+    });
+    if (unsupportedName || sources.some((values) => hasUnsupportedKey(values))) {
+      setSubmitError("지원하지 않는 필드 경로입니다. 다른 이름을 사용해 주세요.");
       return true;
     }
     return false;
@@ -141,10 +147,10 @@ export function Form<T extends FieldValues>({
     busy.current = true;
     setSubmitError(undefined);
     try {
-      if (rejectReservedKeys(initial, getValues())) return;
+      if (rejectUnsupportedKeys(initial, getValues())) return;
       await handleSubmit(
         (values) => {
-          if (fields.current && !rejectReservedKeys(values)) return onSubmit(values);
+          if (fields.current && !rejectUnsupportedKeys(values)) return onSubmit(values);
         },
         () => { focusInvalid.current = true; },
       )();

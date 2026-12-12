@@ -47,7 +47,9 @@ export function ContactForm({ save }: { save: (data: Contact) => Promise<void> }
 ### FormFields 속성
 
 - `register(name, options?)`의 결과를 입력에 펼친다. React Hook Form의 `FieldPath<T>`, `RegisterOptions`와 반환 속성에 오류 설명 속성을 더한다. 규칙 기본값은 없다. 예를 들어 숫자는 숫자 초기값과 `valueAsNumber: true`를 함께 사용한다. 기본 텍스트 값은 문자열이며 공백 제거는 자동으로 하지 않는다.
-- 최상위 `root`와 그 하위 경로는 React Hook Form의 전역 오류에 예약되어 있다. 초기값이나 현재 값, 제출 데이터에 최상위 `root` 키가 있으면 값과 무관하게 제출을 차단하고 `submitError`로 필드 이름 변경을 안내한다. `profile.root`처럼 다른 키 아래의 root는 사용할 수 있다. 경로 중 어느 위치든 `_f`, `__proto__`, `constructor`, `prototype`은 사용할 수 없다. `register`와 `describe`는 이런 경로에 TypeError를 던진다. 이 함수를 거치지 않은 제어형 입력도 초기값, 현재 값 또는 제출 데이터에 예약된 키가 있거나 폼 내부 컨트롤 이름에 위 네 경로 조각이 있으면 제출을 차단하고 `submitError`로 알린다.
+- 경로는 비어 있지 않은 이름을 점으로 연결한다. 예를 들어 `profile.name`, `rows.0.name`을 사용할 수 있다. React Hook Form이 다른 경로로 해석하는 따옴표(`'`, `"`), 대괄호(`[`, `]`)와 빈 조각은 허용하지 않는다. 어느 위치든 `_f`, `__proto__`, `constructor`, `prototype`은 내부 예약 키다. `register`와 `describe`는 이런 표기와 예약 키에 TypeError를 던진다.
+- `Controller`만 사용해도 초기값, 현재 값, 제출 데이터의 키와 폼 내부 컨트롤의 name 속성에 같은 경로 규칙을 적용한다. 위반 시 제출을 차단하고 `submitError`로 알린다. name 속성이 없는 버튼과 보조 요소는 검사에서 제외한다.
+- 최상위 `root`와 그 하위 경로는 React Hook Form의 전역 오류에 예약되어 있다. 초기값이나 현재 값, 제출 데이터에 최상위 `root` 키가 있으면 값과 무관하게 제출을 차단하고 `submitError`로 필드 이름 변경을 안내한다. `profile.root`처럼 다른 키 아래의 root는 사용할 수 있다.
 - `control`은 React Hook Form의 `Control<T>`다. 제어형 입력에서는 `Controller`에 넘기고 실제 입력에 `{...field} {...describe(field.name)}`를 전달한다. 같은 필드에 register를 중복 적용하지 않는다. 사용자 정의 입력은 ref, 이름, 입력·포커스 이벤트, ARIA 속성을 실제 포커스 가능한 DOM 요소까지 전달한다.
 - `errors: FieldErrors<T>`는 초기에는 비어 있다. 제출할 때마다 검증한다. 다음 제출이나 초기화까지 이전 오류가 보일 수 있다. 중첩 경로는 `profile.name`처럼 점으로 구분한다. `describe(name, helpId?)`는 오류가 없으면 빈 객체 또는 도움말을 가리키는 `aria-describedby`를 반환한다. 오류가 있으면 `aria-invalid`를 설정하고 도움말 뒤에 오류 설명 ID를 붙인다. 검증 실패 시 이번 폼의 오류 설명과 연결된 첫 번째 포커스 가능한 입력으로 DOM 순서에 따라 이동한다. 성공 시 포커스를 옮기지 않는다. 설명은 폼 끝의 경고 영역에 일반 텍스트로 표시한다. 메시지가 없는 규칙의 기본 문구는 “입력값을 확인해 주세요.”다.
 - `isSubmitting`은 기본 false다. 검증과 제출 중 내부 fieldset이 비활성화되고 폼에 aria-busy가 설정된다. 같은 폼의 중복 제출과 초기화는 무시한다. DOM 밖에서 작동하는 커스텀 컨트롤은 이 값을 사용해 호스트가 비활성화한다.
