@@ -66,3 +66,22 @@ Docker 시험은 Linux Docker Engine, Compose의 inline Dockerfile 지원, cgrou
 이 호스트의 최초 버전은 0.1.0이다. 위 명령에서 `HEAD`를 보존한 전체 호스트 커밋으로 바꾸면 소스와 두 잠금 입력, SHA-256 목록이 함께 복원된다. [Database](../../components/core/database/RELEASES.md), [Storage](../../components/core/storage/RELEASES.md), [Task Manager](../../components/services/task_manager/RELEASES.md)의 0.1.0 기준 wheel을 로컬 패치 없이 사용한다. 직접 재빌드한 wheel의 이름과 체크섬도 같아야 한다. 불일치 시 설치를 중단하고 빌드 도구, Python ABI와 출처를 확인한다.
 
 업데이트 전에는 이전 커밋, 산출물과 체크섬, 잠금, 호스트 패치 및 같은 시점의 DB와 볼륨 백업을 보관한다. 새 외부 버전과 전이 의존성을 함께 해석해 `requirements.txt`를 고정하고, 세 로컬 패키지까지 포함한 `runtime.lock`과 대상 wheel의 `SHA256SUMS`를 함께 갱신한다. 격리된 사본에서 위 두 시험을 반복한다. 이 예제의 첫 마이그레이션은 빈 DB와 동일 스키마 재기동만 지원한다. 이전 운영 데이터의 자동 변환이나 복원은 제공하지 않는다.
+
+### 0.1.0 복원 기록 · 2026-12-12
+
+호스트 기준 커밋 `fec2d66460567ad06689d6aca3c6d0fd6dbfa9ff`의 `examples/backend`를 포함한 소스를 새 디렉터리에 복원했다. 별도 캐시로 위 두 명령을 실행해 wheel 17개와 설치 버전, HTTP·보상 및 재기동 동작을 확인했다. 최초 버전이므로 이전 호스트에서의 업그레이드는 시험할 대상이 없다. 빌드에는 CPython 3.13.18, build 1.6.1, Hatchling 1.33.0, Docker Engine 29.10.1과 Compose 5.8.1을 사용했다.
+
+| SIGKILL 지점 | 복구 전 DB | 복구 전 파일 | 재전송 후 |
+| --- | --- | --- | --- |
+| 이름 공개 직전 | writing | 임시 파일만 존재 | 새 키로 완료 |
+| 검증 직후 | writing | 저장본 존재 | 기존 시도 정리 후 새 키로 완료 |
+| COMMIT 성공 직후 | complete | 저장본 존재 | 기존 키 유지 |
+
+세 번 모두 종료 코드는 137이었다. 별도 취소 시험에서 본문과 COMMIT 실행 중 취소는 재조회 결과가 모두 `failed`였다. 실제 커밋이 끝난 뒤 응답 유실과 취소를 주입하면 모두 `complete`였다. COMMIT 중 취소 결과는 실행마다 달라질 수 있으므로 둘 중 어느 결과라도 DB와 파일이 일치해야 통과한다.
+
+| 왕복 바이트 | SHA-256 | 최대 RSS (KiB) | cgroup 피크 (바이트) |
+| ---: | --- | ---: | ---: |
+| 67,108,864 | `cf9bded2791db47a5724d8196bc61c86d6ab6d11cbdd39dbbe1f46f334f342c7` | 75,872 | 268,435,456 |
+| 1,073,741,824 | `f205ba75dbfb0cf8d6660153d90e68be380a9c0cb358b2a6a892009d8aa4c489` | 74,424 | 268,804,096 |
+
+두 컨테이너 모두 `memory.max`는 268,435,456바이트였고 `oom`과 `oom_kill`이 0이었다. 1 GiB 전송 시 기록한 피크는 설정값보다 360 KiB 높았다.
