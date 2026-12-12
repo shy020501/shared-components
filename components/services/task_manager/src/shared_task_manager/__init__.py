@@ -100,10 +100,13 @@ class LocalTaskManager:
         if asyncio.current_task() in self._tasks.values():
             raise RuntimeError("a managed job cannot await its own shutdown")
         self._closed = True
-        self._factories.clear()
         tasks = self._tasks.copy()
         for task_id in tasks:
             self.cancel(task_id)
+        # Active jobs release their factory when they settle, even if this
+        # close waiter is cancelled. Only retired retry factories remain here.
+        for task_id in self._factories.keys() - self._tasks.keys():
+            self._factories.pop(task_id, None)
         if tasks:
             # Cancelling a close waiter must not interrupt a job's finally block.
             await asyncio.wait(tasks.values())
@@ -140,7 +143,9 @@ class LocalTaskManager:
             snapshot = replace(snapshot, status="failed", error_code="task_failed")
         else:
             snapshot = replace(snapshot, status="succeeded", progress=100, result=task.result())
-            self._factories.pop(task_id, None)
         self._snapshots[task_id] = snapshot
-        del self._tasks[task_id]
+        self._tasks.pop(task_id, None)
+        # Releasing the last reference can synchronously call back into get().
+        if self._closed or snapshot.status == "succeeded":
+            self._factories.pop(task_id, None)
         return snapshot

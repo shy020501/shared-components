@@ -480,3 +480,80 @@ async def test_self_cancel_matches_actual_task_outcome(handle_cancel):
     assert not manager.cancel(key)
     await manager.close()
     assert manager.get(key) == expected
+
+
+@pytest.mark.parametrize("settle_by", ["get", "callback", "close"])
+@async_test
+async def test_factory_release_can_reenter_the_manager(settle_by):
+    import weakref
+
+    manager = LocalTaskManager(1)
+    ready = asyncio.Event()
+    observed = []
+    errors = []
+    asyncio.get_running_loop().set_exception_handler(lambda _, context: errors.append(context))
+
+    async def job(report):
+        ready.set()
+        return 42
+
+    def on_release():
+        view = manager.get(key)
+        cancelled = manager.cancel(key)
+        try:
+            manager.retry(key)
+        except (ValueError, RuntimeError) as exc:
+            observed.append((view, cancelled, type(exc)))
+
+    weakref.finalize(job, on_release)
+    key = manager.submit(job)
+    del job
+    await ready.wait()
+    expected = Snapshot(key, "succeeded", 100, 42)
+    if settle_by == "get":
+        assert manager.get(key) == expected
+    elif settle_by == "callback":
+        await asyncio.sleep(0)
+    else:
+        await manager.close()
+    gc.collect()
+    retry_error = RuntimeError if settle_by == "close" else ValueError
+    assert observed == [(expected, False, retry_error)]
+    await manager.close()
+    assert manager.get(key) == expected
+    assert not errors
+
+
+@pytest.mark.parametrize("failed", [False, True])
+@async_test
+async def test_close_releases_factories_after_terminal_state(failed):
+    import weakref
+
+    manager = LocalTaskManager(1)
+    ready = asyncio.Event()
+    observed = []
+
+    async def job(report):
+        report(35)
+        ready.set()
+        if failed:
+            raise ValueError
+        await asyncio.Event().wait()
+
+    weakref.finalize(job, lambda: observed.append(manager.get(key)))
+    key = manager.submit(job)
+    del job
+    await ready.wait()
+    if failed:
+        assert manager.get(key).status == "failed"
+        assert not observed
+    await manager.close()
+    # A queued done callback may still hold the failed task and its traceback.
+    await asyncio.sleep(0)
+    gc.collect()
+    expected = (
+        Snapshot(key, "failed", 35, error_code="task_failed")
+        if failed
+        else Snapshot(key, "cancelled", 35, cancel_requested=True)
+    )
+    assert observed == [expected]
