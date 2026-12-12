@@ -47,7 +47,9 @@ public_api:
       HttpClient와 같은 제한과 실패 규칙이다.
       async request(method: str, url: str | httpx.URL, *, headers: Mapping[str, str] | None = None,
       params: Mapping[str, str | int | float | bool | None] | None = None, json: object = None)
-      -> httpx.Response는 읽기 취소를 지원하며 반복 취소 시에도 응답 정리 후 취소를 전파한다. async with 종료 또는 await aclose()로 풀을 닫는다.
+      -> httpx.Response는 응답 헤더 대기와 본문 읽기 중 취소를 지원한다.
+      반복 취소 시에도 전송 자원을 정리한 뒤 첫 취소를 전파한다.
+      async with 종료 또는 await aclose()로 풀을 닫는다.
   - name: shared_http_client.HttpClientError
     signature: >-
       HttpClientError(kind: Literal["timeout", "transport", "status"], status: int | None, attempts: int)

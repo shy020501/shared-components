@@ -34,6 +34,11 @@ def server(caplog):
         def do_GET(self):
             clients.append(self.client_address)
             if self.path.startswith("/wait"):
+                if self.path == "/wait-body":
+                    self.send_response(200)
+                    self.send_header("Content-Length", "2")
+                    self.end_headers()
+                    self.wfile.write(b"a")
                 received.set()
                 # The peer must close its socket on timeout or cancellation.
                 self.connection.settimeout(5)
@@ -195,7 +200,7 @@ def test_large_timeout(server):
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("path", ["/", "/fail", "/truncated"])
+@pytest.mark.parametrize("path", ["/", "/fail", "/truncated", "/wait", "/wait-body"])
 def test_cancel_during_response_close_releases_only_slot(server, path):
     url, marker, clients, _, disconnected = server
 
@@ -220,7 +225,7 @@ def test_cancel_during_response_close_releases_only_slot(server, path):
                 return await super().handle_async_request(request)
 
         transport = ObservedTransport(limits=httpx.Limits(max_connections=1))
-        async with AsyncHttpClient(timeout=1, transport=transport) as client:
+        async with AsyncHttpClient(timeout=0.3, transport=transport) as client:
             task = asyncio.create_task(client.request("GET", url + path))
             await asyncio.wait_for(closing.wait(), 2)
             task.cancel()
@@ -236,5 +241,33 @@ def test_cancel_during_response_close_releases_only_slot(server, path):
             assert response.elapsed.total_seconds() >= 0
             assert len(clients) == 2
         assert await asyncio.to_thread(disconnected.wait, 2)
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("path", ["/wait", "/wait-body"])
+@pytest.mark.parametrize("repeated", [False, True])
+def test_cancel_during_io_releases_only_slot(server, path, repeated):
+    url, marker, clients, received, disconnected = server
+
+    async def run():
+        transport = httpx.AsyncHTTPTransport(limits=httpx.Limits(max_connections=1))
+        async with AsyncHttpClient(timeout=1, transport=transport) as client:
+
+            async def caller():
+                with pytest.raises(asyncio.CancelledError, match="first"):
+                    await client.request("GET", url + path)
+
+            task = asyncio.create_task(caller())
+            assert await asyncio.to_thread(received.wait, 2)
+            task.cancel("first")
+            if repeated:
+                await asyncio.sleep(0)
+                task.cancel("second")
+            await asyncio.wait_for(task, 2)
+            assert await asyncio.to_thread(disconnected.wait, 2)
+            for _ in range(2):
+                assert (await client.request("GET", url + "/next")).text == marker
+            assert len(clients) == 3
 
     asyncio.run(run())

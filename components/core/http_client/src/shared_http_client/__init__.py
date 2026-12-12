@@ -5,17 +5,18 @@ from __future__ import annotations
 import asyncio
 import math
 import time
-from collections.abc import Coroutine, Mapping
+from collections.abc import Callable, Coroutine, Mapping
 from contextlib import suppress
 from datetime import timedelta
 from types import TracebackType
-from typing import Any, Literal, NoReturn
+from typing import Any, Literal, NoReturn, TypeVar
 
 import httpcore
 import httpx
 
 __all__ = ["AsyncHttpClient", "HttpClient", "HttpClientError"]
 
+_T = TypeVar("_T")
 _Kind = Literal["timeout", "transport", "status"]
 _Params = Mapping[str, str | int | float | bool | None]
 
@@ -218,24 +219,16 @@ class HttpClient:
 
 
 async def _finish(
-    operation: Coroutine[Any, Any, None],
+    operation: Coroutine[Any, Any, _T],
     *,
-    response: httpx.Response | None = None,
-    trace: _Trace | None = None,
-) -> None:
-    """Forward cancellation once to an active read, never to cleanup."""
+    can_cancel: Callable[[], bool] | None = None,
+) -> _T:
+    """Forward only the first cancellation to active I/O, never to cleanup."""
     task = asyncio.create_task(operation)
     try:
-        await asyncio.shield(task)
+        return await asyncio.shield(task)
     except asyncio.CancelledError:
-        # HTTPX marks the response closed *before* awaiting stream.aclose().
-        # HTTPcore can also start closing internally on a failed read.
-        if (
-            response is not None
-            and not response.is_closed
-            and trace is not None
-            and not trace.closing
-        ):
+        if can_cancel is not None and can_cancel():
             task.cancel()
         while not task.done():
             with suppress(asyncio.CancelledError, Exception):
@@ -243,16 +236,6 @@ async def _finish(
         if not task.cancelled():
             task.exception()  # Consume cleanup failures without masking cancellation.
         raise
-
-
-async def _consume(response: httpx.Response) -> None:
-    try:
-        await response.aread()
-    except BaseException:
-        with suppress(Exception):
-            await response.aclose()
-        raise
-    await response.aclose()
 
 
 class AsyncHttpClient:
@@ -301,6 +284,43 @@ class AsyncHttpClient:
                 pass
             _raise_clean(RuntimeError("transport close failed"))
 
+    async def _send(
+        self, request: httpx.Request, trace: _Trace, attempt: int, retry: bool
+    ) -> httpx.Response | HttpClientError | None:
+        response: httpx.Response | None = None
+
+        def can_cancel() -> bool:
+            # HTTPcore can already be closing after a timeout before it returns
+            # headers. HTTPX marks a response closed before awaiting its stream.
+            return not trace.closing and (response is None or not response.is_closed)
+
+        async def exchange() -> httpx.Response | HttpClientError | None:
+            nonlocal response
+            try:
+                started = time.monotonic()
+                response = await self._transport.handle_async_request(request)
+                response.request = request
+                if not response.is_success:
+                    error = _status(response, attempt, retry)
+                    await response.aclose()
+                    return error
+                try:
+                    await response.aread()
+                except BaseException:
+                    with suppress(Exception):
+                        await response.aclose()
+                    raise
+                await response.aclose()
+                response.elapsed = timedelta(seconds=time.monotonic() - started)
+                return response
+            except Exception as exc:
+                # Convert failures inside the task so the raw exception never
+                # crosses into a caller that might be handling another error.
+                status = None if response is None else response.status_code
+                return _failure(exc, status, attempt, retry)
+
+        return await _finish(exchange(), can_cancel=can_cancel)
+
     async def request(
         self,
         method: str,
@@ -313,8 +333,6 @@ class AsyncHttpClient:
         for attempt in range(1, self._limit + 1):
             if self._closed:
                 _raise_clean(RuntimeError("client is closed"))
-            retry = False
-            status = None
             try:
                 merged = self._headers.copy()
                 merged.update(headers or {})
@@ -327,20 +345,17 @@ class AsyncHttpClient:
                     json=json,
                     extensions={"timeout": self._timeout.as_dict(), "trace": trace.async_},
                 )
-                retry = _retry(request, attempt, self._limit)
-                started = time.monotonic()
-                response = await self._transport.handle_async_request(request)
-                response.request = request
-                status = response.status_code
-                if response.is_success:
-                    await _finish(_consume(response), response=response, trace=trace)
-                    response.elapsed = timedelta(seconds=time.monotonic() - started)
-                    return response
-                error = _status(response, attempt, retry)
-                await _finish(response.aclose())
-            except Exception as exc:
-                error = _failure(exc, status, attempt, retry)
-            if error is not None:
-                _raise_clean(error)
+            except Exception:
+                result: httpx.Response | HttpClientError | None = HttpClientError(
+                    "transport", None, attempt
+                )
+            else:
+                result = await self._send(
+                    request, trace, attempt, _retry(request, attempt, self._limit)
+                )
+            if isinstance(result, httpx.Response):
+                return result
+            if result is not None:
+                _raise_clean(result)
             await asyncio.sleep(_delay(attempt))
         raise AssertionError("unreachable")

@@ -415,7 +415,12 @@ def test_request_during_host_exception(client_type, outcome):
         assert error.__context__ is error.__cause__ is None
         assert marker not in "".join(traceback.format_exception(error))
 
-    client = client_type(timeout=1, transport=Transport(handler))
+    async def async_handler(request):
+        await asyncio.sleep(0)
+        return handler(request)
+
+    transport = Transport(async_handler if client_type is AsyncHttpClient else handler)
+    client = client_type(timeout=1, transport=transport)
 
     async def run():
         async with client:
