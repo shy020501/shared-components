@@ -153,12 +153,13 @@ export async function exercise({ browser, up, restart, outage, remember, output,
     if (request.method() === "POST" && request.url().endsWith("/api/books")) writes.push(1);
   };
   page.on("request", observe);
-  await field.fill("강");
+  await field.fill("\u0085강\u0085");
   await field.press("Enter");
   await page.getByText("목록에 같은 제목이 있음을 확인했습니다.").waitFor();
   await row("강").waitFor();
   page.off("request", observe);
   check(writes.length === 1 && await row("강").count() === 1);
+  check(await row("강").textContent() === "강");
   stage("Unicode title limits and request size");
   const oversized = "📚".repeat(101);
   await field.fill(oversized);

@@ -83,6 +83,16 @@ function SignIn({ open, uncertain }: { open: () => void; uncertain: () => void }
   </section>;
 }
 
+// Match NewBook's Unicode White_Space rule. JS trim differs for U+0085 and U+FEFF.
+function bookTitle(value: string) {
+  const space = /\p{White_Space}/u;
+  let start = 0;
+  let end = value.length;
+  while (start < end && space.test(value[start])) start++;
+  while (end > start && space.test(value[end - 1])) end--;
+  return value.slice(start, end);
+}
+
 function BookFields({ fields, saved, busy }: {
   fields: FormFields<{ title: string }>;
   saved?: Book;
@@ -99,7 +109,7 @@ function BookFields({ fields, saved, busy }: {
   return <>
     <label ref={label}>책 제목<input disabled={busy}
       {...fields.register("title", { validate: value => {
-        const title = value.trim();
+        const title = bookTitle(value);
         if (!title) return "책 제목을 입력하세요.";
         return Array.from(title).length <= 100 || "책 제목은 100자까지 입력하세요.";
       } })} /></label>
@@ -143,19 +153,20 @@ function Library({ initial, logout, denied }: {
   }
   async function add(values: { title: string }) {
     if (busy) return;
+    const title = bookTitle(values.title);
     setBusy(true);
     setError("");
     setNotice("");
     setPending("");
     try {
-      const book = await request<Book>("/api/books", initial.csrf, values);
+      const book = await request<Book>("/api/books", initial.csrf, { title });
       setBooks([book, ...books]);
       setSaved(book);
       setNotice("목록에 추가했습니다.");
     } catch (e) {
       if (e instanceof Failure && [401, 403].includes(e.status)) return denied();
       if (!(e instanceof Failure) || e.status >= 500 || e.status === 409) {
-        await confirmTitle(values.title.trim(), e instanceof Failure && e.status === 409);
+        await confirmTitle(title, e instanceof Failure && e.status === 409);
       } else setError(unavailable);
     } finally { setBusy(false); }
   }

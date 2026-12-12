@@ -160,6 +160,19 @@ async def check(directory):
             assert (await c.post("/api/books", headers=await csrf(c), json=book)).status_code == 201
             headers = await csrf(c)
             await check_body(c, headers)
+            for raw, status, stored in (
+                ("\u0085", 422, None),
+                ("\u0085바다\u0085", 409, None),
+                ("\u0085강\u0085", 201, "강"),
+                ("\ufeff강\ufeff", 201, "\ufeff강\ufeff"),
+                ("\u0085" + "숲" * 100 + "\u0085", 201, "숲" * 100),
+            ):
+                response = await c.post("/api/books", headers=headers, json={"title": raw})
+                assert response.status_code == status
+                if stored is not None:
+                    assert response.json()["title"] == stored
+                    rows = (await c.get("/api/books")).json()["books"]
+                    assert rows[0]["title"] == stored
             for count, expected in ((100, 201), (101, 422)):
                 title = "📚" * count
                 response = await c.post("/api/books", headers=headers, json={"title": title})
