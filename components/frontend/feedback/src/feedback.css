@@ -1,0 +1,79 @@
+.sc-feedback-notice,
+.sc-feedback-dialog,
+.sc-feedback-empty {
+  box-sizing: border-box;
+  color: var(--sc-feedback-text, #192634);
+  background: var(--sc-feedback-surface, #fff);
+  border: 1px solid var(--sc-feedback-border, #cbd5e1);
+  border-radius: var(--sc-feedback-radius, .75rem);
+  padding: 1rem;
+  overflow-wrap: anywhere;
+}
+
+.sc-feedback-notice {
+  border-inline-start: .3rem solid var(--sc-feedback-info, #1d59a7);
+}
+.sc-feedback-notice[data-tone="success"] { border-inline-start-color: var(--sc-feedback-success, #087656); }
+.sc-feedback-notice[data-tone="warning"] { border-inline-start-color: var(--sc-feedback-warning, #a35c00); }
+.sc-feedback-notice[data-tone="error"] { border-inline-start-color: var(--sc-feedback-error, #bf243b); }
+
+.sc-feedback-stack {
+  position: fixed;
+  z-index: var(--sc-feedback-layer, 1000);
+  inset-block-end: 1rem;
+  inset-inline-end: 1rem;
+  display: grid;
+  gap: .5rem;
+  width: min(24rem, 100% - 2rem);
+  max-height: calc(100% - 2rem);
+  overflow: auto;
+}
+
+.sc-feedback-toast,
+.sc-feedback-actions,
+.sc-feedback-loading {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+}
+
+.sc-feedback-toast { justify-content: space-between; }
+.sc-feedback-empty { display: grid; justify-items: center; gap: 1rem; padding: 2rem; }
+.sc-feedback-dialog {
+  width: min(30rem, 100% - 2rem);
+  padding: 1.5rem;
+  box-shadow: 0 1rem 4rem #0f172a33;
+}
+.sc-feedback-dialog::backdrop { background: var(--sc-feedback-backdrop, #0f172a80); }
+.sc-feedback-title { font-size: 1.25rem; margin: 0 0 .75rem; }
+.sc-feedback-actions { justify-content: flex-end; flex-wrap: wrap; margin-top: 1.5rem; }
+.sc-feedback-button {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid currentColor;
+  border-radius: var(--sc-feedback-radius, .75rem);
+  min-width: 2.5rem;
+  min-height: 2.5rem;
+  padding: .375rem .75rem;
+  cursor: pointer;
+}
+.sc-feedback-primary {
+  color: var(--sc-feedback-on-accent, white);
+  background: var(--sc-feedback-accent, #184fa3);
+}
+.sc-feedback-button:focus-visible {
+  outline: 3px solid var(--sc-feedback-accent, #184fa3);
+  outline-offset: 2px;
+}
+.sc-feedback-spinner {
+  width: 1em;
+  height: 1em;
+  border: .15em solid currentColor;
+  border-inline-end-color: transparent;
+  border-radius: 50%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sc-feedback-spinner { animation: sc-feedback-spin .9s linear infinite; }
+}
+@keyframes sc-feedback-spin { to { transform: rotate(1turn); } }

@@ -1,0 +1,105 @@
+schema_version: 1
+id: feedback
+name: Feedback System
+version: "0.1.0"
+category: frontend
+summary: React Web에서 알림, 키보드로 조작하는 대화상자와 로딩·빈 상태를 표시한다.
+tags: [feedback, toast, alert, dialog, accessibility]
+languages: [TypeScript]
+frameworks: [React]
+features:
+  - Provider별 알림을 등록 순으로 표시하고 각각 자동 종료하거나 직접 닫는다.
+  - 네이티브 모달과 확인 대화상자에서 포커스 순환, 복귀와 Escape 취소를 지원한다.
+  - 상태 안내와 호스트가 주입한 빈 상태 동작을 표시한다.
+runtime:
+  node: ">=24"
+requirements:
+  - React 및 React DOM 한 쌍과 TypeScript, TSX 및 CSS를 처리하는 호스트 번들러
+  - HTMLDialogElement.showModal과 CSS 변수를 지원하는 웹 브라우저
+  - 호스트가 대화상자 열림 상태와 콜백을 관리한다. 별도 OS·CPU 제약, 서비스, 저장소나 쓰기 권한은 없다.
+dependencies:
+  external:
+    - {ecosystem: npm, name: react, version: "^19.0.0"}
+    - {ecosystem: npm, name: react-dom, version: "^19.0.0"}
+  components: []
+public_api:
+  - name: ToastProvider
+    signature: "ToastProvider(props: ToastProviderProps)"
+    description: 자식 트리의 알림과 타이머를 관리하고 언마운트 시 정리한다. 포커스된 알림을 닫으면 이웃 알림 또는 목록 진입 전 요소로 복귀한다.
+  - name: ToastProviderProps
+    signature: "type ToastProviderProps = { children: ReactNode; className?: string; dismissLabel?: string }"
+    description: 알림 목록의 클래스와 닫기 버튼 이름의 접두사(기본 알림 닫기)
+  - name: useToast
+    signature: "useToast(): { push: (options: ToastOptions) => () => void }"
+    description: 가장 가까운 Provider에 알림을 추가하고 개별 종료 함수를 받는다. Provider가 없으면 Error가 발생한다.
+  - name: ToastOptions
+    signature: "type ToastOptions = { message: string; tone?: Tone; durationMs?: number; className?: string }"
+    description: 공백뿐인 메시지는 TypeError, 0부터 2147483647까지의 정수 외 시간은 RangeError다. 기본 info와 5000ms, 0은 수동 종료다.
+  - name: Tone
+    signature: 'type Tone = "info" | "success" | "warning" | "error"'
+    description: 알림과 인라인 안내의 강조 종류
+  - name: Alert
+    signature: "Alert(props: AlertProps)"
+    description: error는 alert, 나머지는 status로 안내한다.
+  - name: AlertProps
+    signature: "type AlertProps = { children: ReactNode; tone?: Tone; className?: string }"
+    description: 안내 내용과 강조 종류(기본 info), 클래스
+  - name: Modal
+    signature: "Modal(props: ModalProps)"
+    description: open 동안 모달을 열고 닫기 버튼과 Escape에서 onClose를 호출한다.
+  - name: ModalProps
+    signature: "type ModalProps = { open: boolean; title: string; children?: ReactNode; className?: string; onClose: () => void; closeLabel?: string }"
+    description: 호스트가 제어하는 모달의 제목, 내용, 클래스와 닫기 동작 및 문구(기본 닫기)
+  - name: ConfirmDialog
+    signature: "ConfirmDialog(props: ConfirmDialogProps)"
+    description: 확인은 onConfirm, 취소와 Escape는 onCancel을 호출한다.
+  - name: ConfirmDialogProps
+    signature: "type ConfirmDialogProps = { open: boolean; title: string; children?: ReactNode; className?: string; onCancel: () => void; onConfirm: () => void; cancelLabel?: string; confirmLabel?: string }"
+    description: 제목, 설명, 클래스, 독립 콜백과 두 버튼 문구(기본 취소와 확인)
+  - name: Loading
+    signature: "Loading(props: LoadingProps)"
+    description: 로딩 문구를 status로 표시하고 동작 줄이기 설정을 따른다.
+  - name: LoadingProps
+    signature: "type LoadingProps = { label?: string; className?: string }"
+    description: 로딩 문구(기본 불러오는 중)와 클래스
+  - name: EmptyState
+    signature: "EmptyState(props: EmptyStateProps)"
+    description: 빈 상태 제목을 status로 알리고 그 밖에 선택 동작을 렌더링한다.
+  - name: EmptyStateProps
+    signature: "type EmptyStateProps = { title: string; action?: ReactNode; className?: string }"
+    description: 제목과 호스트의 선택 동작 슬롯, 클래스
+integration:
+  default: source_copy
+  source_copy:
+    include: [src]
+    install: |
+      src 전체를 호스트의 feedback/에 복사하고 @shared-components/feedback을 feedback/index.ts에 매핑한다.
+      npm install --ignore-scripts react@^19.0.0 react-dom@^19.0.0
+  package:
+    name: "@shared-components/feedback"
+    manifest: package.json
+    install: |
+      npm pack --ignore-scripts로 만든 tarball을 React 19 호스트로 옮긴다.
+      npm install --ignore-scripts --strict-peer-deps ./shared-components-feedback-0.1.0.tgz
+usage: |
+  import { ToastProvider, useToast } from "@shared-components/feedback";
+  function SaveNotice() {
+    const { push } = useToast();
+    return <button type="button" onClick={() => push({message: "저장 완료"})}>알림</button>;
+  }
+  export function App() {
+    return <ToastProvider><SaveNotice /></ToastProvider>;
+  }
+verification: |
+  python ../../../scripts/validate_registry.py --component feedback
+  python ../../../scripts/verify_components.py --component feedback
+  python ../../../scripts/verify_portability.py --component feedback
+paths:
+  readme: README.md
+  source: src
+  example: examples/basic.tsx
+  tests: tests
+limitations:
+  - React Web 전용이며 네이티브 앱과 DOM 없는 실행을 지원하지 않는다.
+  - 대화상자는 한 번에 하나씩 사용하고 본문은 일반 문서 순서의 컨트롤로 구성한다.
+  - 알림은 메모리에만 유지하며 호스트가 발행 빈도, 비밀 제외와 업무 처리를 책임진다.
