@@ -1,6 +1,7 @@
 """Explicit local network tests. Run with python -m pytest -q tests/loopback.py."""
 
 import asyncio
+import gzip
 import logging
 import secrets
 import socket
@@ -33,6 +34,33 @@ def server(caplog):
 
         def do_GET(self):
             clients.append(self.client_address)
+            if self.headers.get("Transfer-Encoding") == "chunked":
+                self.connection.settimeout(4)
+                while True:
+                    line = self.rfile.readline()
+                    if not line:
+                        self.close_connection = True
+                        return
+                    size = int(line, 16)
+                    if (
+                        self.rfile.read(size) != marker.encode()[:size]
+                        or self.rfile.read(2) != b"\r\n"
+                    ):
+                        self.close_connection = True
+                        return
+                    if not size:
+                        break
+                    received.set()
+            if self.path == "/gzip":
+                wire = gzip.compress(marker.encode())
+                self.send_response(200)
+                self.send_header("Content-Encoding", "gzip")
+                self.send_header("Transfer-Encoding", "chunked")
+                self.end_headers()
+                for part in (wire[:3], wire[3:]):
+                    self.wfile.write(b"%x\r\n" % len(part) + part + b"\r\n")
+                self.wfile.write(b"0\r\n\r\n")
+                return
             if self.path.startswith("/wait"):
                 if self.path == "/wait-body":
                     self.send_response(200)
@@ -269,5 +297,146 @@ def test_cancel_during_io_releases_only_slot(server, path, repeated):
             for _ in range(2):
                 assert (await client.request("GET", url + "/next")).text == marker
             assert len(clients) == 3
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+@pytest.mark.parametrize("mode", ["early", "caller", "truncated", "limit", "upload", "status"])
+def test_stream_single_slot(server, asynchronous, mode):
+    url, marker, clients, received, _ = server
+    path = {
+        "truncated": "/truncated",
+        "status": "/fail",
+        "limit": "/gzip",
+        "upload": "/upload",
+    }.get(mode, "/wait-body")
+    limit = 1 if mode == "limit" else None
+    limits = httpx.Limits(max_connections=1)
+    closed = []
+
+    def upload():
+        try:
+            yield marker.encode()
+            if mode == "upload":
+                assert received.wait(2)
+                raise ValueError(marker)
+        finally:
+            closed.append(True)
+
+    def consume(chunk):
+        assert chunk
+        if mode == "caller":
+            raise LookupError("local")
+        return mode == "early"
+
+    def check(exc):
+        if isinstance(exc, LookupError):
+            assert mode == "caller" and str(exc) == "local"
+            return
+        expected = {
+            "truncated": ("transport", 200, 1),
+            "limit": ("too_large", 200, 1),
+            "upload": ("transport", None, 1),
+            "status": ("status", 503, 1),
+        }
+        assert_clean(exc, marker, expected[mode])
+
+    async def run():
+        async def source():
+            for part in upload():
+                yield part
+
+        transport = httpx.AsyncHTTPTransport(limits=limits)
+        async with AsyncHttpClient(timeout=3, max_attempts=3, transport=transport) as client:
+            try:
+                async with client.stream(
+                    "GET",
+                    url + path,
+                    max_response_bytes=limit,
+                    content=source() if mode in ("upload", "status") else None,
+                ) as response:
+                    async for chunk in response.body:
+                        if consume(chunk):
+                            break
+                assert mode == "early"
+                assert await anext(response.body, None) is None
+            except (HttpClientError, LookupError) as exc:
+                check(exc)
+            for n in (0, 1):
+                result = await client.request(
+                    "GET", url + "/gzip", max_response_bytes=len(marker) + n
+                )
+                assert result.text == marker and result.headers["content-encoding"] == "gzip"
+
+    if asynchronous:
+        asyncio.run(run())
+    else:
+        transport = httpx.HTTPTransport(limits=limits)
+        with HttpClient(timeout=3, max_attempts=3, transport=transport) as client:
+            try:
+                with client.stream(
+                    "GET",
+                    url + path,
+                    max_response_bytes=limit,
+                    content=upload() if mode in ("upload", "status") else None,
+                ) as response:
+                    for chunk in response.body:
+                        if consume(chunk):
+                            break
+                assert mode == "early"
+                assert next(response.body, None) is None
+            except (HttpClientError, LookupError) as exc:
+                check(exc)
+            for n in (0, 1):
+                result = client.request("GET", url + "/gzip", max_response_bytes=len(marker) + n)
+                assert result.text == marker and result.headers["content-encoding"] == "gzip"
+
+    assert len(clients) == 3 and clients[1] == clients[2]
+    assert closed == ([True] if mode in ("upload", "status") else [])
+
+
+@pytest.mark.parametrize("mode", ["upload", "read", "consumer"])
+def test_cancel_stream(server, mode):
+    url, marker, clients, received, disconnected = server
+
+    async def run():
+        ready = asyncio.Event()
+        closed = asyncio.Event()
+        transport = httpx.AsyncHTTPTransport(limits=httpx.Limits(max_connections=1))
+
+        async def source():
+            try:
+                yield marker.encode()
+                await asyncio.Event().wait()
+            finally:
+                await asyncio.sleep(0)
+                closed.set()
+
+        async def caller(client):
+            with pytest.raises(asyncio.CancelledError, match="first"):
+                async with client.stream(
+                    "GET", url + "/wait-body", content=source() if mode == "upload" else None
+                ) as response:
+                    assert await anext(response.body) == b"a"
+                    ready.set()
+                    if mode == "consumer":
+                        await asyncio.Event().wait()
+                    await anext(response.body)
+
+        async with AsyncHttpClient(timeout=3, max_attempts=3, transport=transport) as client:
+            task = asyncio.create_task(caller(client))
+            if mode == "upload":
+                assert await asyncio.to_thread(received.wait, 2)
+            else:
+                await asyncio.wait_for(ready.wait(), 2)
+            task.cancel("first")
+            await asyncio.sleep(0)
+            task.cancel("second")
+            await asyncio.wait_for(task, 2)
+            assert mode != "upload" or closed.is_set()
+            assert await asyncio.to_thread(disconnected.wait, 2)
+            assert (await client.request("GET", url)).text == marker
+            assert len(clients) == 2
 
     asyncio.run(run())
