@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { setTimeout as wait } from "node:timers/promises";
 
-export async function exercise({ browser, up, restart, outage, remember, output, check, stage }) {
+export async function exercise({ browser, policy, up, restart, outage, remember, output, check, stage }) {
   const password = randomBytes(24).toString("hex");
   const reader = "reader@example.org";
   remember(password);
@@ -84,6 +84,128 @@ export async function exercise({ browser, up, restart, outage, remember, output,
     }, { path, post });
   }
 
+  async function compareViews(page) {
+    stage("Compare table and card controls with the second account");
+    const titles = Array.from({ length: 9 }, (_, i) => "River A" + i);
+    const field = page.getByLabel("책 제목");
+    const search = page.getByRole("searchbox", { name: "검색" });
+    const filter = page.getByLabel("제목 필터");
+    const toggle = button(page, "카드 보기");
+    const logout = button(page, "로그아웃");
+    const size = width => page.setViewportSize({ width, height: 800 });
+    async function focused(control) {
+      await control.waitFor();
+      check(await control.evaluate(el => el === document.activeElement &&
+        el.matches(":focus-visible") && getComputedStyle(el).outlineStyle !== "none"));
+    }
+    async function submit(title) {
+      await field.fill(title);
+      await field.press("Enter");
+    }
+    const original = [titles[2], titles[0], titles[1], ...titles.slice(3)];
+    for (const title of [...original, "Forest A", "River B"]) {
+      await submit(title);
+      await page.waitForFunction(() => document.activeElement?.name === "title" &&
+        document.activeElement.value === "");
+    }
+    for (const cards of [false, true]) {
+      await size(1280);
+      if (cards) {
+        await toggle.press("Space");
+        await focused(toggle);
+        check(await toggle.getAttribute("aria-pressed") === "true");
+        await page.keyboard.press("Tab");
+        await focused(page.getByRole("link", { name: "새 책 등록" }));
+        await size(679);
+        const menu = button(page, "메뉴 열기");
+        await focused(menu);
+        await page.keyboard.press("Enter");
+        await page.keyboard.press("Tab");
+        await focused(page.getByRole("link", { name: "새 책 등록" }));
+        await page.keyboard.press("Escape");
+        await focused(menu);
+        await size(680);
+        await focused(page.getByRole("complementary"));
+        await page.keyboard.press("Tab");
+        await page.keyboard.press("Enter");
+        await focused(field);
+      }
+      const collection = page.getByRole(cards ? "list" : "table", { name: "읽을 책" });
+      await collection.waitFor();
+      const tree = await page.getByRole("main").ariaSnapshot();
+      check(tree.includes(cards ? 'list "읽을 책"' : 'table "읽을 책"'));
+      check(tree.includes('searchbox "검색"') && tree.includes('textbox "제목 필터"'));
+      const rows = collection.getByRole(cards ? "listitem" : "cell");
+      const sort = button(page, cards ? "제목 정렬" : "제목");
+      async function expectTitles(expected) {
+        check(JSON.stringify(await rows.allTextContents()) === JSON.stringify(expected));
+      }
+      await search.fill("river");
+      await expectTitles(["River B", ...original.toReversed().slice(0, 7)]);
+      await page.keyboard.press("Tab");
+      await focused(filter);
+      await page.keyboard.type("a");
+      await expectTitles(original.toReversed().slice(0, 8));
+      await size(320);
+      check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await sort.press("Enter");
+      await focused(sort);
+      await expectTitles(titles.slice(0, 8));
+      if (cards) await page.getByRole("status").filter({ hasText: "제목 오름차순" }).waitFor();
+      else check(await page.getByRole("columnheader").getAttribute("aria-sort") === "ascending");
+      check(await button(page, "이전").isDisabled());
+      await button(page, "다음").press("Enter");
+      await expectTitles(titles.slice(8));
+      check(await button(page, "다음").isDisabled());
+      await button(page, "이전").press("Space");
+      await expectTitles(titles.slice(0, 8));
+      await sort.press("Space");
+      await expectTitles(titles.toReversed().slice(0, 8));
+      await sort.press("Enter");
+      await expectTitles(original.toReversed().slice(0, 8));
+      await search.fill("none");
+      await page.getByRole("status").filter({ hasText: "결과가 없습니다." }).waitFor();
+      await expectTitles([]);
+      await filter.clear();
+      await search.clear();
+      await expectTitles(["River B", "Forest A", ...titles.toReversed().slice(0, 6)]);
+    }
+    stage("Card validation, resubmission, notification and logout dialog");
+    await submit(" ");
+    await page.getByRole("alert").getByText("책 제목을 입력하세요.").waitFor();
+    await focused(field);
+    check(await field.getAttribute("aria-invalid") === "true");
+    check(await field.evaluate(el => el.getAttribute("aria-describedby").split(" ")
+      .map(id => document.getElementById(id).textContent).join(" ").includes("100자까지 입력하세요. 책 제목을 입력하세요.")));
+    await submit("River B");
+    await page.getByRole("alert").filter({ hasText: "이미 목록에 있는 책입니다." }).waitFor();
+    check(await field.inputValue() === "River B");
+    await search.fill("moon");
+    await submit("Moon");
+    await page.getByRole("listitem").filter({ hasText: /^Moon$/ }).waitFor();
+    await focused(field);
+    check(await field.inputValue() === "" && await search.inputValue() === "moon");
+    const close = button(page, "알림 닫기 목록에 추가했습니다.");
+    await close.press("Enter");
+    await focused(field);
+    await logout.press("Enter");
+    const dialog = page.getByRole("dialog", { name: "로그아웃할까요?" });
+    await dialog.waitFor();
+    check((await dialog.ariaSnapshot()).includes("저장하지 않은 제목"));
+    await focused(button(page, "취소"));
+    await page.keyboard.press("Shift+Tab");
+    await focused(button(page, "로그아웃 확인"));
+    await page.keyboard.press("Tab");
+    await focused(button(page, "취소"));
+    await page.keyboard.press("Escape");
+    await focused(logout);
+    await page.keyboard.press("Enter");
+    await button(page, "로그아웃 확인").press("Enter");
+    await button(page, "로그인").waitFor();
+    check(!await page.getByRole("listitem").count() && await status(page, "/api/books") === 401);
+    await storage(page);
+  }
+
   const page = await newPage();
   let origin = await up(page);
   stage("Register, log in, check session rotation and CSRF");
@@ -127,13 +249,36 @@ export async function exercise({ browser, up, restart, outage, remember, output,
   await register(other, "other@example.org");
   await other.getByText("결과가 없습니다.").waitFor();
   await storage(other);
+  stage("Check login threshold before and after restart");
+  const probe = await newPage();
+  await probe.goto(origin);
+  const limited = policy === "limited";
+  async function failedLogin(expected) {
+    await probe.getByLabel("비밀번호").clear();
+    const response = probe.waitForResponse(r => r.url().endsWith("/auth/login"));
+    await credentials(probe, "throttle@example.org");
+    const result = await response;
+    check(result.status() === expected);
+    if (expected === 429) {
+      const retry = Number(await result.headerValue("retry-after"));
+      check(retry > 0 && retry <= (limited ? 900 : 600));
+      await probe.getByRole("alert").getByText(/시도 횟수를 초과/).waitFor();
+    }
+  }
+  for (let i = 0; i < (limited ? 3 : 5); i++) await failedLogin(401);
+  await failedLogin(429);
+  check(await status(probe, "/auth/me") === 401);
   origin = await restart(page, false);
+  await probe.goto(origin);
+  await failedLogin(429);
+  await storage(probe);
   await row("바다").waitFor();
   await row("산").waitFor();
   check((await session(page)).value === saved.value);
   await other.goto(origin);
   await other.getByText("결과가 없습니다.").waitFor();
   await storage(other);
+  await compareViews(other);
   await outage(page, status);
   check((await session(page)).value === saved.value);
   stage("Recover a committed book after losing its 201 response");
@@ -209,7 +354,26 @@ export async function exercise({ browser, up, restart, outage, remember, output,
   await button(page, "다시 불러오기").click();
   await row("산").waitFor();
   stage("Stale logout after a different account logs in on the second tab");
+  const editor = await newPage(page.context());
+  await editor.goto(origin);
+  await editor.getByRole("cell", { name: "산", exact: true }).waitFor();
   await login(tab, "other@example.org");
+  await tab.getByRole("cell", { name: "Moon" }).waitFor();
+  // Existing DOM can be stale until a protected request. Never replay it.
+  await row("산").waitFor();
+  const denied = editor.waitForResponse(r => r.url().endsWith("/api/books") && r.request().method() === "POST");
+  await editor.getByLabel("책 제목").fill("금지");
+  await editor.getByLabel("책 제목").press("Enter");
+  check((await denied).status() === 403);
+  await editor.getByText("현재 로그인 계정 other@example.org").waitFor();
+  check(!await editor.locator("table, input[name=title]").count());
+  await storage(editor);
+  await tab.reload();
+  await tab.getByRole("cell", { name: "Moon" }).waitFor();
+  check(await tab.evaluate(async () => {
+    const { books } = await (await fetch("/api/books")).json();
+    return books.length === 12 && !books.some(book => ["산", "금지"].includes(book.title));
+  }));
   const rotated = await session(tab);
   const stale = page.waitForResponse(r => r.url().endsWith("/auth/logout"));
   await button(page, "로그아웃").click();

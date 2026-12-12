@@ -8,8 +8,7 @@ import time
 from pathlib import Path
 
 import uvicorn
-from server import application, migrate
-from shared_database import Database
+from server import Policy, application, migrate
 from sqlalchemy import URL, text
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -17,7 +16,8 @@ from sqlalchemy.exc import SQLAlchemyError
 async def run():
     logging.disable(logging.CRITICAL)
     target = int(os.environ["SCHEMA_VERSION"])
-    db = Database(
+    policy = Policy(os.environ.get("WEB_POLICY", "default"))
+    db = policy.database(
         URL.create(
             "postgresql+asyncpg",
             host=os.environ["DB_HOST"],
@@ -50,6 +50,7 @@ async def run():
             db,
             (config / "origin").read_text().strip(),
             Path(os.environ["WEB_STATIC"]),
+            policy=policy,
             idle=int(os.environ["IDLE_SECONDS"]),
         )
         server = uvicorn.Server(

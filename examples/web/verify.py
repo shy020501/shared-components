@@ -4,22 +4,22 @@ import asyncio
 import secrets
 import socket
 import tempfile
+from importlib.metadata import version
 from pathlib import Path
 
 from httpx import ASGITransport, AsyncClient
-from server import MAX_BODY, Limiter, application, migrate
-from shared_database import Database
+from server import MAX_BODY, Limiter, Policy, application, migrate
 from sqlalchemy import URL, text
 
 ORIGIN = "https://reader.example.org"
 ASSETS = Path("web/dist/host")
 
 
-async def check_outage():
+async def check_outage(policy):
     # Bind without listening so that no local PostgreSQL instance can be contacted.
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
-        db = Database(
+        db = policy.database(
             URL.create(
                 "postgresql+asyncpg",
                 host="127.0.0.1",
@@ -29,7 +29,7 @@ async def check_outage():
             )
         )
         try:
-            app = application(db, ORIGIN, ASSETS)
+            app = application(db, ORIGIN, ASSETS, policy=policy)
             async with AsyncClient(transport=ASGITransport(app=app), base_url=ORIGIN) as c:
                 c.cookies.set("__Host-session", secrets.token_urlsafe())
                 for path in ("/auth/csrf", "/auth/me", "/api/books"):
@@ -81,12 +81,12 @@ async def check_body(c, headers):
     assert result.status_code == 201
 
 
-async def check(directory):
+async def check(directory, policy):
     url = URL.create("sqlite+aiosqlite", database=str(directory / "test.db"))
-    db = Database(url)
+    db = policy.database(url)
     await migrate(db, 1)
     await check_limiter(db)
-    app = application(db, ORIGIN, ASSETS)
+    app = application(db, ORIGIN, ASSETS, policy=policy)
     password = secrets.token_urlsafe()
     data = {"email": "reader@example.org", "password": password}
     book = {"title": "바다"}
@@ -127,9 +127,13 @@ async def check(directory):
                 assert response.status_code == 422 and not response.content
             assert (await c.post("/api/books", headers=headers, json=book)).status_code == 201
             assert (await c.post("/api/books", headers=headers, json=book)).status_code == 409
+            async with db.engine.connect(), db.engine.connect():
+                expected_status = 503 if policy is Policy.LIMITED else 200
+                assert (await c.get("/api/books")).status_code == expected_status
+            assert (await c.get("/api/books")).status_code == 200
             saved = c.cookies["__Host-session"]
         await db.close()
-        db = Database(url)
+        db = policy.database(url)
         await migrate(db)
         await migrate(db)
         try:
@@ -140,7 +144,7 @@ async def check(directory):
             raise AssertionError("Downgrade must fail")
         async with db.transaction() as session:
             assert await session.scalar(text("SELECT max(v) FROM revisions")) == 2
-        app = application(db, ORIGIN, ASSETS)
+        app = application(db, ORIGIN, ASSETS, policy=policy)
         async with client() as c:
             c.cookies.set("__Host-session", saved, domain="reader.example.org")
             response = await c.get("/api/books")
@@ -181,14 +185,22 @@ async def check(directory):
                     assert response.json()["title"] == title
             data["password"] = secrets.token_urlsafe()
             headers = await csrf(c)
-            for _ in range(5):
+            limit, window, ip_limit = (5, 600, 30) if policy is Policy.DEFAULT else (3, 900, 10)
+            for _ in range(limit):
                 assert (await c.post("/auth/login", headers=headers, json=data)).status_code == 401
         await db.close()
-        db = Database(url)
-        app = application(db, ORIGIN, ASSETS)
+        db = policy.database(url)
+        app = application(db, ORIGIN, ASSETS, policy=policy)
         async with client() as c:
             response = await c.post("/auth/login", headers=await csrf(c), json=data)
-            assert response.status_code == 429 and int(response.headers["retry-after"]) > 0
+            assert response.status_code == 429
+            assert window - 60 < int(response.headers["retry-after"]) <= window
+            # Fill the IP budget across distinct identifiers. The final failure
+            # is still allowed, then even a fresh identifier must be blocked.
+            for index in range(ip_limit - limit + 1):
+                data["email"] = f"probe{index}@example.org"
+                result = await c.post("/auth/login", headers=await csrf(c), json=data)
+                assert result.status_code == (429 if index == ip_limit - limit else 401)
     finally:
         await db.close()
 
@@ -196,7 +208,12 @@ async def check(directory):
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Assertions are required")
-    asyncio.run(check_outage())
-    with tempfile.TemporaryDirectory() as work:
-        asyncio.run(check(Path(work)))
+    assert version("shared-components-authentication") == "1.0.0"
+    assert version("shared-components-database") == "0.2.0"
+    assert version("aiosqlite") == "0.22.1" and version("asyncpg") == "0.32.0"
+    for profile in Policy:
+        asyncio.run(check_outage(profile))
+        with tempfile.TemporaryDirectory() as work:
+            asyncio.run(check(Path(work), profile))
+        print("Verified policy", profile.value)
     print("SQLite ASGI, ownership, session rotation, migration, logout and limiter passed")

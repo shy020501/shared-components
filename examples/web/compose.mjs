@@ -8,7 +8,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { chromium } from "playwright-core";
 import { exercise } from "./https.mjs";
 
-const project = "sc13-web-" + randomBytes(10).toString("hex");
+const project = "sc14-web-" + randomBytes(10).toString("hex");
 const run = mkdtempSync(join(tmpdir(), project));
 const config = join(run, "config");
 const env = { ...process.env, WEB_RUN: run, COMPOSE_PARALLEL_LIMIT: "1", SCHEMA_VERSION: "1", IDLE_SECONDS: "1800" };
@@ -188,12 +188,38 @@ try {
     args: ["--ignore-certificate-errors-spki-list=" + pin],
   });
   console.log("Chromium", browser.version());
-  await exercise({ browser, up, restart, outage, remember, output, check, stage });
+  for (const policy of ["default", "limited"]) {
+    stage("Policy: " + policy);
+    env.WEB_POLICY = policy;
+    env.SCHEMA_VERSION = "1";
+    env.IDLE_SECONDS = "1800";
+    await exercise({ browser, policy, up, restart, outage, remember, output, check, stage });
+    if (policy === "default") {
+      output.push(compose("logs", "--no-color"));
+      scan();
+      compose("down", "--volumes");
+      rmSync(join(config, "origin"));
+      compose("up", "-d", "--no-build", "--wait", "--wait-timeout", "90", "db");
+    }
+  }
+  stage("Invalid policy must fail with a healthy database and valid schema");
+  let rejected = false;
+  try {
+    compose("run", "--rm", "--no-deps", "-e", "WEB_POLICY=unknown", "web",
+      "timeout", "10", "/tmp/env/bin/python", "-B", "runtime.py");
+  } catch (error) {
+    output.push(error.stderr, error.stdout);
+    rejected = error.status === 1 && error.stderr.includes("Web startup failed");
+  }
+  check(rejected);
   stage("Inspect static files, URLs, storage and logs");
   output.push(compose("logs", "--no-color"));
   for (const file of ["index.html", "main.js", "main.css"]) {
-    output.push(readFileSync(join("dist", file), "utf8"));
-    output.push(compose("exec", "-T", "web", "cat", "static/" + file));
+    const local = readFileSync(join("dist", file), "utf8");
+    const deployed = compose("exec", "-T", "web", "cat", "static/" + file);
+    const hash = createHash("sha256").update(local).digest("hex");
+    check(compose("exec", "-T", "web", "sha256sum", "static/" + file).split(" ")[0] === hash);
+    output.push(local, deployed);
   }
   scan();
   console.log("HTTPS, PostgreSQL, migrations and sensitive data checks passed");

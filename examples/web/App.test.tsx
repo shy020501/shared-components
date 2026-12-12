@@ -159,3 +159,45 @@ test("a rotated session never receives a rejected write automatically", async ()
     vi.unstubAllGlobals();
   }
 });
+
+test.each(["table", "list"] as const)("same title queries and page boundaries in %s", async role => {
+  const user = userEvent.setup();
+  const titles = Array.from({ length: 9 }, (_, index) => "Book A" + index);
+  const books = ["Other A", "Book B", ...[...titles].reverse()].map((title, id) => ({ id, title }));
+  vi.stubGlobal("fetch", async (path: string) => Response.json(path === "/auth/csrf"
+    ? { csrf_token: crypto.randomUUID() } : { email: "reader@example.org", books }));
+  const view = render(<App />);
+  try {
+    const field = await screen.findByLabelText<HTMLInputElement>("책 제목");
+    await user.type(field, "draft");
+    const toggle = screen.getByRole("button", { name: "카드 보기" });
+    if (role === "list") await user.click(toggle);
+    screen.getByRole(role, { name: "읽을 책" });
+    const rows = () => screen.queryAllByRole(role === "table" ? "cell" : "listitem")
+      .map(node => node.textContent);
+    const search = screen.getByRole("searchbox");
+    await user.type(search, "book");
+    expect(rows()).toEqual(["Book B", ...[...titles].reverse().slice(0, 7)]);
+    await user.type(screen.getByLabelText("제목 필터"), "a");
+    expect(rows()).toEqual([...titles].reverse().slice(0, 8));
+    const sort = screen.getByRole("button", { name: role === "table" ? "제목" : "제목 정렬" });
+    await user.click(sort);
+    expect(rows()).toEqual(titles.slice(0, 8));
+    await user.click(screen.getByText("다음"));
+    expect(rows()).toEqual(titles.slice(8));
+    expect(screen.getByText<HTMLButtonElement>("다음").disabled).toBe(true);
+    await user.click(sort);
+    expect(rows()).toEqual([...titles].reverse().slice(0, 8));
+    await user.click(sort);
+    await user.type(search, "x");
+    expect(rows()).toEqual([]);
+    await screen.findByText(/결과가 없습니다/);
+    await user.click(toggle);
+    expect(screen.getByLabelText("책 제목")).toBe(field);
+    expect(field.value).toBe("draft");
+    expect(screen.getByRole<HTMLInputElement>("searchbox").value).toBe("");
+  } finally {
+    view.unmount();
+    vi.unstubAllGlobals();
+  }
+});

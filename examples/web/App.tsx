@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AppLayout } from "@shared-components/app-layout";
-import { DataTable } from "@shared-components/data-table";
-import { Alert, Loading } from "@shared-components/feedback";
+import { DataTable, useDataTable } from "@shared-components/data-table";
+import { Alert, ConfirmDialog, Loading, ToastProvider, useToast } from "@shared-components/feedback";
 import { Form, type FormFields } from "@shared-components/form-system";
 import "./style.css";
 
@@ -93,7 +93,8 @@ function bookTitle(value: string) {
   return value.slice(start, end);
 }
 
-function BookFields({ fields, saved, busy }: {
+function BookFields({ fields, saved, busy, cards }: {
+  cards: boolean;
   fields: FormFields<{ title: string }>;
   saved?: Book;
   busy: boolean;
@@ -106,15 +107,52 @@ function BookFields({ fields, saved, busy }: {
     fields.reset();
     label.current?.control?.focus();
   }, [busy, fields, saved]);
-  return <>
-    <label ref={label}>책 제목<input disabled={busy}
+  return <div className={cards ? "entry tools" : "entry"}>
+    <label ref={label}>책 제목<input id="new-book" disabled={busy}
       {...fields.register("title", { validate: value => {
         const title = bookTitle(value);
         if (!title) return "책 제목을 입력하세요.";
         return Array.from(title).length <= 100 || "책 제목은 100자까지 입력하세요.";
-      } })} /></label>
+      } })}
+      {...fields.describe("title", cards ? "title-help" : undefined)} /></label>
     <button type="submit" disabled={busy}>목록에 추가</button>
-  </>;
+    {cards && <small id="title-help">양끝 공백을 제외하고 100자까지 입력하세요.</small>}
+  </div>;
+}
+
+const listing = {
+  getRowId: (book: Book) => book.id,
+  columns: [{
+    id: "title", title: "제목", accessor: (book: Book) => book.title, sortable: true, filter: true,
+  }],
+  pageSize: 8,
+} as const;
+
+function Cards({ books }: { books: Book[] }) {
+  const table = useDataTable({ ...listing, rows: books });
+  const { page, pageCount, total, sort } = table;
+  const order = !sort ? "등록 최신순" : sort.direction === "ascending" ? "제목 오름차순" : "제목 내림차순";
+  return <section aria-label="책장">
+    <div className="tools">
+      <label>검색<input type="search" value={table.search}
+        onChange={event => table.setSearch(event.currentTarget.value)} /></label>
+      <label>제목 필터<input value={table.filters.get("title") ?? ""}
+        onChange={event => table.setFilter("title", event.currentTarget.value)} /></label>
+      <button onClick={() => table.toggleSort("title")}>제목 정렬</button>
+    </div>
+    <p role="status">
+      {total ? `총 ${total}건 · ${page} / ${pageCount} 페이지` : "결과가 없습니다."} · {order}
+    </p>
+    {total > 0 && <>
+      <ul aria-label="읽을 책" className="covers">
+        {table.visibleRows.map(({ key, row }) => <li key={key}>{row.title}</li>)}
+      </ul>
+      <nav aria-label="읽을 책 페이지 이동" className="paging">
+        <button disabled={page === 1} onClick={() => table.setPage(page - 1)}>이전</button>
+        <button disabled={page === pageCount} onClick={() => table.setPage(page + 1)}>다음</button>
+      </nav>
+    </>}
+  </section>;
 }
 
 function Library({ initial, logout, denied }: {
@@ -122,6 +160,9 @@ function Library({ initial, logout, denied }: {
   logout: () => void;
   denied: () => void;
 }) {
+  const [cards, setCards] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const toast = useToast();
   const [books, setBooks] = useState(initial.books);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -162,7 +203,9 @@ function Library({ initial, logout, denied }: {
       const book = await request<Book>("/api/books", initial.csrf, { title });
       setBooks([book, ...books]);
       setSaved(book);
-      setNotice("목록에 추가했습니다.");
+      const message = "목록에 추가했습니다.";
+      if (cards) toast.push({ message, tone: "success" });
+      else setNotice(message);
     } catch (e) {
       if (e instanceof Failure && [401, 403].includes(e.status)) return denied();
       if (!(e instanceof Failure) || e.status >= 500 || e.status === 409) {
@@ -170,21 +213,41 @@ function Library({ initial, logout, denied }: {
       } else setError(unavailable);
     } finally { setBusy(false); }
   }
-  return <>
+  return <AppLayout className={cards ? "reader gallery" : "reader"}
+    header={<div className="masthead">
+      <h1>책갈피</h1>
+      <button className="quiet" aria-pressed={cards} onClick={() => setCards(!cards)}>카드 보기</button>
+    </div>}
+    panelPlacement={cards ? "top" : "side"} breakpointPx={680}
+    navigation={cards ? [
+      { id: "add", href: "#new-book", label: "새 책 등록" },
+      { id: "find", href: "#collection", label: "책장 탐색" },
+    ] : []}
+    renderNavigationItem={item => <strong>{item.label}</strong>}>
     <div className="account">{initial.email}
-      <button className="quiet" disabled={busy} onClick={logout}>로그아웃</button>
+      <button className="quiet" disabled={busy}
+        onClick={() => cards ? setConfirming(true) : logout()}>로그아웃</button>
     </div>
+    <ConfirmDialog open={confirming} title="로그아웃할까요?"
+      onCancel={() => setConfirming(false)} onConfirm={logout} confirmLabel="로그아웃 확인"
+      renderContent={({ title, body, cancelButton, confirmButton }) => <>
+        <div className="masthead">{title}{cancelButton}</div>
+        {body}
+        {confirmButton}
+      </>}>
+      <p>저장하지 않은 제목은 사라집니다.</p>
+    </ConfirmDialog>
     <h2>나의 독서 목록</h2>
     {error && <Alert tone="error">{error}</Alert>}
     {notice && <Alert tone="success">{notice}</Alert>}
     {pending && <button disabled={busy} onClick={() => confirmTitle(pending)}>저장 결과 확인</button>}
     <Form defaultValues={{ title: "" }} onSubmit={add}>
-      {fields => <BookFields fields={fields} saved={saved} busy={busy} />}
+      {fields => <BookFields fields={fields} saved={saved} busy={busy} cards={cards} />}
     </Form>
-    <DataTable rows={books} getRowId={book => book.id}
-      caption="읽을 책" pageSize={8}
-      columns={[{ id: "title", title: "제목", accessor: book => book.title, sortable: true }]} />
-  </>;
+    <div id="collection" tabIndex={-1}>
+      {cards ? <Cards books={books} /> : <DataTable {...listing} rows={books} caption="읽을 책" />}
+    </div>
+  </AppLayout>;
 }
 
 type View =
@@ -237,12 +300,19 @@ export function App() {
     return () => window.removeEventListener("pageshow", restore);
   }, []);
 
+  if (view.kind === "library") {
+    return <ToastProvider className="receipts"
+      renderToast={({ message, dismissButton }) => <div className="masthead">
+        <span><strong>책장</strong> · {message}</span>{dismissButton}
+      </div>}>
+      <Library initial={view.shelf}
+        logout={() => logout(view.shelf.csrf)}
+        denied={() => recover("저장 상태와 현재 계정을 확인하세요.")} />
+    </ToastProvider>;
+  }
   return <AppLayout header={<h1>책갈피</h1>} className="reader">
     {view.kind === "loading" && <Loading />}
     {view.kind === "guest" && <SignIn open={open} uncertain={() => recover(unavailable)} />}
-    {view.kind === "library" && <Library initial={view.shelf}
-      logout={() => logout(view.shelf.csrf)}
-      denied={() => recover("저장 상태와 현재 계정을 확인하세요.")} />}
     {view.kind === "recovery" && <>
       <Alert tone="error">{view.message}</Alert>
       {view.email && <p>현재 로그인 계정 {view.email}</p>}

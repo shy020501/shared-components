@@ -37,6 +37,11 @@ export async function verify() {
     form.requestSubmit();
     await until(() => host.textContent!.includes("이미 목록에"));
     if (field.value !== "바다") throw Error("lost input");
+    const toggle = host.querySelector<HTMLButtonElement>("button[aria-pressed]")!;
+    flushSync(() => toggle.click());
+    if (host.querySelector("table") || host.querySelector("li")?.textContent !== "바다" ||
+        !field.isConnected || field.value !== "바다") throw Error("card view lost draft or books");
+    flushSync(() => toggle.click());
     form.requestSubmit();
     await until(() => !!host.querySelector("input[type=password]"));
     if (writes !== 2 || host.querySelector("table")) throw Error("protected rows retained");
