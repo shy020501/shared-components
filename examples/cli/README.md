@@ -1,0 +1,75 @@
+# 로컬 재고 조회 CLI
+
+[main.py](main.py)는 [Configuration](../../components/core/configuration/README.md)으로 두 환경변수를 검증하고 [HTTP Client](../../components/core/http_client/README.md)로 로컬 API를 한 번 조회한다. 표준 출력에는 결과 또는 [Error Handler](../../components/core/error_handling/README.md)의 오류 본문을, 표준 오류에는 [Logging](../../components/core/logging/README.md)의 UTC JSON 이벤트를 각각 한 줄로 쓴다.
+
+## 실행 계약
+
+- `INVENTORY_PORT`는 1~65535, `INVENTORY_ITEM`은 1~999999 사이의 정수다. 둘 다 필수이며 다른 `INVENTORY_` 설정은 거부한다. 신뢰하는 로컬 서비스의 포트만 지정한다.
+- `GET http://127.0.0.1:{port}/items/{item}`의 2xx 본문은 요청한 정수 `item`과 0~999999 사이의 정수 `count`를 담은 JSON 객체여야 한다. 두 필드는 공개 데이터다. 다른 필드는 출력하지 않는다.
+- 단계별 제한은 2초이며 리디렉션과 재시도는 없다. 작은 응답 전체가 메모리에 들어와야 한다. 실행이 끝나면 연결 풀과 로거를 닫는다. 파일, 영속 볼륨, 인증 정보는 필요 없다.
+
+| 상황 | 종료 코드 | 표준 출력 | 로그 |
+| --- | --- | --- | --- |
+| 성공 | 0 | 예를 들어 `{"item":1,"count":7}` | INFO `lookup_succeeded`와 품목 번호 |
+| HTTP 상태 또는 전송 오류 | 1 | `error.code`가 `lookup_failed`인 오류 본문 | ERROR `lookup_failed`, 상태 502와 오류 코드 |
+| JSON·자료형·품목 불일치 | 1 | `error.code`가 `invalid_response`인 오류 본문 | ERROR `lookup_failed`, 상태 502와 오류 코드 |
+| 잘못된 설정 | 2 | `{"error":{"code":"invalid_settings","message":"Check inventory settings."}}` | ERROR `lookup_failed`, 상태 400과 오류 코드 |
+
+로그의 상태는 CLI가 정한 오류 분류다. 원격 오류 본문·헤더, 입력 문자열과 예외 메시지를 기록하지 않는다.
+
+## 격리 검증
+
+Linux x86-64, CPython 3.13.18, venv, bubblewrap과 사용자·네트워크 네임스페이스, Docker Engine과 Compose가 필요하다. 아래 Bash 명령은 저장소 루트에서 시작한다. 준비할 때만 패키지 공급원과 기본 이미지에 접근한다.
+
+```bash
+(
+  set -euo pipefail
+  work=$(mktemp -d)
+  export PIP_CACHE_DIR="$work/cache" TMPDIR="$work"
+  mkdir "$work/source"
+  git archive HEAD | tar -xf - -C "$work/source"
+  cd "$work/source"
+  python3.13 -m venv "$work/tools"
+  . "$work/tools/bin/activate"
+  python -m pip install -r requirements-dev.txt
+  python -m pip check
+  python scripts/verify_portability.py --integration cli
+  python examples/cli/verify_docker.py
+)
+```
+
+조합 검사는 [네 항목](components.txt)의 wheel과 호스트 모델에 직접 필요한 [Pydantic 제약](requirements.txt)을 함께 해석한다. 설치 후 원본과 빌드 경로를 가리고 [verify.py](verify.py)를 실행한다. 검증기는 루프백 포트 0으로 서버를 시작하고 별도 프로세스 12개를 순서대로 실행한다. 실제 GET 7건의 경로와 결과, 잘못된 설정 5건의 거부, 종료 코드, 두 출력의 줄 경계·JSON·임의 표식 비노출을 확인한다. 실제 외부 서비스에는 접속하지 않는다.
+
+[Docker 검증](verify_docker.py)은 전용 임시 컨텍스트에서 [이미지](Dockerfile)를 빌드한다. 빌드 중 가상환경에 체크섬을 검증한 wheel만 오프라인 설치한다. [Compose](compose.yaml)는 매번 다른 프로젝트와 이미지로 같은 시험을 실행하고 종료 상태와 격리를 검사한 뒤 정리한다. 최종 환경은 UID/GID 10001, 읽기 전용 루트, 마운트 없음, 루프백 전용이다.
+
+## 0.1.0 조합 복원과 업데이트
+
+2026-12-12 최초 조합은 `shy020501/shared-components`의 커밋 `e3ade642c09106377663a29b2a96e08507578612`에 보존했다. 네 항목 모두 `components/core/<id>`의 0.1.0이며 로컬 패치는 없다. [Component 잠금](components.lock)은 이 커밋에서 build 1.6.1과 Hatchling 1.33.0으로 만든 wheel의 버전과 SHA-256이다. [Configuration 최초 배포본](../../components/core/configuration/RELEASES.md)과는 README 메타데이터가 달라 wheel 해시가 다르다. [외부 런타임 잠금](runtime.lock)은 Linux x86-64, CPython 3.13용 wheel 11개의 버전과 SHA-256을 담는다.
+
+```bash
+(
+  set -euo pipefail
+  revision=e3ade642c09106377663a29b2a96e08507578612
+  work=$(mktemp -d)
+  export PIP_CACHE_DIR="$work/cache" TMPDIR="$work"
+  mkdir "$work/source" "$work/app"
+  git archive "$revision" examples/cli requirements-dev.txt \
+    components/core/{configuration,error_handling,http_client,logging} | tar -xf - -C "$work/source"
+  cd "$work/source"
+  python3.13 -m venv "$work/tools"
+  "$work/tools/bin/python" -m pip install -c requirements-dev.txt build hatchling
+  while read -r id; do
+    "$work/tools/bin/python" -m build --wheel --no-isolation -o "$work/app/wheels" "components/core/$id"
+  done < examples/cli/components.txt
+  cp examples/cli/{main.py,verify.py,components.lock,runtime.lock} "$work/app/"
+  cd "$work/app"
+  "$work/tools/bin/python" -m pip download --only-binary=:all: --require-hashes -r runtime.lock -d wheels
+  python3.13 -m venv host
+  host/bin/python -m pip install --no-index --find-links=wheels --require-hashes -r components.lock -r runtime.lock
+  host/bin/python -m pip check
+  host/bin/python -I -B verify.py
+  printf '%s\n' "$work/app"
+)
+```
+
+마지막에 출력된 디렉터리에서 실제 로컬 서비스의 포트와 품목을 환경변수로 주입한 뒤 `host/bin/python -I -B main.py`를 실행한다. 보관한 wheel이 있으면 새로 빌드·다운로드하는 대신 해당 파일을 빈 `wheels/`에 복원한다. 해시가 다르면 설치를 중단하고 출처와 빌드 환경을 대조한다. 변경 시 새 커밋과 두 잠금을 함께 보관하고 조합·Docker 시험을 반복한다. 롤백은 이전 커밋과 잠금으로 새 환경을 복원해 검증한 후 전환한다. 다른 OS·CPU와 Python 버전은 별도 잠금과 검증이 필요하다.
