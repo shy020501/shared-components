@@ -131,6 +131,21 @@ const listing = {
 function Cards({ books }: { books: Book[] }) {
   const table = useDataTable({ ...listing, rows: books });
   const { page, pageCount, total, sort } = table;
+  const previous = useRef<HTMLButtonElement>(null);
+  const next = useRef<HTMLButtonElement>(null);
+  const focusAfterMove = useRef<HTMLButtonElement | null>(null);
+  function move(target: number) {
+    // At a boundary the pressed button becomes disabled. Its counterpart
+    // may still be disabled until React commits the new page.
+    if (target === 1) focusAfterMove.current = next.current;
+    if (target === pageCount) focusAfterMove.current = previous.current;
+    table.setPage(target);
+  }
+  useLayoutEffect(() => {
+    focusAfterMove.current?.focus();
+    focusAfterMove.current = null;
+  }, [page]);
+
   const order = !sort ? "등록 최신순" : sort.direction === "ascending" ? "제목 오름차순" : "제목 내림차순";
   return <section aria-label="책장">
     <div className="tools">
@@ -148,12 +163,14 @@ function Cards({ books }: { books: Book[] }) {
         {table.visibleRows.map(({ key, row }) => <li key={key}>{row.title}</li>)}
       </ul>
       <nav aria-label="읽을 책 페이지 이동" className="paging">
-        <button disabled={page === 1} onClick={() => table.setPage(page - 1)}>이전</button>
-        <button disabled={page === pageCount} onClick={() => table.setPage(page + 1)}>다음</button>
+        <button ref={previous} disabled={page === 1} onClick={() => move(page - 1)}>이전</button>
+        <button ref={next} disabled={page === pageCount} onClick={() => move(page + 1)}>다음</button>
       </nav>
     </>}
   </section>;
 }
+
+const added = "목록에 추가했습니다.";
 
 function Library({ initial, logout, denied }: {
   initial: Shelf;
@@ -167,8 +184,13 @@ function Library({ initial, logout, denied }: {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState<Book>();
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState<"added" | "confirmed">();
   const [pending, setPending] = useState("");
+
+  // Render the result for the view active when the write completes.
+  useEffect(() => {
+    if (cards && notice === "added") return toast.push({ message: added, tone: "success" });
+  }, [cards, notice, toast]);
 
   // A lost response says nothing about the commit. Read by owner and title
   // without replaying a write or clearing a draft edited since the attempt.
@@ -181,7 +203,7 @@ function Library({ initial, logout, denied }: {
       if (shelf.books.some(book => book.title === title)) {
         setPending("");
         setError(duplicate ? "이미 목록에 있는 책입니다." : "");
-        setNotice(duplicate ? "" : "목록에 같은 제목이 있음을 확인했습니다.");
+        setNotice(duplicate ? undefined : "confirmed");
       } else {
         setPending(title);
         setError("방금 제출한 제목이 아직 목록에 없습니다.");
@@ -197,15 +219,13 @@ function Library({ initial, logout, denied }: {
     const title = bookTitle(values.title);
     setBusy(true);
     setError("");
-    setNotice("");
+    setNotice(undefined);
     setPending("");
     try {
       const book = await request<Book>("/api/books", initial.csrf, { title });
       setBooks([book, ...books]);
       setSaved(book);
-      const message = "목록에 추가했습니다.";
-      if (cards) toast.push({ message, tone: "success" });
-      else setNotice(message);
+      setNotice("added");
     } catch (e) {
       if (e instanceof Failure && [401, 403].includes(e.status)) return denied();
       if (!(e instanceof Failure) || e.status >= 500 || e.status === 409) {
@@ -216,7 +236,10 @@ function Library({ initial, logout, denied }: {
   return <AppLayout className={cards ? "reader gallery" : "reader"}
     header={<div className="masthead">
       <h1>책갈피</h1>
-      <button className="quiet" aria-pressed={cards} onClick={() => setCards(!cards)}>카드 보기</button>
+      <button className="quiet" aria-pressed={cards} onClick={() => {
+        if (notice === "added") setNotice(undefined);
+        setCards(!cards);
+      }}>카드 보기</button>
     </div>}
     panelPlacement={cards ? "top" : "side"} breakpointPx={680}
     navigation={cards ? [
@@ -239,7 +262,8 @@ function Library({ initial, logout, denied }: {
     </ConfirmDialog>
     <h2>나의 독서 목록</h2>
     {error && <Alert tone="error">{error}</Alert>}
-    {notice && <Alert tone="success">{notice}</Alert>}
+    {notice === "added" && !cards && <Alert tone="success">{added}</Alert>}
+    {notice === "confirmed" && <Alert tone="success">목록에 같은 제목이 있음을 확인했습니다.</Alert>}
     {pending && <button disabled={busy} onClick={() => confirmTitle(pending)}>저장 결과 확인</button>}
     <Form defaultValues={{ title: "" }} onSubmit={add}>
       {fields => <BookFields fields={fields} saved={saved} busy={busy} cards={cards} />}

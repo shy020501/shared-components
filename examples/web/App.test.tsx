@@ -186,6 +186,13 @@ test.each(["table", "list"] as const)("same title queries and page boundaries in
     await user.click(screen.getByText("다음"));
     expect(rows()).toEqual(titles.slice(8));
     expect(screen.getByText<HTMLButtonElement>("다음").disabled).toBe(true);
+    if (role === "list") {
+      expect(document.activeElement).toBe(screen.getByText("이전"));
+      await user.keyboard("{Enter}");
+      expect(document.activeElement).toBe(screen.getByText("다음"));
+      await user.keyboard(" ");
+      expect(rows()).toEqual(titles.slice(8));
+    }
     await user.click(sort);
     expect(rows()).toEqual([...titles].reverse().slice(0, 8));
     await user.click(sort);
@@ -196,6 +203,43 @@ test.each(["table", "list"] as const)("same title queries and page boundaries in
     expect(screen.getByLabelText("책 제목")).toBe(field);
     expect(field.value).toBe("draft");
     expect(screen.getByRole<HTMLInputElement>("searchbox").value).toBe("");
+  } finally {
+    view.unmount();
+    vi.unstubAllGlobals();
+  }
+});
+
+test.each(["table", "list"] as const)("announce a delayed save in the current %s view", async role => {
+  const user = userEvent.setup();
+  let resolve!: (response: Response) => void;
+  const pending = new Promise<Response>(done => { resolve = done; });
+  let writes = 0;
+  vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
+    if (path === "/auth/csrf") return Response.json({ csrf_token: crypto.randomUUID() });
+    if (init.method !== "POST") return Response.json({ email: "reader@example.org", books: [] });
+    writes++;
+    return pending;
+  });
+  const view = render(<App />);
+  try {
+    const title = await screen.findByLabelText<HTMLInputElement>("책 제목");
+    const toggle = screen.getByRole("button", { name: "카드 보기" });
+    if (role === "table") await user.click(toggle);
+    await user.type(title, "바다{Enter}");
+    expect(writes).toBe(1);
+    await user.click(toggle);
+    expect(title.value).toBe("바다");
+    resolve(Response.json({ id: 1, title: "바다" }, { status: 201 }));
+    await screen.findByRole(role, { name: "읽을 책" });
+    await screen.findByText("바다");
+    const toast = () => screen.queryByRole("button", { name: "알림 닫기 목록에 추가했습니다." });
+    const inline = () => screen.queryByText("목록에 추가했습니다.", { selector: '[role="status"]' });
+    if (role === "list") expect(toast()).not.toBeNull();
+    else expect(inline()).not.toBeNull();
+    expect(role === "list" ? inline() : toast()).toBeNull();
+    expect(writes).toBe(1);
+    expect(title.value).toBe("");
+    expect(document.activeElement).toBe(title);
   } finally {
     view.unmount();
     vi.unstubAllGlobals();

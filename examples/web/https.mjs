@@ -102,12 +102,49 @@ export async function exercise({ browser, policy, up, restart, outage, remember,
       await field.fill(title);
       await field.press("Enter");
     }
-    const original = [titles[2], titles[0], titles[1], ...titles.slice(3)];
-    for (const title of [...original, "Forest A", "River B"]) {
+    const saved = () => page.waitForFunction(() => document.activeElement?.name === "title" &&
+      document.activeElement.value === "");
+    const close = button(page, "알림 닫기 목록에 추가했습니다.");
+    const inline = page.getByRole("main").getByText("목록에 추가했습니다.", { exact: true });
+    async function switchDuringSave(title, toCards) {
+      // Hold the actual 201 response until the other view is visible.
+      await page.evaluate(() => {
+        const original = window.fetch;
+        window.fetch = async (path, init) => {
+          if (path !== "/api/books" || init?.method !== "POST") return original(path, init);
+          window.fetch = original;
+          const response = await original(path, init);
+          if (response.status === 201) await new Promise(resolve => { window.releaseSave = resolve; });
+          return response;
+        };
+      });
       await submit(title);
-      await page.waitForFunction(() => document.activeElement?.name === "title" &&
-        document.activeElement.value === "");
+      await page.waitForFunction(() => !!window.releaseSave);
+      await toggle.press("Space");
+      await page.getByRole(toCards ? "list" : "table", { name: "읽을 책" }).waitFor();
+      check(await field.isDisabled() && await field.inputValue() === title);
+      await page.evaluate(() => {
+        window.releaseSave();
+        delete window.releaseSave;
+      });
+      await saved();
+      await (toCards ? close : inline).waitFor();
+      check(!await (toCards ? inline : close).count());
+      await focused(field);
     }
+    const original = [titles[2], titles[0], titles[1], ...titles.slice(3)];
+    for (const title of original.slice(0, 8)) {
+      await submit(title);
+      await saved();
+    }
+    stage("Switch views before receiving the ninth and tenth save results");
+    await toggle.press("Space");
+    await switchDuringSave(original[8], false);
+    await switchDuringSave("Forest A", true);
+    await toggle.press("Space");
+    await close.waitFor({ state: "hidden" });
+    await submit("River B");
+    await saved();
     for (const cards of [false, true]) {
       await size(1280);
       if (cards) {
@@ -154,11 +191,19 @@ export async function exercise({ browser, policy, up, restart, outage, remember,
       if (cards) await page.getByRole("status").filter({ hasText: "제목 오름차순" }).waitFor();
       else check(await page.getByRole("columnheader").getAttribute("aria-sort") === "ascending");
       check(await button(page, "이전").isDisabled());
-      await button(page, "다음").press("Enter");
+      if (cards) {
+        await page.keyboard.press("Tab");
+        await focused(button(page, "다음"));
+        await page.keyboard.press("Enter");
+      } else await button(page, "다음").press("Enter");
       await expectTitles(titles.slice(8));
       check(await button(page, "다음").isDisabled());
-      await button(page, "이전").press("Space");
+      if (cards) {
+        await focused(button(page, "이전"));
+        await page.keyboard.press("Space");
+      } else await button(page, "이전").press("Space");
       await expectTitles(titles.slice(0, 8));
+      if (cards) await focused(button(page, "다음"));
       await sort.press("Space");
       await expectTitles(titles.toReversed().slice(0, 8));
       await sort.press("Enter");
@@ -185,7 +230,6 @@ export async function exercise({ browser, policy, up, restart, outage, remember,
     await page.getByRole("listitem").filter({ hasText: /^Moon$/ }).waitFor();
     await focused(field);
     check(await field.inputValue() === "" && await search.inputValue() === "moon");
-    const close = button(page, "알림 닫기 목록에 추가했습니다.");
     await close.press("Enter");
     await focused(field);
     await logout.press("Enter");
