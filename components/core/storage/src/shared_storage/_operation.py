@@ -9,6 +9,16 @@ from typing import TypeVar
 
 _T = TypeVar("_T")
 _RECEIPT = 1
+_CLEANUP_ATTEMPTS = 4
+
+
+def missing(parent: int, name: str) -> bool:
+    """An audit hook can raise FileNotFoundError even for an existing entry."""
+    try:
+        os.stat(name, dir_fd=parent, follow_symlinks=False)
+    except FileNotFoundError:
+        return True
+    return False
 
 
 class _Descriptor:
@@ -56,14 +66,10 @@ class _Temporary:
             self.removed.default_factory = partial(os.unlink, self.name, dir_fd=self.parent)
             try:
                 self.removed.__getitem__(_RECEIPT)
-            except FileNotFoundError as exc:
-                # An audit hook may raise the same exception as a missing file.
-                try:
-                    os.stat(self.name, dir_fd=self.parent, follow_symlinks=False)
-                except FileNotFoundError:
-                    self.removed[_RECEIPT] = None
-                else:
-                    raise exc
+            except FileNotFoundError:
+                if not missing(self.parent, self.name):
+                    raise
+                self.removed[_RECEIPT] = None
 
 
 class Operation:
@@ -95,15 +101,19 @@ class Operation:
     def clean(self) -> None:
         while self.pending:
             cleanup = self.pending[-1]
-            try:
-                cleanup()
-            except KeyboardInterrupt as exc:
-                if self.interruption is None:
-                    self.interruption = exc
-                continue
-            except BaseException as exc:
-                if self.cleanup_error is None:
-                    self.cleanup_error = exc
+            # A persistent audit veto must not starve the remaining descriptors.
+            for attempt in range(_CLEANUP_ATTEMPTS):
+                try:
+                    cleanup()
+                except BaseException as exc:
+                    if isinstance(exc, KeyboardInterrupt):
+                        if self.interruption is None:
+                            self.interruption = exc
+                        if attempt + 1 < _CLEANUP_ATTEMPTS:
+                            continue
+                    if self.cleanup_error is None:
+                        self.cleanup_error = exc
+                break
             self.pending.pop()
 
 
@@ -112,30 +122,33 @@ def run(work: Callable[[Operation], _T]) -> _T:
     operation = Operation()
     primary: BaseException | None = None
     try:
-        try:
+        result = work(operation)
+    except BaseException as exc:
+        primary = exc
+    finally:
+        # A signal can also interrupt entry to clean() or its exception handler.
+        for _ in range(_CLEANUP_ATTEMPTS):
             try:
-                try:
-                    result = work(operation)
-                except BaseException as exc:
-                    primary = exc
-                finally:
-                    operation.clean()
-            finally:
-                # Cover interruption during entry or recovery in clean().
                 operation.clean()
-        finally:
-            # Cover a second interruption at entry to the fallback cleanup.
-            operation.clean()
-    except KeyboardInterrupt as exc:
-        if operation.interruption is None:
-            operation.interruption = exc
+                break
+            except KeyboardInterrupt as exc:
+                if operation.interruption is None:
+                    operation.interruption = exc
     try:
+        if operation.cleanup_error is not None:
+            note = "Storage cleanup failed. A temporary file may remain."
+            if hasattr(BaseException, "add_note"):
+                BaseException.add_note(operation.cleanup_error, note)
+            else:
+                # Python 3.10 callers can inspect the same field explicitly.
+                operation.cleanup_error.__notes__ = [note]
+            if primary is not None and primary is not operation.cleanup_error:
+                raise primary from operation.cleanup_error
+            raise operation.cleanup_error
         if primary is not None:
             raise primary
         if operation.interruption is not None:
             raise operation.interruption
-        if operation.cleanup_error is not None:
-            raise operation.cleanup_error
         return result
     finally:
         primary = None

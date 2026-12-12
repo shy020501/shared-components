@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path, PureWindowsPath
 
 from ._api import ObjectStat
-from ._operation import Operation, run
+from ._operation import Operation, missing, run
 
 _CHUNK = 1024 * 1024
 _TEMP_PREFIX = ".shared-storage-"
@@ -34,20 +34,25 @@ def _key(key: str) -> Path:
     return Path(key)
 
 
+class _MissingDirectory(FileNotFoundError):
+    """The directory entry was confirmed absent relative to its pinned parent."""
+
+
 def _directory(op: Operation, path: Path, *, create: bool = False, start: int | None = None) -> int:
     # Never resolve a path and reopen it. Even the caller's root can contain a link.
     flags = getattr(os, "O_PATH", os.O_RDONLY) | os.O_DIRECTORY | os.O_NOFOLLOW
     fd = op.open(path.anchor or ".", flags, dir_fd=start)
     parts = path.parts[1:] if path.anchor else path.parts
     for part in parts:
-        try:
-            child = op.open(part, flags, dir_fd=fd.number)
-        except FileNotFoundError:
-            if not create:
-                raise
+        if create and missing(fd.number, part):
             with suppress(FileExistsError):
                 os.mkdir(part, 0o700, dir_fd=fd.number)
+        try:
             child = op.open(part, flags, dir_fd=fd.number)
+        except FileNotFoundError as exc:
+            if missing(fd.number, part):
+                raise _MissingDirectory(errno.ENOENT, "Directory missing", part) from exc
+            raise
         fd.close()
         fd = child
     return fd.number
@@ -140,7 +145,7 @@ class LocalStorage:
     def _parent(self, op: Operation, path: Path, *, create: bool = False) -> int:
         try:
             root = _directory(op, self._root)
-        except FileNotFoundError as exc:
+        except _MissingDirectory as exc:
             raise OSError(errno.ESTALE, "Storage root missing") from exc
         if not os.path.samestat(self._identity, os.fstat(root)):
             raise OSError(errno.ESTALE, "Storage root changed")
@@ -200,12 +205,20 @@ class LocalStorage:
 
         return run(download)
 
-    def exists(self, key: str) -> bool:
+    def _lookup(self, op: Operation, path: Path) -> int | None:
         try:
-            self.stat(key)
+            parent = self._parent(op, path)
+        except _MissingDirectory:
+            return None
+        try:
+            _info(parent, path.name)
         except FileNotFoundError:
-            return False
-        return True
+            return None
+        return parent
+
+    def exists(self, key: str) -> bool:
+        path = _key(key)
+        return run(lambda op: self._lookup(op, path) is not None)
 
     def stat(self, key: str) -> ObjectStat:
         path = _key(key)
@@ -219,13 +232,17 @@ class LocalStorage:
     def delete(self, key: str) -> bool:
         path = _key(key)
 
-        def remove(op: Operation) -> None:
-            parent = self._parent(op, path)
-            _info(parent, path.name)
-            os.unlink(path.name, dir_fd=parent)
+        def remove(op: Operation) -> bool:
+            parent = self._lookup(op, path)
+            if parent is None:
+                return False
+            try:
+                os.unlink(path.name, dir_fd=parent)
+            except FileNotFoundError:
+                # Never retry unlink: a new writer may already own this name.
+                if missing(parent, path.name):
+                    return False
+                raise
+            return True
 
-        try:
-            run(remove)
-        except FileNotFoundError:
-            return False
-        return True
+        return run(remove)

@@ -350,6 +350,58 @@ def test_audit_stop_iteration_is_preserved(tmp_path, event, method):
     run_failure_probe(tmp_path, "audit_stop_iteration", event, method)
 
 
+@pytest.mark.parametrize(
+    ("method", "part"),
+    [
+        ("exists", "group"),
+        ("delete", "group"),
+        ("put", "group"),
+        ("delete", "key"),
+        ("exists", "."),
+        ("delete", "volume"),
+    ],
+)
+def test_audit_refusal_is_not_a_missing_key(tmp_path, method, part):
+    run_failure_probe(tmp_path, "denied_key", method, part)
+
+
+@pytest.mark.parametrize("state", ["partial", "published"])
+@pytest.mark.parametrize("error", ["interrupt", "permission"])
+def test_persistent_cleanup_veto_releases_other_resources(tmp_path, state, error):
+    run_failure_probe(tmp_path, "denied_cleanup", state, error)
+
+
+@pytest.mark.parametrize("recreate", [False, True])
+def test_concurrent_delete_never_retries_unlink(tmp_path, monkeypatch, recreate):
+    store = LocalStorage(tmp_path)
+    store.put("key", b"old")
+    unlink = os.unlink
+    attempts = []
+
+    def race(name, **kwargs):
+        attempts.append(name)
+        if len(attempts) == 1:
+            (tmp_path / "key").rename(tmp_path / "saved")
+        try:
+            unlink(name, **kwargs)
+        except FileNotFoundError:
+            if recreate:
+                (tmp_path / "key").write_bytes(b"replacement")
+            raise
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "unlink", race)
+        if recreate:
+            with pytest.raises(FileNotFoundError):
+                store.delete("key")
+        else:
+            assert store.delete("key") is False
+    assert attempts == ["key"]
+    assert store.get("saved") == b"old"
+    if recreate:
+        assert store.get("key") == b"replacement"
+
+
 @pytest.mark.parametrize("state", ["partial", "published"])
 @pytest.mark.parametrize("boundary", ["handler", "continue", "after_retry"])
 def test_cleanup_finishes_after_interrupting_the_retry(tmp_path, boundary, state):

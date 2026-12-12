@@ -29,7 +29,7 @@ public_api:
     description: 런타임에 구조를 확인할 수 있는 동기 프로토콜이다. 아래 7개 메서드를 LocalStorage가 구현한다. 잘못된 키는 ValueError, 접근 거부는 PermissionError다. 쓰기 메서드는 파일 접근 전에 overwrite가 bool인지 검사하고 위반 시 TypeError를 낸다.
   - name: shared_storage.LocalStorage
     signature: "LocalStorage(root: Path)"
-    description: 전용 루트가 없으면 생성하고 경로와 디렉터리 식별자를 보관한다. 파일 핸들은 매 호출 안에서 닫는다.
+    description: 전용 루트가 없으면 생성하고 경로와 디렉터리 식별자를 보관한다. 정상 실행과 일반적인 예외에서는 호출 안에서 파일 핸들을 닫는다.
   - name: shared_storage.ObjectStat
     signature: "ObjectStat(size_bytes: int, modified_at: datetime | None = None)"
     description: 크기와 선택적인 수정 시각을 담는 불변 메타데이터다. 로컬 시각은 UTC로 변환한다.
@@ -53,7 +53,7 @@ public_api:
     description: 로컬 파일 크기와 UTC 수정 시각을 반환한다. 누락 시 FileNotFoundError다.
   - name: shared_storage.Storage.delete
     signature: "delete(key: str) -> bool"
-    description: 파일을 삭제하면 True, 누락이면 False다. 부모 디렉터리는 유지한다.
+    description: 파일을 삭제하면 True, 확인된 누락이면 False다. 삭제를 재시도하지 않으며 부모 디렉터리는 유지한다.
 integration:
   default: package
   package:
@@ -84,5 +84,5 @@ limitations:
   - 호스트가 별도 스레드에 맡긴 작업은 메인 스레드의 결과 대기를 취소해도 계속 실행될 수 있다. 호스트가 작업 종료와 결과를 관리한다.
   - 대소문자와 유니코드 정규화 형태를 구분하는 로컬 파일 시스템 전용이다. Windows, S3, 네트워크 볼륨은 지원하지 않는다.
   - 서로게이트 또는 파일 시스템 인코딩 왕복이 불가능한 키는 ValueError다. 기존 이름은 변경하지 않는다. 상대 입출력 경로는 호출 스레드가 파일을 열기 전에 절대 경로로 고정한다.
-  - 전용 경로와 입력 파일을 호스트가 보호해야 한다. 강제 종료로 남은 임시 파일은 쓰기가 멈춘 뒤 호스트가 회수한다.
+  - 전용 경로와 입력 파일을 호스트가 보호해야 한다. 강제 종료, 정리 거부 또는 반복 중단으로 남은 임시 파일은 쓰기가 멈춘 뒤 호스트가 회수한다. 반복 중단으로 FD가 남을 수 있다.
   - 파일 단위 공개만 보장한다. 전원 장애 후 내구성이나 다른 자원과의 일괄 트랜잭션은 제공하지 않는다.

@@ -277,6 +277,80 @@ def audit_stop_iteration(folder: Path, event: str, method: str) -> None:
         temporaries[0].unlink()
 
 
+def denied_key(folder: Path, method: str, part: str) -> None:
+    store = LocalStorage(folder / "volume")
+    store.put("group/key", b"old")
+    before = open_handles()
+    veto = FileNotFoundError(errno.ENOENT, "host refused access")
+    attempts = []
+    event = "os.remove" if part == "key" else "open"
+
+    def deny(name, args):
+        if name == event and args[0] == part:
+            attempts.append(name)
+            raise veto
+
+    sys.addaudithook(deny)
+    try:
+        if method == "put":
+            store.put("group/key", b"new", overwrite=True)
+        else:
+            getattr(store, method)("group/key")
+    except FileNotFoundError as exc:
+        assert exc is veto
+    else:
+        raise AssertionError("audit veto was treated as a missing entry")
+    assert attempts == [event]
+    assert before == open_handles()
+    assert (folder / "volume/group/key").read_bytes() == b"old"
+
+
+def denied_cleanup(folder: Path, state: str, error: str) -> None:
+    store = LocalStorage(folder)
+    store.put("key", b"old")
+    before = open_handles()
+    attempts = 0
+    veto = None
+    published = state == "published"
+    if not published:
+        signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (1, resource.getrlimit(resource.RLIMIT_FSIZE)[1]))
+    refusal = {"interrupt": KeyboardInterrupt, "permission": PermissionError}[error]
+
+    def deny(name, args):
+        nonlocal attempts, veto
+        if name == "os.remove" and str(args[0]).startswith(".shared-storage-"):
+            veto = refusal("host refused cleanup")
+            attempts += 1
+            raise veto
+
+    sys.addaudithook(deny)
+    signal.alarm(2)
+    try:
+        store.put("fresh" if published else "key", b"complete", overwrite=not published)
+    except BaseException as exc:
+        if published:
+            assert exc is veto
+        else:
+            assert isinstance(exc, OSError) and exc.errno == errno.EFBIG
+            assert exc.__cause__ is veto
+    else:
+        raise AssertionError("cleanup refusal was ignored")
+    finally:
+        signal.alarm(0)
+    assert attempts == (4 if error == "interrupt" else 1)
+    assert "temporary file may remain" in veto.__notes__[-1]
+    assert open_handles() == before
+    assert store.get("key") == b"old"
+    (residue,) = folder.glob(".shared-storage-*")
+    if published:
+        assert store.get("fresh") == b"complete"
+        assert residue.samefile(folder / "fresh")
+    else:
+        assert not store.exists("fresh")
+        assert residue.read_bytes() == b"c"
+
+
 def interrupted_cleanup(folder: Path, boundary: str, published: bool) -> None:
     store = LocalStorage(folder)
     store.put("key", b"old")
@@ -366,6 +440,10 @@ if __name__ == "__main__":
         denied_open(Path(sys.argv[1]))
     elif sys.argv[2] == "audit_stop_iteration":
         audit_stop_iteration(Path(sys.argv[1]), *sys.argv[3:5])
+    elif sys.argv[2] == "denied_key":
+        denied_key(Path(sys.argv[1]), *sys.argv[3:5])
+    elif sys.argv[2] == "denied_cleanup":
+        denied_cleanup(Path(sys.argv[1]), *sys.argv[3:5])
     elif sys.argv[2] == "interrupted_cleanup":
         interrupted_cleanup(Path(sys.argv[1]), sys.argv[3], sys.argv[4] == "published")
     else:
