@@ -1,0 +1,13 @@
+# 인증 의존성 검토 · 2026-12-12
+
+- [FastAPI Users](https://github.com/fastapi-users/fastapi-users#readme)는 기능 개발을 종료하고 보안 수정과 의존성 관리를 계속하는 유지보수 모드다. [OAuth 로그인 CSRF 공지](https://github.com/fastapi-users/fastapi-users/security/advisories/GHSA-5j53-63w8-8625)의 수정판은 15.0.2 이상이다. OAuth는 탑재하지 않는다. [15.0.5](https://pypi.org/project/fastapi-users/15.0.5/)의 [DatabaseStrategy](https://github.com/fastapi-users/fastapi-users/blob/v15.0.5/fastapi_users/authentication/strategy/db/strategy.py)가 난수 생성과 write_token, read_token, destroy_token을 제공한다. SQLAlchemy 어댑터가 같은 트랜잭션에 발급·회수와 추가 만료 조건을 적용한다. CookieTransport가 쿠키를 설정·삭제한다.
+- [FastAPI의 요청 매개변수 처리 공지](https://github.com/fastapi/fastapi/security/advisories/GHSA-f56c-v883-vx8r)와 [수정 이력](https://github.com/fastapi/fastapi/releases/tag/0.163.2)을 확인했다. [수정판 0.163.2](https://pypi.org/project/fastapi/0.163.2/)가 Python 3.11 이상을 요구하므로 3.10 지원은 제외했다. [Starlette 보안 공지](https://github.com/Kludex/starlette/security/advisories)의 경로·폼 처리 수정판 1.3.1 이후를 사용한다. JSON만 처리한다.
+- [FastAPI CSRF Protect 1.0.7](https://pypi.org/project/fastapi-csrf-protect/1.0.7/)의 generate_csrf_tokens와 validate_csrf를 사용한다. 서명본은 서버 세션에 보관하고 검증 시에만 라이브러리의 쿠키 입력으로 제공한다. 브라우저가 보낸 서명본은 받지 않는다. [공개 공지](https://github.com/aekasitt/fastapi-csrf-protect/security/advisories)는 조회 시 없었다. 장기 지원 기간이 명시되지 않아 버전을 고정했다. 업데이트 전 전역 설정 격리, 다른 세션·재발급 전 토큰 거부를 재검증한다.
+- [pwdlib 0.3.0](https://pypi.org/project/pwdlib/0.3.0/)과 [argon2-cffi 25.1.0](https://argon2-cffi.readthedocs.io/en/stable/howto.html)의 Argon2id, 자동 salt와 verify_and_update를 사용한다. [비밀번호 저장 권고](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)에 따라 메모리 65536 KiB, 반복 3, 병렬도 2로 설정했다. 호스트는 실제 동시 요청 수에서 비용을 측정하고 워커 수와 요청 제한을 조절한다.
+- [SQLAlchemy 2.0 asyncio](https://docs.sqlalchemy.org/en/20/orm/extensions/asyncio.html)의 세션 팩토리를 주입한다. 공유 제한 저장소는 호스트가 제공한다. [로그인 제한](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html), [세션 수명](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html), [동일 출처와 CSRF](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html)를 별도로 검사한다.
+
+호스트는 배포 전 런타임과 전이 의존성을 잠그고 각 프로젝트 공지를 재확인한다. 보안 지원 중단 또는 미해결 취약점이 있으면 배포를 보류하고 수정판 또는 대체 라이브러리를 검증한다.
+
+## 검증한 환경
+
+Ubuntu 22.04 x86-64, CPython 3.11.18에서 FastAPI 0.168.0, Starlette 1.10.0, FastAPI Users 15.0.5, FastAPI CSRF Protect 1.0.7, ItsDangerous 2.2.0, pwdlib 0.3.0, argon2-cffi 25.1.0, SQLAlchemy 2.0.59, greenlet 3.5.6, aiosqlite 0.22.1, email-validator 2.3.0, Pydantic 2.14.4를 사용했다. 이 환경에서 임의 비밀번호로 해시와 검증을 각각 5회 순차 실행한 중앙값은 113.09 ms와 90.35 ms였다. 운영 처리량 보장은 아니다.

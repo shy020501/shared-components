@@ -1,0 +1,96 @@
+schema_version: 1
+id: authentication
+name: Authentication
+version: "0.1.0"
+category: services
+summary: 동일 출처 FastAPI 앱에 서버 세션 쿠키와 CSRF 검증을 제공한다.
+tags: [authentication, session, csrf, fastapi, sqlalchemy]
+languages: [Python]
+frameworks: [FastAPI, SQLAlchemy]
+features:
+  - 이메일 가입과 Argon2id 로그인, 공개 사용자 조회와 로그아웃
+  - 세션 교체와 만료, 비밀번호 변경 및 비활성화 시 일괄 폐기
+  - HTTPS Origin과 세션별 CSRF 토큰 검사, 호스트 로그인 제한기 연동
+runtime:
+  python: ">=3.11"
+requirements:
+  - 동일 출처 HTTPS와 신뢰할 클라이언트 IP, 본문 크기 제한 및 민감값 로그 차단이 필요하다.
+  - 호스트가 SQLAlchemy 비동기 세션 팩토리와 원자적 공유 로그인 제한기를 제공한다.
+  - OS·CPU에 맞는 greenlet, argon2-cffi, pydantic-core 및 DB 드라이버가 필요하다.
+  - non-root 계정에 인증 테이블 읽기·쓰기 권한을 주고 영속 저장소와 마이그레이션을 관리한다.
+dependencies:
+  external:
+    - {ecosystem: pypi, name: fastapi, version: ">=0.163.2,<1"}
+    - {ecosystem: pypi, name: starlette, version: ">=1.7,<2"}
+    - {ecosystem: pypi, name: fastapi-users, version: "==15.0.5"}
+    - {ecosystem: pypi, name: fastapi-csrf-protect, version: "==1.0.7"}
+    - {ecosystem: pypi, name: pwdlib, version: "==0.3.0"}
+    - {ecosystem: pypi, name: argon2-cffi, version: ">=25.1,<26"}
+    - {ecosystem: pypi, name: SQLAlchemy, version: ">=2.0.59,<2.1"}
+    - {ecosystem: pypi, name: greenlet, version: ">=3.3,<4"}
+    - {ecosystem: pypi, name: aiosqlite, version: ">=0.22.1,<1"}
+    - {ecosystem: pypi, name: email-validator, version: ">=2.3,<2.4"}
+    - {ecosystem: pypi, name: pydantic, version: ">=2.12,<3"}
+  components: []
+public_api:
+  - name: shared_authentication.create_auth
+    signature: >-
+      create_auth(sessions: async_sessionmaker[AsyncSession], *, origin: str, limiter: Limiter,
+      lifetime_seconds: int = 28800, idle_seconds: int = 1800) -> Auth
+    description: HTTPS 출처와 세션 기한을 검증하고 앱별 라우터와 의존성을 구성한다.
+  - name: shared_authentication.Auth
+    signature: "Auth(sessions: async_sessionmaker[AsyncSession], origin: str, limiter: Limiter, lifetime_seconds: int, idle_seconds: int)"
+    description: "create_auth로 생성한다. router: APIRouter가 /auth 아래 다섯 경로를 제공한다."
+  - name: shared_authentication.Auth.current_user
+    signature: "async current_user(request: Request) -> User"
+    description: 활성 세션을 검증하고 유휴 시각을 갱신한다. 인증 실패는 401이며 변경 요청의 CSRF 실패는 403이다.
+  - name: shared_authentication.Auth.csrf
+    signature: "async csrf(request: Request) -> None"
+    description: 사전 또는 인증 세션의 Origin과 X-CSRF-Token 불일치 시 403을 반환한다.
+  - name: shared_authentication.Auth.change_password
+    signature: "async change_password(user_id: int, password: str) -> None"
+    description: 신뢰된 호스트가 비밀번호를 변경하고 모든 세션을 폐기한다.
+  - name: shared_authentication.Auth.deactivate
+    signature: "async deactivate(user_id: int) -> None"
+    description: 신뢰된 호스트가 계정을 비활성화하고 모든 세션을 폐기한다.
+  - name: shared_authentication.User
+    signature: "User(id: int, email: str)"
+    description: 읽기 전용 공개 사용자다.
+  - name: shared_authentication.metadata
+    signature: "metadata: sqlalchemy.MetaData"
+    description: 호스트가 마이그레이션에 사용하는 계정과 세션 테이블 정의다.
+  - name: shared_authentication.Limiter
+    signature: >-
+      Limiter.attempt(identifier: str, ip: str, *, window_seconds: int,
+      identifier_limit: int, ip_limit: int) -> AbstractAsyncContextManager[Attempt]
+    description: 호스트가 제공할 원자적 제한기 프로토콜이다. 저장소 오류는 로그인 503으로 변환한다.
+  - name: shared_authentication.Attempt
+    signature: "Attempt(retry_after: int = 0, failed: bool = False)"
+    description: 대기 초와 인증 실패 여부를 전달한다. 양수 대기는 429와 Retry-After로 응답한다.
+integration:
+  default: package
+  package:
+    name: shared-components-authentication
+    manifest: pyproject.toml
+    install: python -m pip install .
+  source_copy:
+    include: [src/shared_authentication]
+    install: |
+      src/shared_authentication 전체를 호스트의 Python import 경로에 복사한다.
+      python -m pip install 'fastapi>=0.163.2,<1' 'starlette>=1.7,<2' 'fastapi-users==15.0.5' 'fastapi-csrf-protect==1.0.7' 'pwdlib==0.3.0' 'argon2-cffi>=25.1,<26' 'SQLAlchemy>=2.0.59,<2.1' 'greenlet>=3.3,<4' 'aiosqlite>=0.22.1,<1' 'email-validator>=2.3,<2.4' 'pydantic>=2.12,<3'
+usage: |
+  from shared_authentication import create_auth
+  auth = create_auth(sessions, origin=origin, limiter=limiter)
+  app.include_router(auth.router)
+verification: |
+  python -m pip install . 'pytest>=8,<10' -r tests/requirements.txt
+  python -m pytest -q tests
+  python examples/basic.py
+paths:
+  readme: README.md
+  source: src
+  example: examples/basic.py
+  tests: tests
+limitations:
+  - OAuth, Bearer, 교차 출처와 권한 관리는 지원하지 않는다.
+  - DB 정리, 제한기 구현, TLS, 프록시 신뢰와 권한 검사는 호스트 책임이다.
