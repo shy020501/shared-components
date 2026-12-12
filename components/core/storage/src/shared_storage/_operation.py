@@ -117,6 +117,26 @@ class Operation:
             self.pending.pop()
 
 
+def _note_cleanup_failure(error: BaseException) -> None:
+    note = "Storage cleanup failed. A temporary file may remain."
+    try:
+        notes = getattr(error, "__notes__", [])
+        if type(notes) is list:
+            if note not in notes:
+                error.__notes__ = [*notes, note]
+            # A host exception can discard writes or return a copy.
+            visible = error.__notes__
+            if type(visible) is list and note in visible:
+                return
+    except BaseException:
+        pass
+
+    # Preserve the host's original exception and cause even with read-only notes.
+    notice = RuntimeError(note)
+    notice.__cause__ = BaseException.__cause__.__get__(error)
+    BaseException.__cause__.__set__(error, notice)
+
+
 def run(work: Callable[[Operation], _T]) -> _T:
     """Perform work and finish its resource cleanup on the calling thread."""
     operation = Operation()
@@ -136,12 +156,7 @@ def run(work: Callable[[Operation], _T]) -> _T:
                     operation.interruption = exc
     try:
         if operation.cleanup_error is not None:
-            note = "Storage cleanup failed. A temporary file may remain."
-            if hasattr(BaseException, "add_note"):
-                BaseException.add_note(operation.cleanup_error, note)
-            else:
-                # Python 3.10 callers can inspect the same field explicitly.
-                operation.cleanup_error.__notes__ = [note]
+            _note_cleanup_failure(operation.cleanup_error)
             if primary is not None and primary is not operation.cleanup_error:
                 raise primary from operation.cleanup_error
             raise operation.cleanup_error

@@ -366,7 +366,7 @@ def test_audit_refusal_is_not_a_missing_key(tmp_path, method, part):
 
 
 @pytest.mark.parametrize("state", ["partial", "published"])
-@pytest.mark.parametrize("error", ["interrupt", "permission"])
+@pytest.mark.parametrize("error", ["interrupt", "permission", "readonly", "invalid"])
 def test_persistent_cleanup_veto_releases_other_resources(tmp_path, state, error):
     run_failure_probe(tmp_path, "denied_cleanup", state, error)
 

@@ -315,14 +315,29 @@ def denied_cleanup(folder: Path, state: str, error: str) -> None:
     if not published:
         signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
         resource.setrlimit(resource.RLIMIT_FSIZE, (1, resource.getrlimit(resource.RLIMIT_FSIZE)[1]))
-    refusal = {"interrupt": KeyboardInterrupt, "permission": PermissionError}[error]
+
+    class ReadOnlyNotes(PermissionError):
+        @property
+        def __notes__(self):
+            return ["host note"]
+
+    class InvalidNotes(PermissionError):
+        __notes__ = "host note"
+
+    refusal = {
+        "interrupt": KeyboardInterrupt,
+        "permission": PermissionError,
+        "readonly": ReadOnlyNotes,
+        "invalid": InvalidNotes,
+    }[error]
+    original_cause = RuntimeError("host policy")
 
     def deny(name, args):
         nonlocal attempts, veto
         if name == "os.remove" and str(args[0]).startswith(".shared-storage-"):
             veto = refusal("host refused cleanup")
             attempts += 1
-            raise veto
+            raise veto from original_cause
 
     sys.addaudithook(deny)
     signal.alarm(2)
@@ -339,7 +354,13 @@ def denied_cleanup(folder: Path, state: str, error: str) -> None:
     finally:
         signal.alarm(0)
     assert attempts == (4 if error == "interrupt" else 1)
-    assert "temporary file may remain" in veto.__notes__[-1]
+    if error in {"readonly", "invalid"}:
+        assert veto.__notes__ == (["host note"] if error == "readonly" else "host note")
+        assert "temporary file may remain" in str(veto.__cause__)
+        assert veto.__cause__.__cause__ is original_cause
+    else:
+        assert "temporary file may remain" in veto.__notes__[-1]
+        assert veto.__cause__ is original_cause
     assert open_handles() == before
     assert store.get("key") == b"old"
     (residue,) = folder.glob(".shared-storage-*")
