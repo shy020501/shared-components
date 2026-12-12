@@ -1,0 +1,43 @@
+# 복사 후 모든 TODO와 replace_me를 바꾸고 지원 방식만 남긴다.
+schema_version: 1
+id: replace_me
+name: "TODO 표시 이름"
+version: "0.1.0"
+category: core
+summary: "TODO 해결하는 문제와 핵심 동작"
+tags: [replace-me]
+languages: ["TODO 언어"]
+frameworks: []
+features:
+  - "TODO 제공 기능"
+runtime:
+  replace_me: "TODO 버전 제약"
+requirements:
+  - "TODO 호스트가 제공할 조건"
+dependencies:
+  external: []
+  # 예시 항목 {ecosystem: pypi, name: httpx, version: ">=0.28,<1"}
+  components: []
+  # 예시 항목 {id: configuration, version: "0.1.0"}
+public_api:
+  - name: "TODO 공개 이름"
+    signature: "TODO 입력 타입과 반환 타입"
+    description: "TODO 동작, 부작용과 실패"
+integration:
+  default: source_copy
+  source_copy:
+    include: [src]
+    install: "TODO 복사 대상과 의존성 설치 방법"
+  # package:
+  #   name: "TODO 배포 이름"
+  #   manifest: pyproject.toml
+  #   install: python -m pip install .
+usage: "TODO 최소 사용 코드"
+verification: "TODO Component 루트에서 실행할 검증 명령"
+paths:
+  readme: README.md
+  source: src
+  example: examples/replace_me
+  tests: tests
+limitations:
+  - "TODO 지원하지 않는 경우와 운영 한계"

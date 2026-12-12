@@ -1,0 +1,6 @@
+[default]
+label = "local"
+
+[environments.preview]
+label = "preview"
+port = 8080

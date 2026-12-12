@@ -1,0 +1,10 @@
+# Keep local settings and build output out of standalone checkouts.
+.env
+.env.*
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+build/
+dist/

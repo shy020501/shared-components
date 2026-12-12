@@ -1,0 +1,154 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Shared Components catalog v1",
+  "oneOf": [
+    { "$ref": "#/$defs/registry" },
+    { "$ref": "#/$defs/component" }
+  ],
+  "$defs": {
+    "text": { "type": "string", "pattern": "\\S" },
+    "id": { "type": "string", "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$" },
+    "tag": { "type": "string", "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$" },
+    "version": { "type": "string", "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$" },
+    "path": { "type": "string", "pattern": "^[A-Za-z0-9_@][A-Za-z0-9_.@+-]*(/[A-Za-z0-9_@][A-Za-z0-9_.@+-]*)*$" },
+    "strings": {
+      "type": "array", "uniqueItems": true,
+      "items": { "$ref": "#/$defs/text" }
+    },
+    "list": { "$ref": "#/$defs/strings", "minItems": 1 },
+    "indexFields": {
+      "type": "object",
+      "required": ["id", "name", "version", "category", "summary", "tags", "languages", "frameworks"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "$ref": "#/$defs/text" },
+        "version": { "$ref": "#/$defs/version" },
+        "category": { "$ref": "#/$defs/id" },
+        "summary": { "$ref": "#/$defs/text" },
+        "tags": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/tag" } },
+        "languages": { "$ref": "#/$defs/list" },
+        "frameworks": { "$ref": "#/$defs/strings" }
+      }
+    },
+    "entry": {
+      "$ref": "#/$defs/indexFields",
+      "required": ["path"],
+      "properties": { "path": { "$ref": "#/$defs/path" } },
+      "unevaluatedProperties": false
+    },
+    "registry": {
+      "type": "object",
+      "required": ["schema_version", "components"],
+      "properties": {
+        "schema_version": { "const": 1 },
+        "components": { "type": "array", "items": { "$ref": "#/$defs/entry" } }
+      },
+      "additionalProperties": false
+    },
+    "external": {
+      "type": "object",
+      "required": ["ecosystem", "name", "version"],
+      "properties": {
+        "ecosystem": { "$ref": "#/$defs/tag" },
+        "name": { "type": "string", "pattern": "^(@[A-Za-z0-9_.-]+/)?[A-Za-z0-9][A-Za-z0-9_.-]*$" },
+        "version": { "$ref": "#/$defs/text", "pattern": "[0-9]", "not": { "pattern": "[/\\\\:]" } },
+        "marker": { "$ref": "#/$defs/text" }
+      },
+      "additionalProperties": false
+    },
+    "dependency": {
+      "type": "object",
+      "required": ["id", "version"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "version": { "$ref": "#/$defs/version" }
+      },
+      "additionalProperties": false
+    },
+    "dependencies": {
+      "type": "object",
+      "required": ["external", "components"],
+      "properties": {
+        "external": { "type": "array", "items": { "$ref": "#/$defs/external" } },
+        "components": { "type": "array", "items": { "$ref": "#/$defs/dependency" } }
+      },
+      "additionalProperties": false
+    },
+    "api": {
+      "type": "object",
+      "required": ["name", "signature", "description"],
+      "properties": {
+        "name": { "$ref": "#/$defs/text" },
+        "signature": { "$ref": "#/$defs/text" },
+        "description": { "$ref": "#/$defs/text" }
+      },
+      "additionalProperties": false
+    },
+    "integration": {
+      "type": "object",
+      "required": ["default"],
+      "properties": {
+        "default": { "enum": ["package", "source_copy"] },
+        "package": {
+          "type": "object",
+          "required": ["name", "manifest", "install"],
+          "properties": {
+            "name": { "$ref": "#/$defs/text" },
+            "manifest": { "$ref": "#/$defs/path" },
+            "install": { "$ref": "#/$defs/text" }
+          },
+          "additionalProperties": false
+        },
+        "source_copy": {
+          "type": "object",
+          "required": ["include", "install"],
+          "properties": {
+            "include": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/path" } },
+            "install": { "$ref": "#/$defs/text" }
+          },
+          "additionalProperties": false
+        }
+      },
+      "if": { "properties": { "default": { "const": "package" } } },
+      "then": { "required": ["package"] },
+      "else": { "required": ["source_copy"] },
+      "additionalProperties": false
+    },
+    "paths": {
+      "type": "object",
+      "required": ["readme", "source", "example", "tests"],
+      "properties": {
+        "readme": { "const": "README.md" },
+        "source": { "const": "src" },
+        "example": { "$ref": "#/$defs/path", "pattern": "^examples/" },
+        "tests": { "const": "tests" }
+      },
+      "additionalProperties": false
+    },
+    "component": {
+      "$ref": "#/$defs/indexFields",
+      "required": [
+        "schema_version", "features", "runtime", "requirements", "dependencies",
+        "public_api", "integration", "usage", "verification", "paths", "limitations"
+      ],
+      "properties": {
+        "schema_version": { "const": 1 },
+        "features": { "$ref": "#/$defs/list" },
+        "runtime": {
+          "type": "object", "minProperties": 1,
+          "propertyNames": { "$ref": "#/$defs/id" },
+          "additionalProperties": { "$ref": "#/$defs/text" }
+        },
+        "requirements": { "$ref": "#/$defs/list" },
+        "dependencies": { "$ref": "#/$defs/dependencies" },
+        "public_api": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/api" } },
+        "integration": { "$ref": "#/$defs/integration" },
+        "usage": { "$ref": "#/$defs/text" },
+        "verification": { "$ref": "#/$defs/text" },
+        "paths": { "$ref": "#/$defs/paths" },
+        "limitations": { "$ref": "#/$defs/list" }
+      },
+      "unevaluatedProperties": false
+    }
+  }
+}

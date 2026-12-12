@@ -1,0 +1,12 @@
+[default]
+title = "Report"
+
+[default.page]
+rows = 20
+show_header = true
+
+[environments.preview]
+title = "Preview"
+
+[environments.preview.page]
+rows = 5

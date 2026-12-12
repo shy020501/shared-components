@@ -1,0 +1,27 @@
+[build-system]
+requires = ["hatchling>=1.26,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "shared-components-configuration"
+version = "0.1.0"
+description = "Load validated application settings from TOML profiles and environment variables."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "pydantic>=2.12,<3",
+    'tomli>=2,<3; python_version < "3.11"',
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/shared_configuration"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "/component.yaml",
+    "/src/**/*.py",
+    "/src/**/py.typed",
+    "/examples/*.py",
+    "/examples/*.toml",
+    "/tests/*.py",
+]

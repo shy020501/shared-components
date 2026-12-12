@@ -1,0 +1,11 @@
+# Catalog validation
+jsonschema>=4.22,<5
+packaging>=24,<27
+PyYAML>=6,<7
+tomli>=2,<3; python_version < "3.11"
+
+# Tests, static checks and offline wheel builds
+pytest>=8,<10
+ruff>=0.14,<1
+build>=1.2,<2
+hatchling>=1.26,<2

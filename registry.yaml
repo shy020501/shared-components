@@ -1,0 +1,11 @@
+schema_version: 1
+components:
+  - id: configuration
+    name: Configuration Manager
+    version: "0.1.0"
+    category: core
+    summary: TOML 기본값과 환경별 설정에 환경변수를 적용하고 Pydantic 모델로 검증한다.
+    tags: [configuration, settings, environment, toml, validation]
+    languages: [Python]
+    frameworks: []
+    path: components/core/configuration
