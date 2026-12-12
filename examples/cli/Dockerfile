@@ -13,7 +13,7 @@ RUN python -m venv /build/venv && \
 FROM base
 COPY --from=install /build/venv /build/venv
 WORKDIR /app
-COPY --chmod=444 main.py verify.py ./
+COPY --chmod=444 main.py verify.py verify_stream.py ./
 USER 10001:10001
 ENTRYPOINT ["/build/venv/bin/python", "-I", "-B"]
 CMD ["main.py"]

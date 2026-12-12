@@ -138,7 +138,13 @@ def main():
             server.shutdown()
             thread.join()
     assert requests == [f"/items/{i}" for i in (1, 999999, 2, 5, 11, 3, 4, 6, 7, 8, 9, 10, 12)]
-    print("CLI passed: 13 local GETs, 8 rejected settings, JSON output and logs, exit codes 0/1/2")
+    print(
+        "CLI passed: 13 local GETs, 8 rejected settings, JSON output and logs, exit codes 0/1/2",
+        flush=True,
+    )
+    subprocess.run(
+        [sys.executable, "-I", "-B", CLI.with_name("verify_stream.py")], check=True, timeout=60
+    )
 
 
 if __name__ == "__main__":

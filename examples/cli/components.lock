@@ -1,4 +1,4 @@
 shared-components-configuration==0.1.0 --hash=sha256:5c38db4a65e2e9561cb25da714711783a2eedb73ba8ee85e9e0565bcff2f282a
 shared-components-error-handling==0.1.0 --hash=sha256:59ced087d693543ee91c8fd8a937810c3729053a3f5d40237eb5a75906fc34d4
-shared-components-http-client==0.1.0 --hash=sha256:d53e3789814f84cc48f23490aee88c0bf5a66adc075848f3b6c30e79af8c6314
+shared-components-http-client==0.2.0 --hash=sha256:f54d44cc593f716925aa49de4152437f3bdc8b30d33ddf56bb419f4d3903a900
 shared-components-logging==0.1.0 --hash=sha256:13764097788098ed174c0753ea7b31828e9b1bcbdef7d59f3c05f76555d6c160
