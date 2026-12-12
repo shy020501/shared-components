@@ -117,6 +117,8 @@ referencing==0.37.0
     # via
     #   jsonschema
     #   jsonschema-specifications
+resolvelib==1.2.1
+    # via -r requirements-dev.in
 rpds-py==0.30.0 ; python_full_version < '3.11'
     # via
     #   jsonschema

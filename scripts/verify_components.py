@@ -14,11 +14,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from zipfile import ZipFile
 
-from packaging.requirements import InvalidRequirement, Requirement
+from packaging.requirements import Requirement
 from packaging.specifiers import SpecifierSet
 from packaging.utils import canonicalize_name, parse_wheel_filename
 
 if TYPE_CHECKING or __package__:
+    from scripts.resolve_wheels import package_requirements, resolve_wheels
     from scripts.validate_registry import (
         ROOT,
         load_catalog,
@@ -27,6 +28,7 @@ if TYPE_CHECKING or __package__:
         registry_entry,
     )
 else:
+    from resolve_wheels import package_requirements, resolve_wheels
     from validate_registry import ROOT, load_catalog, python_requirements, react_web, registry_entry
 
 IGNORE = shutil.ignore_patterns(
@@ -172,41 +174,6 @@ def check_lock(lock: Path, wheels: Path, local: set[str]) -> None:
             raise ValueError(f"{lock.name}: missing pin for {name}=={version}")
 
 
-def package_requirements(path: Path) -> list[str]:
-    """Read optional PEP 508 lines without passing file contents to pip's -r parser."""
-    if path.is_symlink() or (path.exists() and not path.is_file()):
-        raise ValueError(f"{path}: expected a regular requirements file")
-    if not path.exists():
-        return []
-    result = []
-    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-        if not line.strip() or line.lstrip().startswith("#"):
-            continue
-        try:
-            requirement = Requirement(line)
-        except InvalidRequirement:
-            raise ValueError(f"{path}:{number}: invalid package specification") from None
-        # A bare archive filename can also parse as a distribution name.
-        archives = (
-            ".whl",
-            ".zip",
-            ".tar",
-            ".tar.gz",
-            ".tgz",
-            ".tar.bz2",
-            ".tbz",
-            ".tar.xz",
-            ".txz",
-            ".tlz",
-            ".tar.lz",
-            ".tar.lzma",
-        )
-        if requirement.url or requirement.name.lower().endswith(archives):
-            raise ValueError(f"{path}:{number}: only package specifications are supported")
-        result.append(str(requirement))
-    return result
-
-
 def prepare(
     root: Path,
     catalog: dict,
@@ -225,8 +192,8 @@ def prepare(
     wheels = staging / "wheels"
     wheels.mkdir(parents=True)
     modules: dict[str, str] = {}
-    local: set[str] = set()
-    downloads, install = [], []
+    local: dict[str, Path] = {}
+    install = []
     for name, mode in installation_modes(catalog, targets).items():
         item = catalog[name]
         if react_web(item):
@@ -236,15 +203,15 @@ def prepare(
             package = item["integration"]["package"]
             if package["manifest"] != "pyproject.toml":
                 raise ValueError(f"{name}: unsupported package manifest")
-            downloads.append(str(build_wheel(base, staging / "packages" / name)))
-            local.add(canonicalize_name(package["name"]))
+            local[canonicalize_name(package["name"])] = build_wheel(
+                base, staging / "packages" / name
+            )
             install.append(f"{package['name']}=={item['version']}")
             source = base / "src"
         else:
             source = project
             copy_sources(base, item["integration"]["source_copy"]["include"], project)
             external = sorted(map(str, python_requirements(item, {})))
-            downloads.extend(external)
             install.extend(external)
         # Import real top-level modules, including single-file packages.
         names = {
@@ -267,29 +234,12 @@ def prepare(
         (target,) = targets
         copy_tree(root / registry_entry(catalog[target])["path"] / "tests", project / "tests")
         extras = ["pytest>=8,<10", *package_requirements(project / "tests/requirements.txt")]
-    downloads.extend(extras)
     install.extend(extras)
-
-    if downloads:
-        constraints = ["-c", str(root / "requirements-dev.txt")] if locked else []
-        subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "pip",
-                "download",
-                "--disable-pip-version-check",
-                "--quiet",
-                "--only-binary=:all:",
-                "--dest",
-                wheels,
-                *constraints,
-                *downloads,
-            ],
-            check=True,
-        )
+    lock = root / "requirements-dev.txt"
+    if install:
+        resolve_wheels(install, local, wheels, lock if locked else None)
     if locked:
-        check_lock(root / "requirements-dev.txt", wheels, local)
+        check_lock(lock, wheels, set(local))
     # Python 3.10 nested venv symlinks can otherwise point into the original checkout.
     base_python = (
         Path(sys.base_prefix) / "bin" / f"python{sys.version_info.major}.{sys.version_info.minor}"
@@ -308,6 +258,7 @@ def install_runtime(work: Path, command: list, requirements: list[str], env: dic
                 "install",
                 "--quiet",
                 "--no-index",
+                "--only-binary=:all:",
                 "--find-links",
                 work / "build/wheels",
                 *requirements,

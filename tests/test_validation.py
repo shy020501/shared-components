@@ -367,6 +367,11 @@ def test_integration_installs_only_host_requirements_offline(tmp_path):
         "../local",
         "local.whl",
         "local.tar.xz",
+        'driver.zip[extra]; python_version >= "3"',
+        'driver===archive.whl; python_version >= "3"',
+        "driver===archive.zip[extra]",
+        "driver===../local",
+        r"driver===folder\local",
         "invalid input",
         None,
     ],
@@ -428,3 +433,150 @@ def test_unsupported_python_is_a_failure_even_with_a_marker(tmp_path):
     assert "unsupported Python" in invoke(
         tmp_path, "verify_portability.py", "--compatibility", success=False
     )
+
+
+def vendor_wheel(root, module, *, distribution=None, metadata="", value=17, version="0.1.0"):
+    vendor = root / "vendor" / module
+    fixture_component(vendor, module, package=True, value=value, version=version)
+    base = vendor / "components/fixtures" / module
+    path = base / "pyproject.toml"
+    project = path.read_text()
+    if distribution:
+        project = project.replace(f"fixture-{module}", distribution)
+    write(
+        path,
+        project.replace(
+            "[tool.hatch.build.targets.wheel]", metadata + "\n[tool.hatch.build.targets.wheel]"
+        ),
+    )
+    return build_wheel(base, vendor / "build")
+
+
+def test_versioned_archive_like_name_in_host_and_test_requirements(tmp_path):
+    wheel = vendor_wheel(
+        tmp_path,
+        "driver",
+        distribution="fixture-driver.zip",
+        metadata="[project.optional-dependencies]\nextra = []",
+    )
+    env = dict(os.environ, PIP_FIND_LINKS=str(wheel.parent))
+    index(tmp_path, fixture_component(tmp_path, "one"), fixture_component(tmp_path, "two"))
+    tests = tmp_path / "components/fixtures/one/tests"
+    write(tests / "requirements.txt", "fixture-driver.zip==0.1.0")
+    write(tests / "test_driver.py", "import driver\ndef test_driver(): assert driver.value == 17")
+    assert "2 passed" in invoke(tmp_path, "verify_components.py", "--component", "one", env=env)
+
+    host = tmp_path / "examples/combined"
+    write(host / "components.txt", "one\ntwo")
+    write(host / "requirements.txt", 'fixture-driver.zip[extra]==0.1.0; python_version >= "3"')
+    write(host / "verify.py", "import driver\nassert driver.value == 17\nprint('driver ready')")
+    assert "driver ready" in invoke(
+        tmp_path,
+        "verify_portability.py",
+        "--integration",
+        "combined",
+        env=dict(env, PIP_NO_INDEX="1"),
+    )
+
+
+def test_host_cannot_substitute_a_local_wheel_for_a_named_requirement(tmp_path):
+    index(tmp_path, fixture_component(tmp_path, "one"), fixture_component(tmp_path, "two"))
+    host = tmp_path / "examples/combined"
+    write(host / "components.txt", "one\ntwo")
+    write(host / "verify.py", "raise AssertionError('host ran')")
+    for root, value in [(tmp_path, 17), (host, 23)]:
+        wheel = vendor_wheel(tmp_path / str(value), "driver", value=value)
+        relative = f"driver===./{wheel.name}"
+        (root / relative).parent.mkdir()
+        wheel.rename(root / relative)
+    write(host / "requirements.txt", relative)
+    error = invoke(
+        tmp_path,
+        "verify_portability.py",
+        "--integration",
+        "combined",
+        env=dict(os.environ, PIP_NO_INDEX="1"),
+        success=False,
+    )
+    assert "requirements.txt:1" in error and "one example" not in error
+    assert "host ran" not in error
+
+
+@pytest.mark.parametrize("integration", [True, False])
+def test_reject_transitive_direct_reference_before_fetch(tmp_path, integration):
+    # Only metadata points off the wheel index. No source archive or hook is needed.
+    target = (tmp_path / "never-fetch.tar.gz").as_uri()
+    wheel = vendor_wheel(
+        tmp_path,
+        "driver",
+        metadata=f"""dependencies = ["other @ {target}"]
+[tool.hatch.metadata]
+allow-direct-references = true""",
+    )
+    index(tmp_path, fixture_component(tmp_path, "one"), fixture_component(tmp_path, "two"))
+    host = tmp_path / "examples/combined"
+    write(host / "components.txt", "one\ntwo")
+    write(host / "requirements.txt", "fixture-driver==0.1.0")
+    write(host / "verify.py", "raise AssertionError('host ran')")
+    env = dict(os.environ, PIP_FIND_LINKS=str(wheel.parent))
+    if integration:
+        env["PIP_NO_INDEX"] = "1"
+        args = ("verify_portability.py", "--integration", "combined")
+    else:
+        write(tmp_path / "components/fixtures/one/tests/requirements.txt", "fixture-driver")
+        args = ("verify_components.py", "--component", "one")
+    error = invoke(tmp_path, *args, env=env, success=False)
+    assert "Requires-Dist" in error and "never-fetch" not in error
+    assert "one example" not in error and "host ran" not in error
+
+
+def test_host_backtracks_with_transitive_extras_and_markers(tmp_path):
+    supply = tmp_path / "supply"
+    supply.mkdir()
+    for version, constraint in [("2.0.0", ">=2"), ("1.0.0", "<2")]:
+        wheel = vendor_wheel(
+            tmp_path / version,
+            "driver",
+            version=version,
+            metadata=f'[project.optional-dependencies]\nsql = ["fixture-common{constraint}"]',
+        )
+        wheel.rename(supply / wheel.name)
+    for wheel in [
+        vendor_wheel(tmp_path, "server", metadata='dependencies = ["fixture-common<2"]'),
+        vendor_wheel(tmp_path, "common", version="1.0.0"),
+        vendor_wheel(tmp_path / "new", "common", version="2.0.0"),
+    ]:
+        wheel.rename(supply / wheel.name)
+    index(tmp_path, fixture_component(tmp_path, "one"), fixture_component(tmp_path, "two"))
+    host = tmp_path / "examples/combined"
+    write(host / "components.txt", "one\ntwo")
+    write(
+        host / "requirements.txt", 'fixture-driver[sql]>=1; python_version >= "3"\nfixture-server'
+    )
+    write(
+        host / "verify.py",
+        """from importlib.metadata import version
+from importlib.util import find_spec
+assert version("fixture-driver") == version("fixture-common") == "1.0.0"
+assert find_spec("resolvelib") is None
+print("older compatible wheels")
+""",
+    )
+    output = invoke(
+        tmp_path,
+        "verify_portability.py",
+        "--integration",
+        "combined",
+        env=dict(os.environ, PIP_NO_INDEX="1", PIP_FIND_LINKS=str(supply)),
+    )
+    assert "older compatible wheels" in output
+
+
+def test_lock_cannot_redirect_a_wheel_download(tmp_path):
+    item = fixture_component(tmp_path, "one")
+    item["dependencies"]["external"] = [dict(ecosystem="pypi", name="driver", version=">=1")]
+    dump(tmp_path / "components/fixtures/one/component.yaml", item)
+    index(tmp_path, item)
+    write(tmp_path / "requirements-dev.txt", "driver @ file:///not-a-wheel.tar.gz")
+    error = invoke(tmp_path, "verify_portability.py", "--compatibility", success=False)
+    assert "requirements-dev.txt:1" in error and "not-a-wheel" not in error
