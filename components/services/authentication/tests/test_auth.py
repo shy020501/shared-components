@@ -697,3 +697,43 @@ async def test_unrelated_integrity_error_is_not_a_duplicate(host, browser, data)
     no_cookie(result)
     async with host[2]() as db:
         assert await db.scalar(select(ACCOUNTS.c.id)) is None
+
+
+async def test_public_email_roundtrip_after_ascii_lowercase(host, browser, data):
+    # Capital J has no precomposed form with caron. Lowercase j does.
+    original = "J\u030c@faß.example.org"
+    canonical = "\u01f0@xn--fa-hia.example.org"
+    first = PrivateFields(data, email=original)
+    headers = await csrf(browser)
+    created = await browser.post("/auth/register", headers=headers, json=first)
+    assert created.status_code == 202
+    logged_in = await browser.post("/auth/login", headers=headers, json=first)
+    assert logged_in.status_code == 200
+    public = (await browser.get("/auth/me")).json()
+    again = await browser.post(
+        "/auth/login", headers=await csrf(browser), json=PrivateFields(data, email=public["email"])
+    )
+    assert again.status_code == 200
+    if not logged_in.json() == public == again.json() == {"id": 1, "email": canonical}:
+        pytest.fail("inconsistent public identity", pytrace=False)
+
+    headers = await csrf(browser)
+    variants = (original, canonical, "j\u030c@faß.example.org")
+    for email in variants:
+        duplicate = PrivateFields(email=email, password=secrets.token_urlsafe())
+        result = await browser.post("/auth/register", headers=headers, json=duplicate)
+        assert result.status_code == 202
+    async with host[2]() as db:
+        assert (await db.scalars(select(ACCOUNTS.c.email))).all() == [canonical]
+
+    for i in range(5):
+        attempt = PrivateFields(email=variants[i % len(variants)], password=secrets.token_urlsafe())
+        failed = await browser.post("/auth/login", headers=headers, json=attempt)
+        assert failed.status_code == 401
+    assert len(host[3].history[canonical]) == 5
+    for email in variants:
+        blocked = await browser.post(
+            "/auth/login", headers=headers, json=PrivateFields(data, email=email)
+        )
+        assert blocked.status_code == 429
+        assert blocked.headers["retry-after"] == "600"

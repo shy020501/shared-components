@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from ipaddress import ip_address
 from string import ascii_lowercase, ascii_uppercase
 from typing import Protocol, TypeVar
+from unicodedata import normalize
 from urllib.parse import urlsplit
 
 from email_validator import EmailNotValidError, validate_email
@@ -73,7 +74,8 @@ async def _credentials(request: Request) -> tuple[str, str]:
         data = _Credentials.model_validate_json(await request.body())
         address = validate_email(data.email.strip(), check_deliverability=False)
         # Keep the library's IDNA identity. Unicode casefold would merge distinct domains.
-        local = address.local_part.translate(_ASCII_LOWER)
+        # Lowercasing can introduce a new composition (e.g. j + combining caron).
+        local = normalize("NFC", address.local_part.translate(_ASCII_LOWER))
         email = f"{local}@{address.ascii_domain}"
         if len(email) > 254:
             raise ValueError

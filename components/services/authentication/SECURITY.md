@@ -10,7 +10,7 @@
 
 ## 계정과 트랜잭션 경계
 
-- [email-validator의 ascii_domain](https://pypi.org/project/email-validator/2.3.0/#return-value)으로 IDNA 도메인을 보존한다. [유니코드 매핑 차이](https://unicode.org/reports/tr46/#Deviations)로 인한 충돌을 막기 위해 주소 전체에 casefold를 적용하지 않는다.
+- [email-validator의 ascii_domain](https://pypi.org/project/email-validator/2.3.0/#return-value)으로 IDNA 도메인을 보존한다. [유니코드 매핑 차이](https://unicode.org/reports/tr46/#Deviations)로 인한 충돌을 막기 위해 주소 전체에 casefold를 적용하지 않는다. 로컬 파트의 ASCII 소문자화 뒤 [NFC 정규화](https://docs.python.org/3/library/unicodedata.html#unicodedata.normalize)를 적용해 공개 이메일을 다시 입력해도 동일한 계정과 제한 키를 사용한다.
 - [SQLite 드라이버의 기존 트랜잭션 모드](https://docs.sqlalchemy.org/en/20/dialects/sqlite.html#legacy-transaction-mode-with-the-sqlite3-driver)에서 첫 SAVEPOINT가 독립 커밋되지 않도록 가입에 중첩 트랜잭션을 쓰지 않는다.
 
 ## 브라우저와 작업 취소 경계
