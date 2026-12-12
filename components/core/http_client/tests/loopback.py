@@ -5,8 +5,10 @@ import gzip
 import logging
 import secrets
 import socket
+import tempfile
 import threading
 import traceback
+from contextvars import ContextVar
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpx
@@ -88,6 +90,8 @@ def server(caplog):
                 self.wfile.write(body)
             except OSError:
                 self.close_connection = True
+
+        do_POST = do_GET
 
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as httpd:
         httpd.daemon_threads = False
@@ -435,6 +439,153 @@ def test_cancel_stream(server, mode):
             task.cancel("second")
             await asyncio.wait_for(task, 2)
             assert mode != "upload" or closed.is_set()
+            assert await asyncio.to_thread(disconnected.wait, 2)
+            assert (await client.request("GET", url)).text == marker
+            assert len(clients) == 2
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("kind", ["awaitable", "task"])
+@pytest.mark.parametrize("mode", ["success", "failure", "cancel"])
+def test_upload_awaits_close(server, stream, kind, mode):
+    url, marker, clients, received, _ = server
+
+    async def run(file):
+        closing = asyncio.Event()
+        release = asyncio.Event()
+        calls = []
+
+        async def close():
+            closing.set()
+            await release.wait()
+            file.close()
+
+        class Close:
+            def __await__(self):
+                return close().__await__()
+
+        class Upload:
+            def __aiter__(self):
+                return self
+
+            async def __anext__(self):
+                data = file.read()
+                if data:
+                    return data
+                if mode == "cancel":
+                    await asyncio.Event().wait()
+                if mode == "failure":
+                    assert await asyncio.to_thread(received.wait, 2)
+                    raise OSError(marker)
+                raise StopAsyncIteration
+
+            def aclose(self):
+                calls.append(True)
+                return Close() if kind == "awaitable" else asyncio.create_task(close())
+
+        async def post():
+            if stream:
+                async with client.stream("POST", url, content=Upload()) as result:
+                    assert result.status_code == 200
+                    assert b"".join([part async for part in result.body]) == marker.encode()
+            else:
+                assert (await client.request("POST", url, content=Upload())).text == marker
+
+        async def caller():
+            if mode == "cancel":
+                with pytest.raises(asyncio.CancelledError, match="first"):
+                    await post()
+            elif mode == "failure":
+                with pytest.raises(HttpClientError) as caught:
+                    await post()
+                assert_clean(caught.value, marker, ("transport", None, 1))
+            else:
+                await post()
+            assert file.closed and calls == [True]
+
+        transport = httpx.AsyncHTTPTransport(limits=httpx.Limits(max_connections=1))
+        async with AsyncHttpClient(timeout=3, transport=transport) as client:
+            task = asyncio.create_task(caller())
+            try:
+                assert await asyncio.to_thread(received.wait, 2)
+                if mode == "cancel":
+                    task.cancel("first")
+                await asyncio.wait_for(closing.wait(), 2)
+                if mode == "cancel":
+                    task.cancel("second")
+                    await asyncio.sleep(0)
+                assert not task.done()
+            finally:
+                release.set()
+                await asyncio.wait_for(task, 2)
+            assert (await client.request("GET", url)).text == marker
+            assert len(clients) == 2
+
+    with tempfile.TemporaryFile() as file:
+        file.write(marker.encode())
+        file.seek(0)
+        asyncio.run(run(file))
+
+
+@pytest.mark.parametrize("mode", ["write_error", "cancel"])
+def test_interrupt_after_upload_chunk_releases_context_and_slot(server, mode):
+    url, marker, clients, received, disconnected = server
+    context = ContextVar("upload")
+
+    async def run():
+        released = asyncio.Event()
+        interrupted = asyncio.Event()
+
+        async def upload():
+            token = context.set(marker)
+            try:
+                yield marker.encode()
+                pytest.fail("upload resumed after interruption")
+            finally:
+                await asyncio.sleep(0)
+                context.reset(token)
+                released.set()
+
+        class Transport(httpx.AsyncHTTPTransport):
+            async def handle_async_request(self, request):
+                if request.method == "POST":
+                    original = request.stream
+
+                    class PartialWrite(httpx.AsyncByteStream):
+                        async def __aiter__(self):
+                            iterator = aiter(original)
+                            yield await anext(iterator)
+                            assert await asyncio.to_thread(received.wait, 2)
+                            interrupted.set()
+                            if mode == "cancel":
+                                await asyncio.Event().wait()
+                            raise httpx.WriteError(marker)
+
+                    request.stream = PartialWrite()
+                return await super().handle_async_request(request)
+
+        transport = Transport(limits=httpx.Limits(max_connections=1))
+        async with AsyncHttpClient(timeout=3, transport=transport) as client:
+
+            async def post():
+                if mode == "cancel":
+                    with pytest.raises(asyncio.CancelledError, match="first"):
+                        await client.request("POST", url, content=upload())
+                else:
+                    with pytest.raises(HttpClientError) as caught:
+                        await client.request("POST", url, content=upload())
+                    assert_clean(caught.value, marker, ("transport", None, 1))
+                assert released.is_set()
+
+            task = asyncio.create_task(post())
+            await asyncio.wait_for(interrupted.wait(), 2)
+            if mode == "cancel":
+                task.cancel("first")
+                await asyncio.sleep(0)
+                task.cancel("second")
+            await asyncio.wait_for(task, 2)
             assert await asyncio.to_thread(disconnected.wait, 2)
             assert (await client.request("GET", url)).text == marker
             assert len(clients) == 2

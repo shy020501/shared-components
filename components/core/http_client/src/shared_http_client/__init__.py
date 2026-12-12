@@ -10,8 +10,8 @@ from collections.abc import (
     AsyncGenerator,
     AsyncIterable,
     AsyncIterator,
+    Awaitable,
     Callable,
-    Coroutine,
     Generator,
     Iterable,
     Iterator,
@@ -21,7 +21,7 @@ from contextlib import aclosing, asynccontextmanager, closing, contextmanager, s
 from dataclasses import dataclass
 from datetime import timedelta
 from types import TracebackType
-from typing import Any, Generic, Literal, NoReturn, TypeVar
+from typing import Generic, Literal, NoReturn, TypeVar
 
 import httpcore
 import httpx
@@ -84,6 +84,12 @@ class _Trace:
         self.timed_out = False
         self.closing = False
         self.write_failed = False
+        self.reading: httpx.Response | None = None
+        self.cancel_requested = False
+
+    def request_cancel(self) -> bool:
+        self.cancel_requested = True
+        return not self.closing and (self.reading is None or not self.reading.is_closed)
 
     def sync(self, event: str, info: dict[str, object]) -> None:
         if event == "connection.retry.started":
@@ -421,18 +427,18 @@ class HttpClient:
 
 
 async def _finish(
-    operation: Coroutine[Any, Any, _T],
+    operation: Awaitable[_T],
     *,
-    can_cancel: Callable[[], bool] | None = None,
+    trace: _Trace | None = None,
 ) -> _T:
     """Forward only the first cancellation to active I/O, never to cleanup."""
-    task = asyncio.create_task(operation)
+    task = asyncio.ensure_future(operation)
     try:
         # Wait without forwarding cancellation or injecting the transport's
         # exception into a suspended async generator via the event loop.
         await asyncio.wait({task})
     except asyncio.CancelledError:
-        if can_cancel is not None and can_cancel():
+        if trace is not None and trace.request_cancel():
             task.cancel()
         while not task.done():
             with suppress(asyncio.CancelledError, Exception):
@@ -440,27 +446,122 @@ async def _finish(
         if not task.cancelled():
             task.exception()  # Consume cleanup failures without masking cancellation.
         raise
-    return task.result()
+    return _result(task)
 
 
-async def _async_chunks(
-    response: httpx.Response, attempt: int, limit: int | None, trace: _Trace
-) -> AsyncGenerator[bytes, None]:
-    try:
-        body = _Body(response, limit)
-        raw = response.aiter_bytes() if body.cached else response.aiter_raw()
+class _Delivery:
+    """Pass headers and one chunk at a time from the exchange task, without read-ahead."""
+
+    def __init__(self) -> None:
+        self.ready = asyncio.Event()
+        self.resume = asyncio.Event()
+        self.stopped = False
+        self.receiving = False
+        self.item: httpx.Response | bytes | None = None
+
+    async def offer(self, item: httpx.Response | bytes) -> bool:
+        if self.stopped:
+            return False
+        self.item = item
+        self.ready.set()
+        await self.resume.wait()
+        self.resume.clear()
+        return not self.stopped
+
+    async def receive(self, task: asyncio.Task) -> httpx.Response | bytes | None:
+        self.receiving = True
+        await self.ready.wait()
+        self.receiving = False
+        self.ready.clear()
+        if task.done():
+            _result(task)
+            return None
+        return self.item
+
+    async def stop(self, task: asyncio.Task, trace: _Trace) -> None:
+        self.stopped = True
+        self.resume.set()
+        if self.receiving:
+            # A timeout around anext() can leave a read pending even when the
+            # caller handled the timeout inside the block.
+            if trace.request_cancel():
+                task.cancel()
+            with suppress(Exception, asyncio.CancelledError):
+                await _finish(task)
+        elif not task.done():
+            await _finish(task)
+
+    async def chunks(self, task: asyncio.Task) -> AsyncGenerator[bytes, None]:
         while True:
-            try:
-                data = await _finish(
-                    anext(raw), can_cancel=lambda: not trace.closing and not response.is_closed
-                )
-            except StopAsyncIteration:
-                break
+            self.resume.set()
+            chunk = await self.receive(task)
+            if chunk is None:
+                return
+            assert isinstance(chunk, bytes)
+            yield chunk
+
+
+def _result(task: asyncio.Future[_T]) -> _T:
+    try:
+        return task.result()
+    except (HttpClientError, RuntimeError) as exc:
+        # Retrieving a task failure can reattach a caller's active exception.
+        _raise_clean(exc)
+
+
+@asynccontextmanager
+async def _own_iterator(iterator, trace: _Trace) -> AsyncIterator[None]:
+    """Await cleanup in the consuming task, preserving any earlier failure."""
+    try:
+        yield
+    except BaseException:
+        trace.closing = True
+        if hasattr(iterator, "aclose"):
+            with suppress(Exception, asyncio.CancelledError):
+                await iterator.aclose()
+        raise
+    if hasattr(iterator, "aclose"):
+        trace.closing = True
+        await iterator.aclose()
+        trace.closing = False
+    if trace.cancel_requested:
+        raise asyncio.CancelledError
+
+
+async def _read_body(
+    response: httpx.Response, limit: int | None, delivery: _Delivery | None, trace: _Trace
+) -> httpx.Response:
+    if delivery is None and limit is None:
+        trace.reading = response
+        try:
+            await response.aread()
+        finally:
+            trace.reading = None
+        return response
+
+    if delivery is not None and not await delivery.offer(response):
+        return response
+    body = _Body(response, limit)
+    buffer = bytearray()
+    # Keep the actual iterator so an early stop can finalize a suspended
+    # async generator in the same context that produced its first chunk.
+    if body.cached:
+        raw = response.aiter_bytes()
+    else:
+        if response.is_closed or not isinstance(response.stream, httpx.AsyncByteStream):
+            raise httpx.StreamClosed()
+        response.is_stream_consumed = True
+        raw = aiter(response.stream)
+    # The response closes the stream itself, including self-iterating streams.
+    async with _own_iterator(raw if raw is not response.stream else None, trace):
+        async for data in raw:
             for chunk in body.decode(data):
-                yield chunk
+                if delivery is None:
+                    buffer.extend(chunk)
+                elif not await delivery.offer(chunk):
+                    return response
         body.finish()
-    except Exception as exc:
-        _read_error(exc, response, attempt)
+    return response if delivery is not None else _buffered(response, bytes(buffer))
 
 
 class AsyncHttpClient:
@@ -509,23 +610,28 @@ class AsyncHttpClient:
                 pass
             _raise_clean(RuntimeError("transport close failed"))
 
-    @asynccontextmanager
-    async def _open(self, method, url, headers, params, json, content):
-        async def send() -> None:
-            # Keep ownership even if cancellation races with delivery of headers.
-            nonlocal response
-            response = await self._transport.handle_async_request(request)
-            response.request = request
-
+    async def _exchange(
+        self,
+        method,
+        url,
+        headers,
+        params,
+        json,
+        content,
+        limit,
+        trace: _Trace,
+        delivery: _Delivery | None = None,
+    ) -> httpx.Response:
+        # One task owns the transport, both iterators and their cleanup. A
+        # transport or generator may hold context-local resources across yields.
         for attempt in range(1, self._limit + 1):
             if self._closed:
                 _raise_clean(RuntimeError("client is closed"))
             retry = False
             response = None
-            trace = _Trace()
             try:
                 source = aiter(content) if content is not None else None
-                try:
+                async with _own_iterator(source, trace):
                     request = _request(
                         method,
                         url,
@@ -539,44 +645,38 @@ class AsyncHttpClient:
                     )
                     retry = source is None and _retry(request, attempt, self._limit)
                     started = time.monotonic()
-                    await _finish(send(), can_cancel=lambda trace=trace: not trace.closing)
-                except BaseException:
-                    if hasattr(source, "aclose"):
-                        with suppress(Exception, asyncio.CancelledError):
-                            await _finish(source.aclose())
-                    raise
-                if hasattr(source, "aclose"):
-                    await _finish(source.aclose())
+                    response = await self._transport.handle_async_request(request)
+                    response.request = request
                 if response.is_success:
                     if source is not None and trace.write_failed:
                         raise httpx.WriteError("incomplete upload")
-                    break
+                    result = await _read_body(response, limit, delivery, trace)
+                    trace.closing = True
+                    await response.aclose()
+                    result.elapsed = timedelta(seconds=time.monotonic() - started)
+                    return result
                 error = _status(response, attempt, retry)
-                await _finish(response.aclose())
+                trace.closing = True
+                await response.aclose()
             except BaseException as exc:
+                trace.closing = True
                 if response is not None:
                     with suppress(Exception, asyncio.CancelledError):
-                        await _finish(response.aclose())
+                        await response.aclose()
                 if not isinstance(exc, Exception):
                     raise
                 status = None if response is None else response.status_code
-                error = _failure(exc, status, attempt, retry)
+                if isinstance(exc, _TooLarge):
+                    error = HttpClientError("too_large", status, attempt)
+                else:
+                    error = _failure(exc, status, attempt, retry)
             if error is not None:
                 _raise_clean(error)
+            if trace.cancel_requested:
+                raise asyncio.CancelledError
+            trace.closing = False
             await asyncio.sleep(_delay(attempt))
-        else:
-            raise AssertionError("unreachable")
-
-        try:
-            yield response, attempt, started, trace
-        except BaseException:
-            with suppress(Exception, asyncio.CancelledError):
-                await _finish(response.aclose())
-            raise
-        try:
-            await _finish(response.aclose())
-        except Exception as exc:
-            _read_error(exc, response, attempt)
+        raise AssertionError("unreachable")
 
     async def request(
         self,
@@ -590,23 +690,11 @@ class AsyncHttpClient:
         max_response_bytes: int | None = None,
     ) -> httpx.Response:
         _validate(json, content, max_response_bytes)
-        async with self._open(method, url, headers, params, json, content) as opened:
-            response, attempt, started, trace = opened
-            if max_response_bytes is None:
-                try:
-                    await _finish(
-                        response.aread(),
-                        can_cancel=lambda: not trace.closing and not response.is_closed,
-                    )
-                except Exception as exc:
-                    _read_error(exc, response, attempt)
-            else:
-                buffer = bytearray()
-                async for part in _async_chunks(response, attempt, max_response_bytes, trace):
-                    buffer.extend(part)
-                response = _buffered(response, bytes(buffer))
-        response.elapsed = timedelta(seconds=time.monotonic() - started)
-        return response
+        trace = _Trace()
+        return await _finish(
+            self._exchange(method, url, headers, params, json, content, max_response_bytes, trace),
+            trace=trace,
+        )
 
     @asynccontextmanager
     async def stream(
@@ -621,9 +709,21 @@ class AsyncHttpClient:
         max_response_bytes: int | None = None,
     ) -> AsyncIterator[StreamResponse[AsyncIterator[bytes]]]:
         _validate(json, content, max_response_bytes)
-        async with self._open(method, url, headers, params, json, content) as opened:
-            response, attempt, _, trace = opened
-            async with aclosing(
-                _async_chunks(response, attempt, max_response_bytes, trace)
-            ) as body:
+        trace = _Trace()
+        delivery = _Delivery()
+        task = asyncio.create_task(
+            self._exchange(
+                method, url, headers, params, json, content, max_response_bytes, trace, delivery
+            )
+        )
+        task.add_done_callback(lambda _: delivery.ready.set())
+        try:
+            response = await delivery.receive(task)
+            assert isinstance(response, httpx.Response)
+            async with aclosing(delivery.chunks(task)) as body:
                 yield StreamResponse(response.status_code, response.headers, body)
+        except BaseException:
+            with suppress(Exception, asyncio.CancelledError):
+                await delivery.stop(task, trace)
+            raise
+        await delivery.stop(task, trace)

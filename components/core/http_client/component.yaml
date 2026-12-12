@@ -56,13 +56,13 @@ public_api:
       content: AsyncIterable[bytes] | None = None, max_response_bytes: int | None = None)
       -> httpx.Response는 응답 헤더 대기와 본문 읽기 중 취소를 지원한다.
       stream(동일 인자) -> AsyncContextManager[StreamResponse[AsyncIterator[bytes]]]는
-      async with로 연다. 요청 반복자에 aclose가 있으면 전송 후 기다린다.
+      async with로 연다. 전송과 응답 읽기·종료를 같은 asyncio 작업에서 처리한다. 요청 반복자의 aclose가 반환한 awaitable을 기다린다.
       반복 취소 시에도 전송 자원을 정리한 뒤 첫 취소를 전파한다.
       async with 종료 또는 await aclose()로 풀을 닫는다.
   - name: shared_http_client.StreamResponse
     signature: "StreamResponse[T](status_code: int, headers: httpx.Headers, body: T)"
     description: >-
-      2xx 상태와 헤더, 컨텍스트 안에서 한 번만 읽는 동기 또는 비동기 bytes 반복자를 제공한다.
+      2xx 상태와 원본 헤더, 컨텍스트 안에서 한 번만 읽는 동기 또는 비동기 디코딩된 bytes 반복자를 제공한다.
       한도를 넘긴 청크는 전달하지 않는다. 이미 전달한 청크는 회수하지 않는다.
       컨텍스트를 나갈 때 조기 중단과 예외를 포함해 응답을 닫는다.
   - name: shared_http_client.HttpClientError

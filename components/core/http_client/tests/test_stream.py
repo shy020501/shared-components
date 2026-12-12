@@ -3,6 +3,7 @@ import gzip
 import secrets
 import traceback
 import zlib
+from contextvars import ContextVar
 
 import httpcore
 import httpx
@@ -234,3 +235,229 @@ def test_failed_write_with_early_success(asynchronous):
             error = caught.value
     assert error.args == ("transport", 200, 1)
     assert response.is_closed and closed == [True]
+
+
+@pytest.mark.parametrize("mode", ["default", "limited", "stream", "early", "overflow"])
+def test_response_context(mode):
+    value = ContextVar("value", default=None)
+    events = []
+
+    class Stream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            assert value.get() == "transport"
+            token = value.set("reading")
+            try:
+                yield b"a"
+                assert value.get() == "reading"
+                yield b"b"
+            finally:
+                value.reset(token)
+                events.append("read")
+
+        async def aclose(self):
+            assert value.get() == "transport"
+            value.reset(self.token)
+            events.append("closed")
+
+    class Transport(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request):
+            stream = Stream()
+            stream.token = value.set("transport")
+            return httpx.Response(200, stream=stream)
+
+    async def run():
+        async with AsyncHttpClient(timeout=1, transport=Transport()) as client:
+            if mode in ("default", "limited"):
+                options = {} if mode == "default" else {"max_response_bytes": 2}
+                assert (await client.request("GET", URL, **options)).content == b"ab"
+            elif mode == "overflow":
+                with pytest.raises(HttpClientError) as caught:
+                    await client.request("GET", URL, max_response_bytes=1)
+                assert caught.value.kind == "too_large"
+            else:
+                async with client.stream("GET", URL) as result:
+                    assert value.get() is None
+                    assert await anext(result.body) == b"a"
+                    assert events == []
+                    if mode != "early":
+                        assert await anext(result.body) == b"b"
+                        assert await anext(result.body, None) is None
+            assert value.get() is None
+            assert events == ["read", "closed"]
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("mode", ["failure", "cancel"])
+def test_interrupted_write_closes_generator_in_context(stream, mode):
+    value = ContextVar("upload")
+
+    async def run():
+        writing = asyncio.Event()
+        closing = asyncio.Event()
+        release = asyncio.Event()
+        lock = asyncio.Lock()
+
+        async def upload():
+            await lock.acquire()
+            token = value.set(True)
+            try:
+                yield b"first"
+            finally:
+                closing.set()
+                await release.wait()
+                value.reset(token)
+                lock.release()
+
+        class Transport(httpx.AsyncBaseTransport):
+            async def handle_async_request(self, request):
+                assert await anext(aiter(request.stream)) == b"first"
+                writing.set()
+                if mode == "cancel":
+                    await asyncio.Event().wait()
+                raise httpx.WriteTimeout("failure")
+
+        async def post():
+            if stream:
+                async with client.stream("POST", URL, content=upload()):
+                    pytest.fail("unexpected response")
+            else:
+                await client.request("POST", URL, content=upload())
+
+        async def caller():
+            if mode == "cancel":
+                with pytest.raises(asyncio.CancelledError, match="first"):
+                    await post()
+            else:
+                with pytest.raises(HttpClientError) as caught:
+                    await post()
+                assert caught.value.args == ("timeout", None, 1)
+            assert not lock.locked()
+
+        async with AsyncHttpClient(timeout=1, transport=Transport()) as client:
+            task = asyncio.create_task(caller())
+            await asyncio.wait_for(writing.wait(), 2)
+            if mode == "cancel":
+                task.cancel("first")
+            await asyncio.wait_for(closing.wait(), 2)
+            if mode == "cancel":
+                task.cancel("second")
+                await asyncio.sleep(0)
+            release.set()
+            await asyncio.wait_for(task, 2)
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("stage", ["source", "retry"])
+def test_cancel_during_cleanup_stops_exchange(stream, stage):
+    async def run():
+        closing = asyncio.Event()
+        release = asyncio.Event()
+        calls = []
+        events = []
+
+        async def cleanup():
+            closing.set()
+            await release.wait()
+            events.append("closed")
+
+        class Upload:
+            def __aiter__(self):
+                return self
+
+            async def __anext__(self):
+                raise StopAsyncIteration
+
+            async def aclose(self):
+                await cleanup()
+
+        class ResponseBody(httpx.AsyncByteStream):
+            async def __aiter__(self):
+                events.append("read")
+                yield b"data"
+
+            async def aclose(self):
+                if stage == "retry":
+                    await cleanup()
+
+        def handle(request):
+            calls.append(request.method)
+            return httpx.Response(503 if stage == "retry" else 200, stream=ResponseBody())
+
+        async def caller():
+            source = Upload() if stage == "source" else None
+            with pytest.raises(asyncio.CancelledError, match="first"):
+                if stream:
+                    async with client.stream("GET", URL, content=source):
+                        pytest.fail("unexpected response")
+                else:
+                    await client.request("GET", URL, content=source)
+
+        async with AsyncHttpClient(
+            timeout=1, max_attempts=2, transport=httpx.MockTransport(handle)
+        ) as client:
+            task = asyncio.create_task(caller())
+            await asyncio.wait_for(closing.wait(), 1)
+            task.cancel("first")
+            await asyncio.sleep(0)
+            task.cancel("second")
+            await asyncio.sleep(0)
+            release.set()
+            await asyncio.wait_for(task, 1)
+        assert calls == ["GET"] and events == ["closed"]
+
+    asyncio.run(run())
+
+
+def test_caught_stream_read_cancellation():
+    async def run():
+        reading = asyncio.Event()
+        closed = asyncio.Event()
+
+        class Body(httpx.AsyncByteStream):
+            async def __aiter__(self):
+                reading.set()
+                await asyncio.Event().wait()
+                yield b"never"
+
+            async def aclose(self):
+                closed.set()
+
+        transport = httpx.MockTransport(lambda r: httpx.Response(200, stream=Body()))
+        async with AsyncHttpClient(timeout=1, transport=transport) as client:
+            async with client.stream("GET", URL) as response:
+                task = asyncio.create_task(anext(response.body))
+                await reading.wait()
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+            assert closed.is_set()
+
+    asyncio.run(asyncio.wait_for(run(), 2))
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+def test_stream_keeps_compressed_headers(asynchronous):
+    data = b"decoded" * 1000
+    wire = gzip.compress(data)
+    headers = {"Content-Encoding": "gzip", "Content-Length": str(len(wire))}
+    transport = httpx.MockTransport(
+        lambda r: httpx.Response(200, headers=headers, stream=Parts(wire))
+    )
+
+    async def run():
+        async with AsyncHttpClient(timeout=1, transport=transport) as client:
+            async with client.stream("GET", URL) as result:
+                assert result.headers == httpx.Headers(headers)
+                assert b"".join([part async for part in result.body]) == data
+
+    if asynchronous:
+        asyncio.run(run())
+    else:
+        with HttpClient(timeout=1, transport=transport) as client:
+            with client.stream("GET", URL) as result:
+                assert result.headers == httpx.Headers(headers)
+                assert b"".join(result.body) == data
