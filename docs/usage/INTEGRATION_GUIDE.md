@@ -99,3 +99,51 @@ python3 -m venv "$restore/builder"
 ## 5. 업데이트
 
 새 버전의 공개 타입·기본값·오류와 릴리스 기록을 비교한다. 런타임, 시스템 라이브러리, 직접·전이 의존성의 호환성을 확인하고 별도 환경에서 호스트 테스트와 컨테이너 실행을 반복한다. 패키지는 wheel과 체크섬을, 소스 복사는 원본과 패치를, 두 방식 모두 버전 기록과 잠금 파일을 갱신한다. 롤백용 이전 산출물을 남긴다. 배포 대상에서 원본 경로를 가리키는 심볼릭 링크나 `PYTHONPATH`, editable 설치에 의존하지 않는다.
+
+## 6. React Web 소스와 npm 패키지
+
+[React 예제](../../templates/component/react/)를 사용해 두 방식 중 하나를 새 호스트에서 확인한다. 실제 도입 시에는 선택한 항목의 경로, 공개 import, 코드와 버전을 사용한다. 공개 이름 중 `Props`로 끝나거나 서명이 `type` 또는 `interface`와 공백으로 시작하는 항목은 타입 전용이다. 예제는 `import { Counter, type CounterProps } from "@shared-components/sample"`로 가져온 `CounterProps`를 타입 주석에 쓰고 `Counter`를 JSX로 렌더링한다. 문서화된 함수·훅은 각 API가 요구하는 문맥에서 호출한다. 아래 명령은 저장소 루트, POSIX 셸, Node.js 24, npm 11에서 시작한다. 각 방식은 새 `consumer` 경로에서 실행한다.
+
+```sh
+component=templates/component/react
+consumer=$(mktemp -d)
+cp "$component/examples/basic.tsx" "$consumer/"
+```
+
+**소스 복사 기본 방식**에서는 복사 목록 전체와 자산의 상대 경로를 보존한다. 소스 안의 `build/`나 `dist/`에 있는 입력 자산도 포함한다. 공개 이름을 복사한 엔트리에 매핑한다. 출처 커밋·버전·파일 해시와 적용한 패치를 별도 보관한다.
+
+```sh
+cp -R "$component/src" "$consumer/counter"
+echo '{"compilerOptions":{"paths":{"@shared-components/sample":["./counter/index.ts"]}}}' > "$consumer/tsconfig.json"
+```
+
+**npm 패키지 방식**을 선택하면 위 복사 단계 대신 아래 명령으로 tarball을 만든다. 설치 전에 원본 Component에서 npm이 선택한 파일 목록과 tarball의 목록을 대조한다. tarball 경로에는 `package/` 접두사가 붙는다. 패키지 명세, README, 라이선스와 전체 src 외에 개발 파일이 들어 있거나 예상한 파일이 빠졌다면 설치를 중단한다. 설치할 파일과 체크섬을 보관한다. 이 패키지는 TSX와 CSS를 처리하는 번들러에서 사용한다.
+
+```sh
+(cd "$component" && npm pack --dry-run --json --offline --ignore-scripts &&
+  npm pack --ignore-scripts --pack-destination "$consumer")
+(cd "$consumer" && tar -tzf ./*.tgz && sha256sum ./*.tgz > SHA256SUMS && sha256sum -c SHA256SUMS)
+```
+
+어느 방식이든 호스트가 peer 범위를 만족하는 React와 React DOM 한 쌍을 설치한다. 복사 방식에서는 Metadata와 package.json에 명시된 추가 런타임 의존성도 직접 설치한다. 다음 예제는 호스트 잠금을 처음 만들고 깨끗하게 재설치한다.
+
+```sh
+(
+  set -e
+  cd "$consumer"
+  echo '{"name":"consumer","private":true,"type":"module"}' > package.json
+  npm install --ignore-scripts --save-exact react@19.3.1 react-dom@19.3.1
+  npm install --ignore-scripts -D --save-exact typescript@6.0.3 @types/react@19.3.3 @types/react-dom@19.3.0 esbuild@0.28.2
+  if test -f SHA256SUMS; then npm install --ignore-scripts --strict-peer-deps ./*.tgz; fi
+  npm ci --ignore-scripts --strict-peer-deps
+  npm ls react react-dom --all
+  echo 'import {verify} from "./basic"; verify().then(() => document.title = "Passed")' > main.ts
+  echo '{"extends":"./tsconfig.json","compilerOptions":{"jsx":"react-jsx","module":"ESNext","moduleResolution":"bundler","target":"ES2022","strict":true,"noEmit":true}}' > check.json
+  if ! test -f tsconfig.json; then echo '{}' > tsconfig.json; fi
+  ./node_modules/.bin/tsc -p check.json
+  ./node_modules/.bin/esbuild main.ts --bundle --jsx=automatic --loader:.svg=file --outdir=dist
+  echo '<!doctype html><link rel="stylesheet" href="main.css"><div id="root"></div><script src="main.js"></script>' > dist/index.html
+)
+```
+
+브라우저로 `dist/index.html`을 열면 제목이 `Passed`이고 버튼에 `Count 1`이 표시된다. 다시 누르면 `Count 2`가 된다. 실제 웹 배포는 빌드 단계에서 잠금 설치, 타입 검사, 사용자 이벤트 테스트와 번들링을 마친 후 최종 이미지에서 정적 결과물만 제공한다. 서버 비밀이나 개발용 파일을 전달하지 않는다. 이전 버전 복원에는 호스트 잠금 파일, tarball 또는 소스 사본과 해당 버전의 빌드 설정을 함께 사용한다.

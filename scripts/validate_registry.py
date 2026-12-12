@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
@@ -195,6 +196,138 @@ def check_python_package(path: Path, component: dict, expected: set[Requirement]
         raise ValueError("project.dependencies mismatch")
 
 
+def react_web(item: dict) -> bool:
+    return (
+        item["languages"] == ["TypeScript"]
+        and item["frameworks"] == ["React"]
+        and item["integration"].get("package", {}).get("manifest") == "package.json"
+    )
+
+
+def dependency_ranges(package: dict, field: str) -> dict:
+    dependencies = package.get(field, {})
+    if not isinstance(dependencies, dict):
+        raise ValueError(f"invalid npm {field}")
+    for name, version in dependencies.items():
+        if (
+            not re.fullmatch(r"(?:@[\w.-]+/)?[a-zA-Z0-9][\w.-]*", name)
+            or not isinstance(version, str)
+            or not re.fullmatch(r"[a-zA-Z0-9.*~^<>=| +_-]+", version)
+        ):
+            raise ValueError(f"invalid npm {field} entry")
+    return dependencies
+
+
+def npm_inputs(base: Path) -> tuple[dict, dict]:
+    """Only public, integrity-pinned registry packages. Never accept local links or git."""
+
+    def read(name):
+        path = base / name
+        if path.is_symlink():
+            raise ValueError(f"{path}: symbolic link forbidden")
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError(f"{path}: expected object")
+        return data
+
+    for name in ("npm-shrinkwrap.json", ".npmrc"):
+        if (base / name).exists() or (base / name).is_symlink():
+            raise ValueError(f"{base}: unsupported npm input {name}")
+    manifest, lock = read("package.json"), read("package-lock.json")
+    if manifest.keys() & {
+        "workspaces",
+        "overrides",
+        "optionalDependencies",
+        "bundledDependencies",
+        "bundleDependencies",
+        "peerDependenciesMeta",
+        "bin",
+    }:
+        raise ValueError(f"{base}: unsupported npm dependency or executable options")
+    packages = lock.get("packages")
+    if lock.get("lockfileVersion") != 3 or not isinstance(packages, dict):
+        raise ValueError(f"{base}: expected package-lock.json v3")
+    for key in ("name", "version"):
+        if lock.get(key) != manifest.get(key):
+            raise ValueError(f"{base}: package-lock.json {key} mismatch")
+    fields = ("name", "version", "engines", "dependencies", "peerDependencies", "devDependencies")
+    for key in fields:
+        if not isinstance(packages.get(""), dict) or packages[""].get(key) != manifest.get(key):
+            raise ValueError(f"{base}: package-lock.json {key} mismatch")
+    for field in ("dependencies", "peerDependencies", "devDependencies"):
+        for name, version in dependency_ranges(manifest, field).items():
+            if name.startswith("@shared-components/"):
+                raise ValueError(f"{base}: cannot use local npm component {name} as external")
+            entry = packages.get(f"node_modules/{name}")
+            if not isinstance(entry, dict):
+                raise ValueError(f"{base}: missing lock entry for {name}")
+            if field == "devDependencies" and entry.get("version") != version:
+                raise ValueError(f"{base}: pin devDependency {name} exactly")
+    for path, entry in packages.items():
+        if not path:
+            continue
+        if (
+            not isinstance(entry, dict)
+            or not re.fullmatch(
+                r"(?:node_modules/(?:@[\w.-]+/)?[\w.-]+/)*node_modules/(?:@[\w.-]+/)?[\w.-]+", path
+            )
+            or any(part in {".", ".."} for part in path.split("/"))
+            or entry.get("link")
+            or not isinstance(entry.get("version"), str)
+            or not re.fullmatch(
+                r"https://registry\.npmjs\.org/[\w@./+-]+\.tgz", str(entry.get("resolved"))
+            )
+            or not re.fullmatch(r"sha512-[a-zA-Z0-9+/]{86}==", str(entry.get("integrity")))
+        ):
+            raise ValueError(f"{base}: invalid npm lock entry {path}")
+        for field in ("dependencies", "peerDependencies", "optionalDependencies"):
+            dependency_ranges(entry, field)
+        if path.count("node_modules/") > 1 and path.split("/")[-1] in {"react", "react-dom"}:
+            raise ValueError(f"{base}: duplicate React installation {path}")
+    return manifest, lock
+
+
+def check_react_package(base: Path, item: dict) -> None:
+    manifest, _ = npm_inputs(base)
+    for field in ("browser", "directories"):
+        if field in manifest:
+            raise ValueError(f"unsupported package.json {field}: use the single src/index.ts entry")
+    if manifest.get("main", "./src/index.ts") not in {"./src/index.ts", "src/index.ts"}:
+        raise ValueError("package.json main must point to src/index.ts")
+    integration = item["integration"]
+    name = "@shared-components/" + item["id"].replace("_", "-")
+    if integration["package"]["name"] != name or integration["default"] != "source_copy":
+        raise ValueError(f"expected package {name} and source_copy default")
+    if integration["source_copy"]["include"] != ["src"]:
+        raise ValueError("source_copy.include must be [src] including assets")
+    node = item["runtime"].get("node")
+    if not node or not item["paths"]["example"].endswith(".tsx"):
+        raise ValueError("expected runtime.node and .tsx example")
+    expected = dict(
+        name=name,
+        version=item["version"],
+        type="module",
+        exports="./src/index.ts",
+        files=["src"],
+        engines={"node": node},
+    )
+    for key, value in expected.items():
+        if manifest.get(key) != value:
+            raise ValueError(f"package.json {key} mismatch")
+    if item["dependencies"]["components"]:
+        raise ValueError("direct React component dependencies are unsupported")
+    external = {}
+    for dep in item["dependencies"]["external"]:
+        if dep["ecosystem"] != "npm" or "marker" in dep:
+            raise ValueError("expected npm dependencies without markers")
+        external[dep["name"]] = dep["version"]
+    peers = {key: external.pop(key, None) for key in ("react", "react-dom")}
+    if not all(peers.values()) or manifest.get("peerDependencies") != peers:
+        raise ValueError("react and react-dom peerDependencies mismatch")
+    if manifest.get("dependencies", {}) != external:
+        raise ValueError("package.json dependencies mismatch")
+
+
 def check_component(base: Path, component: dict, catalog: dict, errors: list[str]) -> None:
     for key, relative in component["paths"].items():
         kind = "directory" if key in {"source", "tests"} else "file"
@@ -218,6 +351,13 @@ def check_component(base: Path, component: dict, catalog: dict, errors: list[str
 
     manifest = integration.get("package", {}).get("manifest")
     if manifest and not check_path(base, manifest, "file", errors):
+        return
+    if react_web(component):
+        check_path(base, "src/index.ts", "file", errors)
+        try:
+            check_react_package(base, component)
+        except (OSError, ValueError, TypeError) as exc:
+            errors.append(f"{base}: React package: {exc}")
         return
     try:
         if component["languages"] == ["Python"]:
