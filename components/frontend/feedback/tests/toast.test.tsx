@@ -1,0 +1,124 @@
+import { StrictMode } from "react";
+import { afterEach, expect, test, vi } from "vitest";
+import { act, cleanup, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { ToastProvider, useToast, type ToastOptions } from "@shared-components/feedback";
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+function Trigger({ options }: { options: ToastOptions }) {
+  const { push } = useToast();
+  return <button onClick={() => push(options)}>추가</button>;
+}
+
+test("simultaneous and staggered messages expire independently, including duplicates", () => {
+  vi.useFakeTimers();
+  render(
+    <StrictMode>
+      <ToastProvider className="notifications">
+        <Trigger options={{ message: "저장", tone: "success", durationMs: 100, className: "done" }} />
+        <Trigger options={{ message: "기본" }} />
+      </ToastProvider>
+    </StrictMode>
+  );
+  const [quick, normal] = screen.getAllByRole("button");
+  fireEvent.click(quick);
+  fireEvent.click(normal);
+  act(() => vi.advanceTimersByTime(50));
+  fireEvent.click(quick);
+  const region = document.querySelector(".notifications")!;
+  expect(region.getAttribute("aria-live")).toBe("polite");
+  expect(region.querySelectorAll(".done[data-tone=success]")).toHaveLength(2);
+  expect(Array.from(region.querySelectorAll("[data-tone]"), el => el.getAttribute("data-tone")))
+    .toEqual(["success", "info", "success"]);
+  act(() => vi.advanceTimersByTime(50));
+  expect(screen.getAllByText("저장")).toHaveLength(1);
+  act(() => vi.advanceTimersByTime(50));
+  expect(screen.queryByText("저장")).toBeNull();
+  act(() => vi.advanceTimersByTime(4849));
+  expect(screen.getByText("기본")).toBeTruthy();
+  act(() => vi.advanceTimersByTime(1));
+  expect(region.childElementCount).toBe(0);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test("zero persists, focused dismiss pauses, blur restarts", () => {
+  vi.useFakeTimers();
+  render(
+    <ToastProvider dismissLabel="제거">
+      <Trigger options={{ message: "유지", durationMs: 0 }} />
+      <Trigger options={{ message: "잠시", durationMs: 10 }} />
+    </ToastProvider>
+  );
+  const [keep, short] = screen.getAllByRole("button");
+  fireEvent.click(keep);
+  fireEvent.click(short);
+  act(() => screen.getByRole("button", { name: "제거 잠시" }).focus());
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "제거 잠시" }));
+  act(() => vi.advanceTimersByTime(10000));
+  expect(screen.getByText("잠시")).toBeTruthy();
+  act(() => keep.focus());
+  act(() => vi.advanceTimersByTime(10));
+  expect(screen.queryByText("잠시")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "제거 유지" }));
+  expect(screen.queryByText("유지")).toBeNull();
+});
+
+test("unmount clears every pending timer", () => {
+  vi.useFakeTimers();
+  const { result, unmount } = renderHook(useToast, { wrapper: ToastProvider });
+  act(() => {
+    result.current.push({ message: "첫째", durationMs: 1 });
+    result.current.push({ message: "둘째", durationMs: 2147483647 });
+    result.current.push({ message: "유지", durationMs: 0 });
+  });
+  expect(vi.getTimerCount()).toBe(2);
+  unmount();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test("batched pushes have independent idempotent dismiss functions", () => {
+  vi.useFakeTimers();
+  const { result } = renderHook(useToast, { wrapper: ToastProvider });
+  let dismiss: () => void;
+  act(() => {
+    dismiss = result.current.push({ message: "첫째" });
+    result.current.push({ message: "둘째" });
+  });
+  expect(vi.getTimerCount()).toBe(2);
+  act(() => { dismiss(); dismiss(); });
+  expect(screen.queryByText("첫째")).toBeNull();
+  expect(screen.getByText("둘째")).toBeTruthy();
+  expect(vi.getTimerCount()).toBe(1);
+});
+
+test("each provider isolates its notices and treats markup as text", async () => {
+  const message = "<img src=x onerror='throw 1'>";
+  render(
+    <ToastProvider className="outer">
+      <ToastProvider className="inner"><Trigger options={{ message }} /></ToastProvider>
+    </ToastProvider>
+  );
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button"));
+  expect(within(document.querySelector<HTMLElement>(".inner")!).getByText(message)).toBeTruthy();
+  expect(document.querySelector(".outer")!.childElementCount).toBe(0);
+  expect(document.querySelector("img")).toBeNull();
+  await user.tab();
+  await user.keyboard("{Enter}");
+  expect(screen.queryByText(message)).toBeNull();
+});
+
+test("missing provider and invalid inputs fail before scheduling", () => {
+  vi.useFakeTimers();
+  expect(() => renderHook(useToast)).toThrow("useToast requires ToastProvider");
+  const { result } = renderHook(useToast, { wrapper: ToastProvider });
+  expect(() => result.current.push({ message: "  " })).toThrow(TypeError);
+  for (const durationMs of [-1, 1.5, NaN, Infinity, 2147483648]) {
+    expect(() => result.current.push({ message: "검사", durationMs })).toThrow(RangeError);
+  }
+  expect(vi.getTimerCount()).toBe(0);
+});
