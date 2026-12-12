@@ -1,4 +1,4 @@
-"""Run two steps locally and inspect the result before shutting down."""
+"""Inspect a local result, then release the record after shutdown."""
 
 import asyncio
 from collections.abc import Callable
@@ -32,6 +32,13 @@ async def main() -> None:
         print(done.status, done.progress, done.result)
     finally:
         await manager.close()
+    if manager.get(key) != done or not manager.forget(key):
+        raise RuntimeError("expected a retained, completed job")
+    try:
+        manager.get(key)
+    except KeyError:
+        return
+    raise RuntimeError("forgotten job still visible")
 
 
 if __name__ == "__main__":

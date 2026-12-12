@@ -1,7 +1,7 @@
 schema_version: 1
 id: task_manager
 name: Local Task Manager
-version: "0.1.0"
+version: "0.2.0"
 category: services
 summary: 단일 asyncio 루프에서 동시 실행 수를 제한하고 작업 조회, 협력적 취소와 재시도를 제공한다.
 tags: [asyncio, tasks, concurrency, cancellation, retry]
@@ -11,6 +11,7 @@ features:
   - 등록 즉시 ID를 발급하고 실행 슬롯이 생기면 팩토리를 호출한다.
   - 불변 스냅샷으로 진행률과 결과, 공개 오류 코드, 취소 요청 여부를 조회한다.
   - 실패 또는 취소 후 같은 팩토리를 새 ID로 다시 예약한다.
+  - 기본으로 보관하는 완료 기록과 결과, 재시도용 팩토리 참조를 ID별로 해제할 수 있다.
 runtime:
   python: ">=3.10"
 requirements:
@@ -27,14 +28,17 @@ public_api:
       submit(factory: Callable[[Callable[[int], None]], Awaitable[object]]) -> str
       새 작업 ID를 반환한다. 호출 불가능한 인자는 TypeError. 진행률은 0~100 사이 감소하지 않는 int다.
       get(id: str) -> Snapshot
-      결과를 깊은 복사로 분리한다. get, cancel, retry에서 없는 ID는 KeyError다.
+      결과를 깊은 복사로 분리한다. 해제한 ID를 포함해 없는 ID는 get, cancel, retry, forget에서 KeyError다.
       cancel(id: str) -> bool
       최초 요청만 True다. 대기는 즉시 취소하고 실행 중에는 협력적 취소를 요청한다.
       retry(id: str) -> str
       실패·취소 상태에서 새 ID로 등록한다. 다른 상태는 ValueError다.
+      forget(task_id: str) -> bool
+      작업 정리와 관리자의 완료 콜백이 끝나면 해당 시도만 제거하고 True를 반환한다.
+      그 전에는 최종 상태가 보여도 False이며 제거를 예약하지 않는다. 종료 후에도 호출할 수 있다.
       async close() -> None
-      등록과 재시도를 막고 취소 요청 후 정리를 기다린다. 재호출할 수 있다.
-      루프 위반, 닫힌 뒤의 등록·재시도와 작업 자신의 종료 대기는 RuntimeError다.
+      등록과 재시도를 막고 취소 요청 후 정리를 기다린다. 팩토리를 해제하고 기록과 결과는 유지한다. 재호출할 수 있다.
+      루프 위반과 작업 자신의 종료 대기는 RuntimeError다. 종료 시작 후 등록·재시도는 ID 검사보다 RuntimeError가 우선한다.
   - name: shared_task_manager.Snapshot
     signature: >-
       Snapshot(id: str, status: Literal["queued", "running", "succeeded", "failed", "cancelled"],
@@ -66,6 +70,8 @@ usage: |
           assert manager.get(key).result == 42
       finally:
           await manager.close()
+      if not manager.forget(key):
+          raise RuntimeError("unfinished job")
 
   asyncio.run(main())
 verification: |

@@ -2,6 +2,7 @@ import asyncio
 import gc
 import subprocess
 import sys
+import weakref
 from dataclasses import FrozenInstanceError
 from functools import wraps
 from pathlib import Path
@@ -361,8 +362,6 @@ async def test_cancel_competes_with_a_ready_result(cancel_first):
 
 @async_test
 async def test_close_releases_factories_and_leaves_no_background_jobs():
-    import weakref
-
     manager = LocalTaskManager(1)
     existing = asyncio.all_tasks()
 
@@ -485,8 +484,6 @@ async def test_self_cancel_matches_actual_task_outcome(handle_cancel):
 @pytest.mark.parametrize("settle_by", ["get", "callback", "close"])
 @async_test
 async def test_factory_release_can_reenter_the_manager(settle_by):
-    import weakref
-
     manager = LocalTaskManager(1)
     ready = asyncio.Event()
     observed = []
@@ -498,6 +495,7 @@ async def test_factory_release_can_reenter_the_manager(settle_by):
         return 42
 
     def on_release():
+        assert manager.forget(key) is False
         view = manager.get(key)
         cancelled = manager.cancel(key)
         try:
@@ -521,14 +519,13 @@ async def test_factory_release_can_reenter_the_manager(settle_by):
     assert observed == [(expected, False, retry_error)]
     await manager.close()
     assert manager.get(key) == expected
+    assert manager.forget(key)
     assert not errors
 
 
 @pytest.mark.parametrize("failed", [False, True])
 @async_test
 async def test_close_releases_factories_after_terminal_state(failed):
-    import weakref
-
     manager = LocalTaskManager(1)
     ready = asyncio.Event()
     observed = []
@@ -548,7 +545,7 @@ async def test_close_releases_factories_after_terminal_state(failed):
         assert manager.get(key).status == "failed"
         assert not observed
     await manager.close()
-    # A queued done callback may still hold the failed task and its traceback.
+    # Allow the loop to release any remaining references to the traceback.
     await asyncio.sleep(0)
     gc.collect()
     expected = (
@@ -557,3 +554,243 @@ async def test_close_releases_factories_after_terminal_state(failed):
         else Snapshot(key, "cancelled", 35, cancel_requested=True)
     )
     assert observed == [expected]
+
+
+def test_forget_requires_original_running_loop():
+    manager = LocalTaskManager(1)
+    with pytest.raises(RuntimeError):
+        manager.forget("missing")
+    asyncio.run(manager.close())
+
+    async def other_loop():
+        with pytest.raises(RuntimeError):
+            manager.forget("missing")
+
+    asyncio.run(other_loop())
+
+
+def assert_unknown(manager, key, *, closed=False):
+    for operation in (manager.get, manager.cancel, manager.forget):
+        with pytest.raises(KeyError) as error:
+            operation(key)
+        assert error.value.args == (key,)
+    with pytest.raises(RuntimeError if closed else KeyError):
+        manager.retry(key)
+
+
+@async_test
+async def test_close_waits_for_callback_after_early_read():
+    manager = LocalTaskManager(1)
+    returned = asyncio.Event()
+
+    async def job(report):
+        returned.set()
+        raise ValueError
+
+    key = manager.submit(job)
+    await returned.wait()
+    assert manager.get(key).status == "failed"
+    assert not manager.forget(key)
+    await manager.close()
+    assert manager.forget(key)
+    assert_unknown(manager, key, closed=True)
+
+
+@pytest.mark.parametrize("outcome", ["succeeded", "failed", "cancelled"])
+@async_test
+async def test_forget_waits_for_callback_even_after_terminal_read(outcome):
+    manager = LocalTaskManager(1)
+    returned = asyncio.Event()
+    errors = []
+    asyncio.get_running_loop().set_exception_handler(lambda _, context: errors.append(context))
+    reporters = []
+
+    async def job(report):
+        reporters.append(report)
+        returned.set()
+        if outcome == "failed":
+            raise JobAbort("private")
+        if outcome == "cancelled":
+            raise asyncio.CancelledError
+        return [42]
+
+    assert_unknown(manager, "missing")
+    key = manager.submit(job)
+    await returned.wait()  # Woken before the manager's done callback.
+    assert manager.forget(key) is False
+    view = manager.get(key)
+    assert view.status == outcome
+    assert manager.forget(key) is False
+    await asyncio.sleep(0)
+    assert manager.get(key) == view
+    assert manager.forget(task_id=key) is True
+    assert_unknown(manager, key)
+    with pytest.raises(RuntimeError, match="no longer running"):
+        reporters[0](100)
+    await manager.close()
+    assert_unknown(manager, key, closed=True)
+    if outcome == "succeeded":
+        assert view.result == [42]
+    gc.collect()
+    assert not errors
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+@async_test
+async def test_forget_keeps_retry_independent_and_releases_shared_factory(cancel):
+    manager = LocalTaskManager(1)
+    finished = asyncio.Event()
+
+    async def fail(report):
+        finished.set()
+        raise ValueError
+
+    reference = weakref.ref(fail)
+    first = manager.submit(fail)
+    del fail
+    if cancel:
+        assert manager.cancel(first)
+        assert manager.get(first).status == "cancelled"
+        assert manager.forget(first) is False
+    else:
+        await finished.wait()
+        finished.clear()
+    retry = manager.retry(first)
+    assert first != retry
+    await finished.wait()
+    await asyncio.sleep(0)
+    assert manager.forget(first)
+    assert_unknown(manager, first)
+    gc.collect()
+    assert reference() is not None
+    assert manager.get(retry).status == "failed"
+    finished.clear()
+    last = manager.retry(retry)
+    assert manager.forget(retry)
+    assert_unknown(manager, retry)
+    await finished.wait()
+    await asyncio.sleep(0)
+    assert manager.get(last).status == "failed"
+    assert manager.forget(last)
+    gc.collect()
+    assert reference() is None
+    await manager.close()
+
+
+@async_test
+async def test_forget_during_close_releases_finished_result_while_other_job_cleans_up():
+    manager = LocalTaskManager(2)
+    ready = asyncio.Event()
+    cleaning = asyncio.Event()
+    finish = asyncio.Event()
+    retired = asyncio.Event()
+    results = weakref.WeakSet()
+
+    class Result:
+        def __deepcopy__(self, memo):
+            copy = Result()
+            results.add(copy)
+            return copy
+
+    async def slow(report):
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cleaning.set()
+            await finish.wait()
+
+    async def quick(report):
+        asyncio.current_task().add_done_callback(lambda _: retired.set())
+        ready.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            return Result()
+
+    running = manager.submit(slow)
+    success = manager.submit(quick)
+    queued = manager.submit(quick)
+    try:
+        await ready.wait()
+        assert manager.get(queued).status == "queued"
+        assert manager.forget(queued) is False
+        assert manager.forget(running) is False
+        closing = asyncio.create_task(manager.close())
+        await cleaning.wait()
+        await retired.wait()
+        assert not closing.done()
+        assert manager.forget(running) is False
+        assert manager.get(running).cancel_requested
+        assert len(results) == 1
+        assert manager.forget(success)
+        gc.collect()
+        assert not results
+        assert_unknown(manager, success, closed=True)
+    finally:
+        finish.set()
+    await closing
+    for key in (running, queued):
+        assert manager.get(key).status == "cancelled"
+        assert manager.forget(key)
+        assert_unknown(manager, key, closed=True)
+    await manager.close()
+
+
+@async_test
+async def test_retry_factory_finalizer_observes_missing_record():
+    manager = LocalTaskManager(1)
+    observed = []
+    ready = asyncio.Event()
+
+    async def job(report):
+        ready.set()
+        raise JobAbort
+
+    def released():
+        assert_unknown(manager, key)
+        observed.append(key)
+
+    key = manager.submit(job)
+    weakref.finalize(job, released)
+    del job
+    await ready.wait()
+    await asyncio.sleep(0)
+    gc.collect()
+    assert not observed
+    assert manager.forget(key)
+    gc.collect()
+    assert observed == [key]
+    await manager.close()
+    assert_unknown(manager, key, closed=True)
+
+
+@async_test
+async def test_repeated_forget_releases_each_batch_before_close():
+    manager = LocalTaskManager(4)
+    factories = weakref.WeakSet()
+    errors = []
+    asyncio.get_running_loop().set_exception_handler(lambda _, context: errors.append(context))
+
+    class Factory:
+        def __init__(self, fail):
+            factories.add(self)
+            self.fail = fail
+
+        async def __call__(self, report):
+            if self.fail:
+                raise JobAbort
+            return bytearray(1024)
+
+    for _ in range(4):
+        keys = [manager.submit(Factory(i % 2)) for i in range(100)]
+        for key in keys[::3]:
+            assert manager.cancel(key)
+        for key in keys:
+            while not manager.forget(key):
+                await asyncio.sleep(0)
+            with pytest.raises(KeyError):
+                manager.get(key)
+        gc.collect()
+        assert not factories
+        assert not errors
+    await manager.close()
