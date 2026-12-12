@@ -5,6 +5,9 @@ services:
       context: .
       network: none
     command: ["verify.py"]
+    shm_size: 64m
+    environment:
+      TMPDIR: /dev/shm
     network_mode: none
     read_only: true
     cap_drop: [ALL]

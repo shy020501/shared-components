@@ -17,6 +17,7 @@ def prepare(context: Path) -> None:
         "compose.yaml",
         "main.py",
         "verify.py",
+        "verify_stream.py",
         "components.lock",
         "runtime.lock",
     ):
@@ -47,7 +48,7 @@ def prepare(context: Path) -> None:
 
 
 def verify(context: Path) -> None:
-    project = f"sc13-cli-{uuid4().hex}"
+    project = f"sc14-cli-{uuid4().hex}"
     compose = ["docker", "compose", "-f", "compose.yaml", "-p", project]
     try:
         subprocess.run([*compose, "build", "--no-cache"], cwd=context, check=True)
@@ -71,7 +72,7 @@ def verify(context: Path) -> None:
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory(prefix="sc13-cli-") as directory:
+    with tempfile.TemporaryDirectory(prefix="sc14-cli-") as directory:
         context = Path(directory)
         prepare(context)
         verify(context)
