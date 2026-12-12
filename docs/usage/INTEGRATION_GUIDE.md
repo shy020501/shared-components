@@ -9,7 +9,29 @@
 
 2~4절의 Configuration 예제는 Linux의 POSIX 셸과 Python 3.10 이상에서 저장소 루트를 기준으로 독립 실행한다. 원본과 분리된 새 환경을 만들기 위해 가상환경을 활성화하지 않은 셸에서 시작한다. 예제 소비자는 보고서 스키마를 직접 정의한다. 호스트의 실제 배포에는 사용한 모듈과 런타임 의존성만 필요하다.
 
-다른 항목은 해당 명세의 지원 환경을 먼저 확인한다. 예를 들어 [Authentication](../../components/services/authentication/README.md)은 Python 3.11 이상이 필요하고 [Storage](../../components/core/storage/README.md)는 POSIX 로컬 파일 시스템 기능을 요구한다. [Database](../../components/core/database/README.md)는 호스트가 대상 DB의 비동기 드라이버를 선택한다. SQLite라면 `aiosqlite`, PostgreSQL이라면 `asyncpg`를 호스트 잠금에 포함한다. 마이그레이션 도구와 서버도 호스트가 별도로 관리한다. 저장소의 개발용 잠금은 해당 호스트의 배포 잠금을 대신하지 않는다.
+다른 항목은 해당 명세의 지원 환경을 먼저 확인한다. 예를 들어 [Storage](../../components/core/storage/README.md)는 POSIX 로컬 파일 시스템 기능을 요구한다. 각 항목은 독립적으로 반입한다. 함께 쓸 때 호스트가 설정과 자원을 주입하고 드라이버·서버·마이그레이션 도구를 선택해 배포 잠금을 관리한다.
+
+### 기본 UI와 맞춤 화면
+
+[React Web 반입 절차](#6-react-web-소스와-npm-패키지)에 따라 같은 공개 이름으로 가져온다. 기본 UI에서 시작해 스타일은 공개 CSS 변수와 `className`으로, 일부 내용은 슬롯이나 렌더러로 바꾼다. Headless로 직접 그리는 경우 조작 요소와 키보드 동작, 상태 안내와 포커스 이동을 호스트가 구현한다.
+
+| 바꿀 부분 | 공개 계약 | 실행 예제 |
+| --- | --- | --- |
+| 탐색 메뉴 | [App Layout](../../components/frontend/app_layout/README.md#공개-인터페이스)의 `panelPlacement`, `breakpointPx`, `renderNavigationItem` | [기본 일정과 팀 일정](../../components/frontend/app_layout/examples/basic.tsx) |
+| 표와 카드 목록 | [Data Table](../../components/frontend/data_table/README.md#공개-계약)의 `cell`로 셀만 바꾸거나 `useDataTable`로 검색·정렬·페이지 상태를 가져온다 | [기본 표와 Headless 카드](../../components/frontend/data_table/examples/basic.tsx) |
+| 알림과 대화상자 | [Feedback](../../components/frontend/feedback/README.md#내부-배치-바꾸기)의 `renderToast`, `renderContent`에서 제공된 버튼을 재사용한다 | [기본·맞춤 배치](../../components/frontend/feedback/examples/basic.tsx) |
+| 입력과 제출 버튼 | [Form System](../../components/frontend/form_system/README.md#필드와-제출-버튼-배치-바꾸기)의 기존 `children` 렌더 함수로 배치한다 | [두 예약 화면](../../components/frontend/form_system/examples/basic.tsx) |
+
+### 운영 정책과 자원 수명
+
+| 호스트의 선택 | 공개 계약 | 실행 예제 |
+| --- | --- | --- |
+| 한 번에 읽을지 나눠 읽을지 | [HTTP Client](../../components/core/http_client/README.md#스트림과-응답-한도)의 `stream`은 컨텍스트 안에서 소비한다. `max_response_bytes`는 디코딩 후 본문에 적용한다 | [동기·비동기 송수신](../../components/core/http_client/examples/basic.py) |
+| 연결을 재사용할지 | [Database](../../components/core/database/README.md#연결-풀-설정)의 파일 SQLite·PostgreSQL 풀을 조정하고 종료 시 `await db.close()`를 호출한다 | [기본 연결](../../components/core/database/examples/basic.py) · [파일 풀](../../components/core/database/examples/file_pool.py) |
+| 로그인 시도 제한 | [Authentication](../../components/services/authentication/README.md#제한기-계약)의 `create_auth`에 제한기를 주입하고 창과 식별자·IP별 한도를 정한다 | [기본 정책과 세션](../../components/services/authentication/examples/basic.py) |
+| 완료 결과 보관 | [Local Task Manager](../../components/services/task_manager/README.md#공개-인터페이스)는 종료 후에도 결과를 보관한다. `forget`의 반환값으로 해제 여부를 확인한다 | [종료 후 조회와 해제](../../components/services/task_manager/examples/basic.py) |
+
+Database와 Authentication은 서로를 설치하지 않는다. [Database 설치](../../components/core/database/README.md#설치와-실행)와 [Authentication 설치](../../components/services/authentication/README.md#설치와-실행)에서 각 드라이버 요구사항을 확인한다. Authentication 0.1.0을 사용 중이면 [SQLite 이전 절차](#authentication-100으로-이전)를 먼저 확인한다.
 
 ## 2A. wheel 설치 · 기본 방식
 
@@ -78,6 +100,8 @@ python3 -m venv "$tools/venv"
 
 Registry는 ID별 현재 버전 하나만 가리킨다. 기존 프로젝트에서 사용한 ID·버전과 커밋, 패키지 파일명·체크섬 또는 소스 복사 이력을 먼저 찾는다. 없다면 해당 Component의 [버전 이력](../../components/core/configuration/RELEASES.md)과 대조한다. 태그를 사용할 때도 최종 커밋 해시를 확인한다.
 
+같은 버전의 로컬 재빌드도 README가 달라지면 패키지 해시가 달라질 수 있다. [Form System 0.1.0 이력](../../components/frontend/form_system/RELEASES.md)에는 같은 런타임 소스와 잠금을 쓰는 세 tarball이 있다. 최초 배포본과 문서 갱신본을 커밋별로 분리해 보관하고, 사용한 커밋과 SHA-256을 한 쌍으로 복원한다.
+
 보관한 wheel이 있으면 체크섬을 신뢰 가능한 기록과 비교한 뒤 2A의 오프라인 설치를 사용한다. 직접 재빌드할 때는 해당 커밋이 있는 Git 저장소에서 아래 절차를 따른다. 원래 작업 트리를 전환하지 않는다. 기준 wheel의 환경은 CPython 3.10.12, Linux x86-64다.
 
 ```sh
@@ -133,6 +157,14 @@ npm tarball의 파일 모드는 체크아웃과 압축 해제 권한에 따라 �
 ## 5. 업데이트
 
 새 버전의 공개 타입·기본값·오류와 릴리스 기록을 비교한다. 런타임, 시스템 라이브러리, 직접·전이 의존성의 호환성을 확인하고 별도 환경에서 호스트 테스트와 컨테이너 실행을 반복한다. 패키지는 wheel과 체크섬을, 소스 복사는 원본과 패치를, 두 방식 모두 버전 기록과 잠금 파일을 갱신한다. 롤백용 이전 산출물을 남긴다. 배포 대상에서 원본 경로를 가리키는 심볼릭 링크나 `PYTHONPATH`, editable 설치에 의존하지 않는다.
+
+### Authentication 1.0.0으로 이전
+
+Python 3.11 이상과 기존 세션 팩토리·제한기 호출은 유지된다. **0.1.0은 기본 설치에 SQLite 드라이버가 포함되고 1.0.0은 호스트가 선택한다.** [배포 이력](../../components/services/authentication/RELEASES.md)에서 두 버전의 wheel 해시나 소스 트리를 확인하고 [이전 가이드](../../components/services/authentication/MIGRATION.md)에 따라 기존 잠금과 복원용 입력을 먼저 보존한다.
+
+- SQLite용 wheel은 준비할 때부터 `[sqlite]`를 선택한다. 확인된 wheel과 의존성을 `new/`에 모았다면 새 환경에서 `python -m pip install --no-index --find-links new 'shared-components-authentication[sqlite]==1.0.0'`을 실행한다. 로컬 디렉터리에서는 `python -m pip install '.[sqlite]'`를 쓴다.
+- 소스 복사는 [설치 예](../../components/services/authentication/README.md#설치와-실행)대로 `src/shared_authentication` 전체와 새 기본 의존성을 반입한다. SQLite용 호스트 요구사항에 `aiosqlite>=0.22.1,<1`을 추가한다. PostgreSQL이면 두 방식 모두 호스트가 선택한 비동기 드라이버를 설치한다.
+- 선택한 요구사항과 새 잠금·해시를 기록하고 빈 환경에 재설치한다. `pip check`는 선택 드라이버 누락을 검출하지 않는다. [단독 설치 시험](../../components/services/authentication/tests/installation.py)과 예제로 기본 설치의 401·403 거부와 SQLite 설치 후 가입·로그인·로그아웃을 구분해 확인한다. 롤백은 [0.1.0 복원 절차](../../components/services/authentication/MIGRATION.md#010-롤백)를 따른다.
 
 ## 6. React Web 소스와 npm 패키지
 

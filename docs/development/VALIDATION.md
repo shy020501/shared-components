@@ -23,7 +23,7 @@
 
 [전체 명령](../../README.md#검증)은 CPython 3.13에서 실행한다. [Authentication의 지원 하한](../../components/services/authentication/SECURITY.md)은 FastAPI 수정판에 맞춘 3.11이다. [Storage](../../components/core/storage/component.yaml)는 Python 3.10 이상과 디렉터리 FD 등 지정된 POSIX 기능을 요구한다. 잠금 파일의 조건은 패키지 해석에만 적용한다. 선택한 항목이 실행 중인 Python을 지원하지 않으면 검증이 오류로 종료된다.
 
-3.10에서는 별도 환경으로 도구와 기존 지원 항목을 확인한다. 아래 명령은 Configuration을 예로 든다. 3.10에서 전체 `--compatibility`는 Authentication의 `unsupported Python` 오류로 끝난다.
+3.10에서는 별도 환경으로 도구와 지원 항목 7종을 확인한다. 3.10에서 전체 `--compatibility`는 Authentication의 `unsupported Python` 오류로 끝난다. 인증 하한은 아래와 같은 순서로 새 `python3.11` 가상환경을 만들고 반복문의 ID 목록을 `authentication` 하나로 바꿔 확인한다.
 
 ```sh
 (
@@ -35,8 +35,10 @@
   python -m pip check
   python scripts/validate_registry.py
   python -m pytest -q tests/test_reference_contract.py tests/test_validation.py
-  python scripts/verify_components.py --component configuration
-  python scripts/verify_portability.py --component configuration
+  for id in configuration database error_handling http_client logging storage task_manager; do
+    python scripts/verify_components.py --component "$id"
+    python scripts/verify_portability.py --component "$id"
+  done
 )
 ```
 
@@ -117,7 +119,15 @@ npm install --package-lock-only --ignore-scripts --strict-peer-deps
 git diff -- requirements-dev.in requirements-dev.txt package.json package-lock.json
 ```
 
-잠금 변경을 반영한 깨끗한 사본에서 다시 생성하고 `git diff --exit-code -- requirements-dev.txt package-lock.json`으로 재현성을 확인한다. 두 Python 환경의 설치 후 `python -m pip check`를 실행한다. 공통 호환성 검사는 각 외부 wheel의 활성 고정 버전을 확인하며 누락이나 충돌 시 실패한다. 선택 드라이버와 호스트 전용 의존성은 아래 조합 절차로 따로 시험한다.
+잠금 변경을 반영한 깨끗한 사본에서 다시 생성하고 `git diff --exit-code -- requirements-dev.txt package-lock.json`으로 재현성을 확인한다. 각 Python 환경의 설치 후 `python -m pip check`를 실행한다. 공통 호환성 검사는 각 외부 wheel의 활성 고정 버전을 확인하며 누락이나 충돌 시 실패한다. 선택 드라이버와 호스트 전용 의존성은 아래 조합 절차로 따로 시험한다.
+
+### SQLite 선택 설치 검증
+
+[Authentication 1.0.0 이전](../../components/services/authentication/MIGRATION.md) 후 `aiosqlite`는 공통 기본 런타임 잠금에서 제외된다. 다음 결과를 구분해 기록한다.
+
+1. [인증 설치 시험](../../components/services/authentication/README.md#설치와-실행)을 wheel과 소스 복사 각각 새 환경에서 수행한다. 테스트 의존성을 설치하기 전에 `test_base`로 드라이버 부재와 401·403을, SQLite를 명시한 뒤 `test_sqlite`로 가입부터 로그아웃 후 거부까지 확인한다. [Database](../../components/core/database/README.md#설치와-실행)도 별도 환경에서 드라이버 누락 안내와 설치 후 쿼리를 확인한다.
+2. `--compatibility`는 기본 의존성만 설치한다. SQLite가 없는 조합에서는 두 예제의 설치 안내를 확인한다. 테스트용 의존성이 있는 개별 시험이나 [Web 호스트](../../examples/web/requirements.txt)의 결과만으로 단독 설치를 판정하지 않는다.
+3. `python scripts/verify_portability.py --integration web`과 별도로 전체 항목을 함께 쓰는 호스트에서도 `aiosqlite==0.22.1`을 명시해 SQLite 경로를 확인한다. 호스트 고정본을 재현할 때는 [Web 준비 코드](../../examples/web/prepare.py)의 `SOURCE`와 소스 트리, 호스트 잠금의 wheel 해시를 확인한다. Registry 갱신으로 해당 고정본이 자동 변경되지는 않는다.
 
 ### 원본 차단과 조합
 
