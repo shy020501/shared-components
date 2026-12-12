@@ -7,11 +7,11 @@
 
 | 항목 | 기준값 |
 | --- | --- |
-| 구현 커밋 | `e93ec15a2ed1d5d99b1613fbf6d4eb58481bc56f` |
+| 구현 커밋 | `a4537501219ea4b25d0002619df6eb24df17ac74` |
 | 복사 대상 | `src/shared_error_handling`의 `__init__.py`, `py.typed` |
-| 복사 대상 Git tree ID | `7e8cd1bf3eedc85dd28ff40174afbe642703b2bd` |
+| 복사 대상 Git tree ID | `ec176b7efda8d5376a165da67d311eac9118421d` |
 | wheel | `shared_components_error_handling-0.1.0-py3-none-any.whl` |
-| SHA-256 | `df6733ea3391ebf7ba69b041fa1cd834da39cbbdcaccb90cd5cc7f8235416d47` |
+| SHA-256 | `fc4255e30b88e6430ca684518f4283c0294d57e10ba0c9eaa10d98c2832ba7d5` |
 | 빌드 | Ubuntu 22.04 x86-64, CPython 3.10.12, build 1.6.1, Hatchling 1.33.0, 기준 커밋의 `requirements-dev.txt` |
 
 Python 3.10 이상에서 외부 런타임 의존성 없이 [공개 API](README.md#공개-인터페이스)를 제공한다.
@@ -23,10 +23,12 @@ Python 3.10 이상에서 외부 런타임 의존성 없이 [공개 API](README.m
 ### 검증 범위
 
 - Ubuntu 22.04 x86-64, CPython 3.10.12에서 기준 커밋을 다시 빌드해 wheel 해시와 설치 파일을 대조했다.
-  FastAPI 없이 Core 테스트 65개와 기본 예제가 통과했다. 원본을 가린 wheel과 소스 복사 환경에서도 기본 예제를 확인했다.
+  FastAPI 없이 Core 테스트 70개와 기본 예제가 통과했다. 원본을 가린 wheel과 소스 복사 환경에서도 기본 예제를 확인했다.
 - Linux amd64 소비자 이미지에서 CPython 3.13.18, UID/GID 10001, 읽기 전용 루트,
-  외부 네트워크와 마운트 없이 FastAPI·HTTPX가 없는 환경에서 Core 시험 65개와 기본 예제를 확인했다.
-- 같은 이미지의 별도 가상환경에서 FastAPI 0.168.0과 HTTPX 0.29.0을 사용했다.
+  외부 네트워크와 마운트 없이 FastAPI·HTTPX가 없는 환경에서 Core 시험 70개와 기본 예제를 확인했다.
+- 위 두 Python 환경에서 독자적인 생성자를 가진 하위 클래스의 얕은 복사, 깊은 복사, pickle 왕복과
+  단일 작업 프로세스의 예외 전달을 확인했다. 같은 프로세스 풀에서 다음 정상 작업도 성공했다.
+- 같은 Docker 이미지의 별도 가상환경에서 FastAPI 0.168.0과 HTTPX 0.29.0을 사용했다.
   [선택 연동 시험](tests/fastapi_integration.py) 1개와 호스트 예제가 통과했다.
   Uvicorn 0.56.0에서 루프백 임의 포트로 200·404·500 응답과 서버 종료도 확인했다.
   속성을 재정의한 하위 클래스는 404를 유지했고 초기화하지 않은 하위 클래스는 고정 500을 반환했다.
@@ -37,7 +39,7 @@ Python 3.10 이상에서 외부 런타임 의존성 없이 [공개 API](README.m
 저장소 루트에서 아래 POSIX 셸 명령으로 별도 디렉터리에 기준본을 복원한다.
 
 ```sh
-revision=e93ec15a2ed1d5d99b1613fbf6d4eb58481bc56f
+revision=a4537501219ea4b25d0002619df6eb24df17ac74
 component=components/core/error_handling
 restore=$(mktemp -d)
 mkdir "$restore/source"
@@ -49,7 +51,7 @@ python3 -m venv "$restore/builder"
 "$restore/builder/bin/python" -m build --wheel --no-isolation --outdir "$restore" "$restore/source"
 (
   cd "$restore" || exit 1
-  printf '%s  %s\n' df6733ea3391ebf7ba69b041fa1cd834da39cbbdcaccb90cd5cc7f8235416d47 \
+  printf '%s  %s\n' fc4255e30b88e6430ca684518f4283c0294d57e10ba0c9eaa10d98c2832ba7d5 \
     shared_components_error_handling-0.1.0-py3-none-any.whl | sha256sum -c -
 )
 ```
