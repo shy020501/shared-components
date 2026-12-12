@@ -3,8 +3,8 @@
 ## form_system 0.1.0 · 2026-12-12
 
 - `shy020501/shared-components`의 `components/frontend/form_system`에서 만든 최초 로컬 기준본이다. 외부 Registry에는 발행하지 않았다.
-- 구현 커밋은 `15507e8d6a22f79f95be3dbdc46e8999d6316acc`이다. 기본 복사 대상은 `src/` 전체이고 Git tree ID는 `cb31319643234f17341383e8a06a0b7568c745ff`다.
-- `shared-components-form-system-0.1.0.tgz`의 SHA-256은 `105c6586546937164379d936fbb62523feddc4822afd1b6a281c1e2515900bab`다. README.md, package.json과 src의 네 파일을 포함한다. 기준 소스와 package-lock.json을 위 커밋에 보관한다. tarball은 아래 절차로 복원하며 장기 배포 시 호스트가 체크섬과 함께 별도 보관한다.
+- 구현 커밋은 `bb06141d488f10f3d5bcf525b1b507c6d8c397a4`이다. 기본 복사 대상은 `src/` 전체이고 Git tree ID는 `f36f3777c540dc86b4d9f4b929bd01df9028174d`다.
+- `shared-components-form-system-0.1.0.tgz`의 SHA-256은 `15a2367308076b6825c00e4ffc027fe180d1062857590866d6628537ef1df9eb`다. README.md, package.json과 src의 네 파일을 포함한다. 기준 소스와 package-lock.json을 위 커밋에 보관한다. tarball은 아래 절차로 복원하며 장기 배포 시 호스트가 체크섬과 함께 별도 보관한다.
 - Ubuntu 22.04.5 x86-64에서 Node.js 24.23.0과 npm 11.21.3으로 패키징했다. React와 React DOM 19.3.1, React Hook Form 7.93.0, TypeScript 6.0.3, Vitest 5.1.2와 Chrome 158.0.8127.107에서 검증했다. 소비자 이미지에서는 Linux amd64, Node.js 24.24.0과 npm 11.21.3으로 두 방식의 번들을 만들고 읽기 전용 컨테이너에서 UID 1000으로 제공했다.
 
 ### 호환성과 동작
@@ -13,15 +13,17 @@ React Web용 `Form<T>`, 타입 `FormProps<T>`와 `FormFields<T>`를 처음 제�
 
 [공개 계약](README.md#공개-계약)에 따라 마운트 초기값으로 시작하고 제출 시 검증한다. 제출 중 추가 제출과 초기화를 차단한다. 오류 메시지와 첫 오류 포커스를 제공하며 예외는 고정 문구로 알린다. 성공과 실패 모두 입력을 유지한다. 서버 요청 및 취소는 호스트가 맡는다. React Native와 Expo는 지원하지 않는다.
 
+최초 배포 전 검토에서 예약 경로의 검증 우회를 차단했다. 최상위 `root` 또는 어느 위치든 `_f`, `constructor`, `prototype`, `__proto__`를 사용하는 데이터는 호스트에서 키를 변경한다. `describe(name, helpId?)`로 기존 도움말을 유지할 수 있다. 이 폼의 검증 실패 시에만 해당 오류 입력으로 포커스를 옮긴다. CSS 타입 선언은 `form.css`에만 적용하므로 복사본을 갱신할 때 기존 `assets.d.ts`가 남지 않도록 src 전체를 교체한다.
+
 ### 복원과 롤백
 
 기준 커밋을 가진 저장소 루트에서 POSIX 셸과 위 빌드 환경으로 실행한다. npm 패키지에는 README도 들어가므로 기준 커밋에서 복원한다.
 
 ```sh
 set -e
-revision=15507e8d6a22f79f95be3dbdc46e8999d6316acc
+revision=bb06141d488f10f3d5bcf525b1b507c6d8c397a4
 component=components/frontend/form_system
-test "$(git rev-parse "$revision:$component/src")" = cb31319643234f17341383e8a06a0b7568c745ff
+test "$(git rev-parse "$revision:$component/src")" = f36f3777c540dc86b4d9f4b929bd01df9028174d
 restore=$(mktemp -d)
 mkdir "$restore/source"
 git archive "$revision:$component" | tar -xf - -C "$restore/source"
@@ -29,7 +31,7 @@ git archive "$revision:$component" | tar -xf - -C "$restore/source"
   cd "$restore/source"
   npm pack --ignore-scripts --offline --pack-destination ..
   cd ..
-  printf '%s  %s\n' 105c6586546937164379d936fbb62523feddc4822afd1b6a281c1e2515900bab \
+  printf '%s  %s\n' 15a2367308076b6825c00e4ffc027fe180d1062857590866d6628537ef1df9eb \
     shared-components-form-system-0.1.0.tgz | sha256sum -c -
 )
 ```
