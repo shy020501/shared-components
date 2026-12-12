@@ -1,0 +1,64 @@
+schema_version: 1
+id: app_layout
+name: Application Layout
+version: "0.1.0"
+category: frontend
+summary: 헤더·사이드바·본문을 배치하고 화면 폭에 맞춰 호스트가 제어하는 탐색 메뉴를 제공한다.
+tags: [layout, navigation, responsive, accessibility]
+languages: [TypeScript]
+frameworks: [React]
+features:
+  - 넓은 화면은 두 열로 배치하고 48rem 미만에서는 메뉴를 접는다.
+  - 키보드 토글과 Escape 닫기, 현재 페이지 표시와 호스트 콜백을 제공한다.
+  - 화면 폭이 바뀌어 포커스가 있는 패널이나 토글이 숨겨지면 새로 표시되는 쪽으로 포커스를 옮긴다.
+  - 슬롯과 className, CSS 변수로 콘텐츠와 테마를 변경한다.
+runtime:
+  node: ">=24"
+requirements:
+  - HTTP(S) 브라우저 DOM과 URL.parse, matchMedia, CSS Grid 및 :has() 지원이 필요하다.
+  - 호스트가 React와 React DOM 한 쌍을 제공하고 TSX와 CSS를 번들링한다.
+  - 정적 배포는 non-root 읽기 권한만 필요하며 추가 OS·CPU 제약, 서비스, 영속 저장소는 없다.
+dependencies:
+  external:
+    - {ecosystem: npm, name: react, version: "^19.0.0"}
+    - {ecosystem: npm, name: react-dom, version: "^19.0.0"}
+  components: []
+public_api:
+  - name: AppLayout
+    signature: "AppLayout(props: AppLayoutProps): React.JSX.Element"
+    description: 슬롯과 탐색을 렌더한다. 잘못된 탐색 필드는 TypeError를 일으키며 메뉴 상태는 패널이 마운트된 동안 유지한다.
+  - name: AppLayoutProps
+    signature: >-
+      type AppLayoutProps = { header?: ReactNode; sidebar?: ReactNode;
+      navigation?: readonly { id: string; label: string; href: string }[];
+      activeId?: string; onNavigate?: (id: string, href: string) => void;
+      children?: ReactNode; className?: string }
+    description: 탐색 기본값은 빈 배열이다. 활성 ID와 경로 처리는 호스트가 제어하며 콜백을 생략하면 브라우저가 이동한다.
+integration:
+  default: source_copy
+  source_copy:
+    include: [src]
+    install: |
+      호스트에 src 전체를 복사하고 @shared-components/app-layout을 복사본의 index.ts에 연결한다.
+      npm install react@^19.0.0 react-dom@^19.0.0
+  package:
+    name: "@shared-components/app-layout"
+    manifest: package.json
+    install: |
+      npm pack --ignore-scripts
+      호스트에서 npm install --ignore-scripts --strict-peer-deps ./shared-components-app-layout-0.1.0.tgz
+usage: |
+  import { AppLayout } from "@shared-components/app-layout";
+  const page = <AppLayout header="일정" navigation={[{id: "today", label: "오늘", href: "#today"}]} activeId="today">오늘 할 일</AppLayout>;
+verification: |
+  python ../../../scripts/validate_registry.py --component app_layout
+  python ../../../scripts/verify_components.py --component app_layout
+  python ../../../scripts/verify_portability.py --component app_layout
+paths:
+  readme: README.md
+  source: src
+  example: examples/basic.tsx
+  tests: tests
+limitations:
+  - React Web 전용이며 서버 렌더링과 React Native를 지원하지 않는다.
+  - 라우터, 접근 권한과 이동 대상 허용 목록은 호스트가 관리한다.
