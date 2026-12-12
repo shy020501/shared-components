@@ -423,7 +423,7 @@ class HttpClient:
         _validate(json, content, max_response_bytes)
         with self._open(method, url, headers, params, json, content) as (response, attempt, _):
             with closing(_chunks(response, attempt, max_response_bytes)) as body:
-                yield StreamResponse(response.status_code, response.headers, body)
+                yield StreamResponse(response.status_code, response.headers.copy(), body)
 
 
 async def _finish(
@@ -431,8 +431,13 @@ async def _finish(
     *,
     trace: _Trace | None = None,
 ) -> _T:
-    """Forward only the first cancellation to active I/O, never to cleanup."""
     task = asyncio.ensure_future(operation)
+    await _wait_for_completion(task, trace)
+    return _result(task)
+
+
+async def _wait_for_completion(task: asyncio.Future, trace: _Trace | None = None) -> None:
+    """Wait through repeated owner cancellations without raising the task's result."""
     try:
         # Wait without forwarding cancellation or injecting the transport's
         # exception into a suspended async generator via the event loop.
@@ -446,7 +451,6 @@ async def _finish(
         if not task.cancelled():
             task.exception()  # Consume cleanup failures without masking cancellation.
         raise
-    return _result(task)
 
 
 class _Delivery:
@@ -486,8 +490,11 @@ class _Delivery:
             # caller handled the timeout inside the block.
             if trace.request_cancel():
                 task.cancel()
-            with suppress(Exception, asyncio.CancelledError):
-                await _finish(task)
+            # Only the exchange's cancellation is expected. Cancellation of
+            # the context owner during shutdown must still propagate.
+            await _wait_for_completion(task)
+            if not task.cancelled():
+                _result(task)
         elif not task.done():
             await _finish(task)
 
@@ -721,7 +728,7 @@ class AsyncHttpClient:
             response = await delivery.receive(task)
             assert isinstance(response, httpx.Response)
             async with aclosing(delivery.chunks(task)) as body:
-                yield StreamResponse(response.status_code, response.headers, body)
+                yield StreamResponse(response.status_code, response.headers.copy(), body)
         except BaseException:
             with suppress(Exception, asyncio.CancelledError):
                 await delivery.stop(task, trace)

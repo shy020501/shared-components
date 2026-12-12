@@ -91,7 +91,7 @@ async def exchange_async(url: str, parts: AsyncIterable[bytes]) -> str:
 - `request`와 `stream` 모두 `content=None`이면 기존 요청 규칙을 따른다. 지정하면 동기는 `Iterable[bytes]`, 비동기는 `AsyncIterable[bytes]`를 받는다. 단일 바이트열은 동기라면 `[data]`로 감싼다. 청크 크기는 송신자가 정한다. 길이가 미상이면 HTTPX가 chunked 전송을 준비하므로 길이 헤더를 직접 지정하지 않는다. `json`과 `content`가 둘 다 None 이외의 값이면 전송 전에 `ValueError`가 난다.
 - 입력 검사를 통과한 뒤 클라이언트가 얻은 요청 반복자는 클라이언트가 소유한다. 전송 성공·실패·취소 시 반복자의 `close()` 또는 `await aclose()`가 있으면 호출한다. 비동기 클라이언트는 요청마다 하나의 asyncio 작업에서 전송, 본문 읽기와 종료를 처리한다. 반복자의 `aclose()`가 코루틴이나 다른 awaitable을 반환하면 완료까지 기다린다. 반복자 외부에서 연 자원은 호스트가 정리한다. 생성기에서 파일을 열 때는 생성기 안에서 컨텍스트로 관리한다. `content`를 주면 빈 스트림도 재시도하지 않는다. 요청 본문의 복사본은 보관하지 않는다.
 - `stream`은 `request`와 같은 인자를 받는다. 동기 `with`에서는 `StreamResponse[Iterator[bytes]]`, 비동기 `async with`에서는 `StreamResponse[AsyncIterator[bytes]]`를 얻는다. `status_code: int`, `headers: httpx.Headers`, `body`가 있다. `body`는 해당 블록 안에서 한 번만 순서대로 읽는다. 청크 경계는 송신 청크와 다를 수 있다. 끝까지 읽거나 블록을 벗어나면 응답을 닫는다. 일찍 중단하면 남은 본문을 버리고 연결을 새로 열 수 있다. 소비자 예외는 그대로 전파한다.
-- `StreamResponse.headers`는 서버의 원본 헤더이고 `body`는 디코딩된 바이트다. 예를 들어 gzip 응답의 `Content-Length`는 압축된 길이를 나타낸다. 본문을 중계할 때는 `Content-Encoding`, `Content-Length`를 그대로 보내지 말고 실제로 보내는 본문에 맞춘다.
+- `StreamResponse.headers`는 서버가 보낸 헤더의 독립 사본이고 `body`는 디코딩된 바이트다. 사본을 편집해도 본문 디코딩과 크기 한도는 바뀌지 않는다. 예를 들어 gzip 응답의 `Content-Length`는 압축된 길이를 나타낸다. 본문을 중계할 때는 `Content-Encoding`, `Content-Length`를 그대로 보내지 말고 실제로 보내는 본문에 맞춘다.
 - `max_response_bytes=None`은 무제한이다. 0 이상의 정수만 허용한다. bool, 음수, 실수 등은 전송 전에 `ValueError`가 난다. 0은 빈 본문만, N은 N바이트까지 허용한다. 2xx 응답에서 실제로 읽은 디코딩 후 바이트 수를 누적한다. `Content-Length` 유무와 값으로 초과를 판정하지 않는다. 넘친 청크를 전달하기 전에 `too_large`로 중단한다. 조기 종료하면 읽지 않은 부분의 크기나 무결성은 확인하지 않는다. 이미 처리한 청크의 부작용은 호스트가 관리한다.
 - `stream` 또는 한도를 지정한 `request`는 기본 전송에서 무압축, 단일 gzip, zlib 형식 deflate를 처리한다. 압축 해제는 한 번에 최대 64 KiB씩 진행한다. 지원하지 않는 인코딩, 연결된 여러 gzip 멤버, 잘린 압축 본문은 `transport` 오류다. 한도 없는 `request`는 기존 HTTPX 디코딩을 유지한다. 주입한 전송이 미리 읽은 본문은 반환된 바이트에 한도를 적용한다. 그 전송의 메모리 사용은 주입자가 관리한다.
 - 한도는 본문 크기에 적용한다. 헤더, 전송 버퍼, 호출자가 보관하는 데이터와 압축 해제 비용은 별도다. `request`는 성공 본문 전체를 메모리에 둔다. 한도를 지정하면 디코딩한 본문과 원래 헤더로 `httpx.Response`를 다시 구성하므로 `num_bytes_downloaded`는 전송량 측정에 쓸 수 없다. 스트림은 현재 청크만 처리하고, 재시도 대기나 소비자 처리 시간 등을 포함한 전체 기한은 호스트가 정한다.
@@ -109,7 +109,7 @@ async def exchange_async(url: str, parts: AsyncIterable[bytes]) -> str:
 
 `with` 또는 `async with`로 관리하거나 직접 `close() -> None`, `await aclose()`를 호출한다. 반복 종료는 무해하다. 종료 후 재진입·요청과 풀 종료 실패는 `RuntimeError`다. 읽기와 종료가 모두 실패하면 최초 읽기 오류를 유지한다. HTTP 실패 응답을 닫지 못하면 해당 상태로 멈춘다. 풀 종료 실패는 이미 전파 중인 오류나 취소를 덮지 않는다.
 
-비동기 요청과 재시도 대기는 이벤트 루프를 양보하고 `asyncio.CancelledError`를 전파한다. 연결, 응답 헤더 대기와 본문 읽기는 취소할 수 있다. 진행 중인 통신에는 취소를 한 번만 전달한다. 헤더 수신 전이라도 HTTPcore가 연결 정리를 시작했다면 완료를 기다린다. 응답이나 풀을 닫는 도중 취소가 반복돼도 호출자는 정리 후 첫 취소를 받는다. 사용자 정의 전송은 종료가 끝나도록 구현해야 한다.
+비동기 요청과 재시도 대기는 이벤트 루프를 양보하고 `asyncio.CancelledError`를 전파한다. 연결, 응답 헤더 대기와 본문 읽기는 취소할 수 있다. 진행 중인 통신에는 취소를 한 번만 전달한다. 헤더 수신 전이라도 HTTPcore가 연결 정리를 시작했다면 완료를 기다린다. 응답이나 풀을 닫는 도중 취소가 반복돼도 호출자는 정리 후 첫 취소를 받는다. 블록 안에서 읽기 타임아웃이나 별도 읽기 작업의 취소를 처리했더라도, 블록을 닫는 중 새로 받은 호출자 취소는 정리 후 전파한다. 사용자 정의 전송은 종료가 끝나도록 구현해야 한다.
 
 서비스에서는 같은 루프의 lifespan 안에서 재사용하고 진행 중인 요청을 마친 뒤 닫는다. 중첩 진입이나 종료와 요청의 경합은 지원하지 않는다.
 

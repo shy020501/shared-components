@@ -53,6 +53,14 @@ def server(caplog):
                     if not size:
                         break
                     received.set()
+            if self.path == "/gzip-fixed":
+                wire = gzip.compress(marker.encode() * 32)
+                self.send_response(200)
+                self.send_header("Content-Encoding", "gzip")
+                self.send_header("Content-Length", str(len(wire)))
+                self.end_headers()
+                self.wfile.write(wire)
+                return
             if self.path == "/gzip":
                 wire = gzip.compress(marker.encode())
                 self.send_response(200)
@@ -232,6 +240,25 @@ def test_large_timeout(server):
     asyncio.run(run())
 
 
+def observed_transport(closing, release, finished):
+    class ObservedTransport(httpx.AsyncHTTPTransport):
+        async def handle_async_request(self, request):
+            original = request.extensions["trace"]
+
+            async def observe(event, info):
+                await original(event, info)
+                if event.endswith(".response_closed.started"):
+                    closing.set()
+                    await release.wait()
+                if event.endswith(".response_closed.complete"):
+                    finished.set()
+
+            request.extensions["trace"] = observe
+            return await super().handle_async_request(request)
+
+    return ObservedTransport(limits=httpx.Limits(max_connections=1))
+
+
 @pytest.mark.parametrize("path", ["/", "/fail", "/truncated", "/wait", "/wait-body"])
 def test_cancel_during_response_close_releases_only_slot(server, path):
     url, marker, clients, _, disconnected = server
@@ -241,22 +268,7 @@ def test_cancel_during_response_close_releases_only_slot(server, path):
         release = asyncio.Event()
         finished = asyncio.Event()
 
-        class ObservedTransport(httpx.AsyncHTTPTransport):
-            async def handle_async_request(self, request):
-                original = request.extensions["trace"]
-
-                async def observe(event, info):
-                    await original(event, info)
-                    if event.endswith(".response_closed.started"):
-                        closing.set()
-                        await release.wait()
-                    if event.endswith(".response_closed.complete"):
-                        finished.set()
-
-                request.extensions["trace"] = observe
-                return await super().handle_async_request(request)
-
-        transport = ObservedTransport(limits=httpx.Limits(max_connections=1))
+        transport = observed_transport(closing, release, finished)
         async with AsyncHttpClient(timeout=0.3, transport=transport) as client:
             task = asyncio.create_task(client.request("GET", url + path))
             await asyncio.wait_for(closing.wait(), 2)
@@ -586,6 +598,89 @@ def test_interrupt_after_upload_chunk_releases_context_and_slot(server, mode):
                 await asyncio.sleep(0)
                 task.cancel("second")
             await asyncio.wait_for(task, 2)
+            assert await asyncio.to_thread(disconnected.wait, 2)
+            assert (await client.request("GET", url)).text == marker
+            assert len(clients) == 2
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+@pytest.mark.parametrize("delta", [-1, 0, 1])
+def test_edited_stream_headers_do_not_change_decoding(server, asynchronous, delta):
+    url, marker, clients, *_ = server
+    expected = marker.encode() * 32
+    limit = len(expected) + delta
+    seen = bytearray()
+
+    def prepare_relay(headers):
+        assert headers.pop("Content-Encoding") == "gzip"
+        assert int(headers.pop("Content-Length")) < limit
+
+    async def run():
+        async with AsyncHttpClient(timeout=2) as client:
+            async with client.stream("GET", url + "/gzip-fixed", max_response_bytes=limit) as r:
+                prepare_relay(r.headers)
+                async for part in r.body:
+                    seen.extend(part)
+
+    try:
+        if asynchronous:
+            asyncio.run(run())
+        else:
+            with HttpClient(timeout=2) as client:
+                with client.stream("GET", url + "/gzip-fixed", max_response_bytes=limit) as r:
+                    prepare_relay(r.headers)
+                    for part in r.body:
+                        seen.extend(part)
+    except HttpClientError as exc:
+        assert delta < 0 and len(seen) <= limit and expected.startswith(seen)
+        assert_clean(exc, marker, ("too_large", 200, 1))
+    else:
+        assert delta >= 0 and seen == expected
+    assert len(clients) == 1
+
+
+@pytest.mark.parametrize("mode", ["timeout", "cancel"])
+@pytest.mark.parametrize("repeated", [False, True])
+def test_owner_cancel_after_handled_read_interruption(server, mode, repeated):
+    url, marker, clients, _, disconnected = server
+
+    async def run():
+        closing = asyncio.Event()
+        release = asyncio.Event()
+        finished = asyncio.Event()
+
+        async def owner():
+            with pytest.raises(asyncio.CancelledError, match="outer-first"):
+                async with client.stream("GET", url + "/wait-body") as response:
+                    assert await anext(response.body) == b"a"
+                    if mode == "timeout":
+                        with pytest.raises(asyncio.TimeoutError):
+                            await asyncio.wait_for(anext(response.body), 0.05)
+                    else:
+                        read = asyncio.create_task(anext(response.body))
+                        await asyncio.sleep(0)
+                        read.cancel("read-only")
+                        with pytest.raises(asyncio.CancelledError):
+                            await read
+                pytest.fail("owner continued after cancellation")
+            assert finished.is_set()
+
+        transport = observed_transport(closing, release, finished)
+        async with AsyncHttpClient(timeout=3, transport=transport) as client:
+            task = asyncio.create_task(owner())
+            try:
+                await asyncio.wait_for(closing.wait(), 2)
+                task.cancel("outer-first")
+                await asyncio.sleep(0)
+                if repeated:
+                    task.cancel("outer-second")
+                    await asyncio.sleep(0)
+                assert not task.done()
+            finally:
+                release.set()
+                await asyncio.wait_for(task, 2)
             assert await asyncio.to_thread(disconnected.wait, 2)
             assert (await client.request("GET", url)).text == marker
             assert len(clients) == 2
