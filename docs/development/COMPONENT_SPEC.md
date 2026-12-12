@@ -1,6 +1,6 @@
 # Component Specification v1
 
-기계 판독 규칙은 [catalog.schema.json](../schemas/catalog.schema.json)의 `$defs.registry`와 `$defs.component`에 있다. 이 문서는 각 필드의 의미와 스키마만으로 표현할 수 없는 규칙을 정의한다. [템플릿](../templates/component/component.yaml)과 [등록된 예](../components/core/configuration/component.yaml)를 함께 볼 수 있다.
+기계 판독 규칙은 [catalog.schema.json](../../schemas/catalog.schema.json)의 `$defs.registry`와 `$defs.component`에 있다. 이 문서는 각 필드의 의미와 스키마만으로 표현할 수 없는 규칙을 정의한다. [템플릿](../../templates/component/component.yaml)과 [등록된 예](../../components/core/configuration/component.yaml)를 함께 볼 수 있다.
 
 ## 식별과 버전
 
@@ -26,7 +26,7 @@
 | --- | --- |
 | `features` | 제공 기능 목록 |
 | `runtime` | 실행 환경 이름과 버전 제약의 매핑. 예를 들어 `python: ">=3.10"` |
-| `requirements` | 호스트가 제공할 리소스, 설정, 환경 조건 목록 |
+| `requirements` | 호스트가 제공할 리소스, 설정, 시스템 패키지·드라이버, 대상 OS·CPU 제약, 외부 서비스, 읽기·쓰기 권한 목록. 추가 요구가 없으면 그 사실을 명시 |
 | `dependencies.external` | 직접 사용하는 외부 패키지 목록. 각 항목은 `ecosystem`, `name`, `version`과 선택적인 `marker`를 가진다 |
 | `dependencies.components` | 필요한 다른 Component의 `id`와 정확한 `version` 목록 |
 | `public_api` | 고유한 `name`, 호출 또는 타입 형태인 `signature`, 동작 설명인 `description`의 목록 |
@@ -43,12 +43,25 @@ Component 의존성은 이미 등록된 ID를 가리켜야 한다. 반복, 자�
 
 Python 배포 이름은 대소문자와 하이픈·밑줄·마침표를 정규화한 뒤 고유해야 한다. 로컬 배포를 PyPI 외부 의존성으로 다시 쓰면 그래프에서 빠지므로 거부한다. 두 Python 패키지 사이의 필수 의존은 `dependencies.components`에 기록하고, 소비하는 쪽의 `pyproject.toml`에도 `배포이름==정확한버전`으로 일치시킨다.
 
+### 버전과 배포 이력
+
+1. Registry에는 ID마다 현재 제공 버전 한 건만 둔다. 배포 가능한 커밋을 만든 뒤 Component의 `RELEASES.md`에 ID, 버전, 날짜, 전체 Git 커밋 또는 불변 태그와 원본 경로를 기록한다. 태그는 가리키는 커밋도 확인한다. 자기 자신을 가리키는 커밋 해시는 작성할 수 없으므로 이력은 기준 커밋 뒤에 기록할 수 있다.
+2. 공개 API·기본값·오류·의존성·지원 런타임의 변경, 호환성, 마이그레이션 및 롤백 방법을 남긴다. 같은 배포 버전의 기존 산출물을 덮어쓰지 않는다. 문서만 바꾼 로컬 재빌드도 원래의 배포 해시와 구분한다.
+3. 패키지의 파일명, 빌드 도구·런타임, 대상 플랫폼, 잠금 파일과 보관 위치를 적는다. 전달·장기 보관할 파일은 SHA-256과 함께 보존하고 복원 시 대조한다. 로컬 기준본은 Git 이력에서 재빌드할 수 있으나 바이너리 동일성은 체크섬으로만 판단한다.
+4. 소스 복사는 대상 경로 목록, 출처, 버전과 커밋, 원본 파일 해시 또는 Git tree ID를 남긴다. 소비자가 적용한 변경은 별도 패치나 소비자 커밋으로 관리한다. [참조 이력](../../components/core/configuration/RELEASES.md)과 [소비자 복원 절차](../usage/INTEGRATION_GUIDE.md)를 참고한다.
+
 ### 통합 규칙
 
 - `default` 값은 `package` 또는 `source_copy`다. 지원하는 방식의 블록만 두되 기본 방식의 블록은 반드시 포함한다.
 - `package`에는 배포 이름 `name`, 패키지 명세 경로 `manifest`, 설치 방법 `install`을 적는다. 공개 import 이름은 배포 이름과 다를 수 있다.
 - `source_copy`에는 파일·디렉터리 목록 `include`와 복사 대상, 외부 의존성 설치법을 담은 `install`을 적는다. 로컬 import는 함께 복사되도록 한다. 원본의 테스트용 경로나 생성된 캐시를 배포하지 않는다.
 - 명세 내부 경로는 Component 루트 기준 POSIX 상대 경로다. 빈 구간, `.`, `..`, 역슬래시, 절대 경로, 심볼릭 링크를 허용하지 않는다. 문서, 패키지 명세, 예제 파일과 소스·테스트·복사 대상은 실체가 있어야 한다. 빈 디렉터리와 자리표시자만으로는 등록할 수 없다.
+
+### 실행 환경과 반입 경계
+
+- 실행 시 필요한 코드, 설정 예제와 정적 자산을 구분한다. 패키지와 소스 복사 목록에는 런타임에 필요한 파일만 포함한다. 저장소의 `AGENTS.md`, 개발 문서, 테스트 도구 설정, 개발 의존성 파일, 캐시와 비밀은 배포하지 않는다.
+- 설정·환경변수 이름, 기본값, 필수 외부 리소스, non-root 권한과 영속 데이터 위치를 설명한다. 경로와 주소는 호스트가 주입한다. 이미지 빌드와 실행은 [컨테이너 경계](ARCHITECTURE.md#컨테이너와-호스트-경계)를 따른다.
+- Python은 `src` 아래 import 가능한 모듈과 `examples/` 아래 실행 가능한 Python 파일을 제공한다. TypeScript 항목은 Node·브라우저 요구사항과 호스트가 제공할 React·React DOM 범위, 스타일·자산, DOM 의존을 기록한다.
 
 ## 검증 범위
 
@@ -59,4 +72,6 @@ Python 배포 이름은 대소문자와 하이픈·밑줄·마침표를 정규�
 3. 중복, 참조 대상, 버전, 순환과 공개 API 이름을 검사한다.
 4. Python `pyproject.toml` 패키지는 정적 프로젝트 이름·버전, `requires-python`, PyPI 런타임 의존성까지 대조한다. Python 제약은 PEP 440, 조건은 PEP 508 표기를 따른다. 다른 생태계의 제약 해석과 설치 가능성은 해당 스택의 빌드와 소비자 테스트로 확인한다.
 
-기능의 정확성, README의 의미, 외부 패키지의 실제 존재, 라이선스와 배포 환경은 스키마로 보장할 수 없다. [기여 규칙](../AGENTS.md)의 개별·격리 검증이 필요하다.
+개별 개발 중에는 `python scripts/validate_registry.py --component <id>`로 담당 항목과 필수 의존성을 검사한다. 아직 미등록인 담당 ID 한 개를 허용하고 인계용 인덱스 행을 출력한다. 필수 의존 항목은 이미 등록되어야 한다. 통합 시 ID 중복과 전체 참조를 검증하는 기본 명령을 다시 실행한다.
+
+기능의 정확성, README의 의미, 외부 패키지의 실제 존재, 라이선스와 배포 환경은 스키마로 보장할 수 없다. [기여 규칙](../../AGENTS.md)의 개별·격리 검증이 필요하다.

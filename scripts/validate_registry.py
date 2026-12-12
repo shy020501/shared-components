@@ -220,6 +220,11 @@ def check_component(base: Path, component: dict, catalog: dict, errors: list[str
     if manifest and not check_path(base, manifest, "file", errors):
         return
     try:
+        if component["languages"] == ["Python"]:
+            runtime = component["runtime"].get("python")
+            if not runtime:
+                raise ValueError("missing runtime.python")
+            SpecifierSet(runtime)
         expected = python_requirements(component, catalog)
         if manifest == "pyproject.toml":
             check_python_package(base / manifest, component, expected)
@@ -227,11 +232,19 @@ def check_component(base: Path, component: dict, catalog: dict, errors: list[str
         errors.append(f"{base}: Python package or dependencies: {exc}")
 
 
-def validate_repository(root: Path) -> list[str]:
+def registry_entry(component: dict) -> dict:
+    entry = {key: component[key] for key in INDEX_FIELDS}
+    entry["path"] = f"components/{component['category']}/{component['id']}"
+    return entry
+
+
+def load_catalog(root: Path, selected: str | None = None) -> tuple[dict, list[str]]:
+    """Check the full index, or a single working component and its registered dependencies."""
+
     errors: list[str] = []
     registry = read_document(root / "registry.yaml", "registry", errors)
     if registry is None:
-        return errors
+        return {}, errors
 
     index = {}
     paths = set()
@@ -246,9 +259,18 @@ def validate_repository(root: Path) -> list[str]:
         paths.add(path)
         index[name] = entry
 
-    # Discover independently, so unregistered components cannot be overlooked.
+    # Discover independently of the index. A worktree may contain one new unlisted target.
+    directories = list(component_dirs(root, errors))
+    pending = [base for base in directories if selected is None or base.name == selected]
+    if selected is not None and not pending:
+        errors.append(f"unknown component: {selected}")
     catalog, locations = {}, {}
-    for base in component_dirs(root, errors):
+    visited = set()
+    while pending:
+        base = pending.pop()
+        if base in visited:
+            continue
+        visited.add(base)
         component = read_document(base / "component.yaml", "component", errors)
         if component is None:
             continue
@@ -258,33 +280,54 @@ def validate_repository(root: Path) -> list[str]:
         if name != base.name or component["category"] != base.parent.name:
             errors.append(f"{base}: directory does not match category/id")
         catalog[name], locations[name] = component, base
+        if selected is not None:
+            deps = {d["id"] for d in component["dependencies"]["components"]}
+            pending.extend(d for d in directories if d.name in deps)
         if name not in index:
-            errors.append(f"{base}: {name} missing from registry.yaml")
+            if name != selected:
+                errors.append(f"{base}: {name} missing from registry.yaml")
             continue
         for field in INDEX_FIELDS:
             if component[field] != index[name][field]:
                 errors.append(f"{base}/component.yaml: {field} differs from registry.yaml")
 
-    for name in sorted(index.keys() - catalog.keys()):
-        errors.append(f"registry.yaml: missing or invalid {index[name]['path']}/component.yaml")
+    if selected is None:
+        for name in sorted(index.keys() - catalog.keys()):
+            errors.append(f"registry.yaml: missing or invalid {index[name]['path']}/component.yaml")
+        if not index:
+            errors.append("registry.yaml: empty catalog")
     check_dependencies(catalog, errors)
     for name, component in catalog.items():
         check_component(locations[name], component, catalog, errors)
-    return errors
+    return catalog, errors
+
+
+def validate_repository(root: Path) -> list[str]:
+    return load_catalog(root)[1]
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", nargs="?", type=Path, default=ROOT)
-    root = parser.parse_args().root.resolve()
+    parser.add_argument("--component", help="check one ID, including an unlisted candidate")
+    args = parser.parse_args()
     try:
-        errors = validate_repository(root)
+        catalog, errors = load_catalog(args.root.resolve(), args.component)
     except OSError as exc:
         errors = [str(exc)]
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return 1
-    print("Registry and component metadata are valid.")
+    if args.component:
+        print("Selected component is valid. Proposed index entry:")
+        print(
+            yaml.safe_dump(
+                [registry_entry(catalog[args.component])], sort_keys=False, allow_unicode=True
+            ),
+            end="",
+        )
+    else:
+        print("Registry and component metadata are valid.")
     return 0
 
 

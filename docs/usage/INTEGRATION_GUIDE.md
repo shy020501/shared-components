@@ -1,0 +1,101 @@
+# 외부 프로젝트에서 사용하기
+
+## 1. 필요한 항목 선별
+
+1. [Registry](../../registry.yaml)의 `summary`, `tags`, `languages`, `frameworks`를 확인한다. 예를 들어 `settings`와 `Python`을 찾으면 `configuration`이 후보가 된다.
+2. 선택한 `path`에서 [component.yaml](../../components/core/configuration/component.yaml)을 읽는다. 런타임, 시스템 요구사항, 두 종류의 의존성, 기본 통합 방식, 공개 API와 제약을 확인한다.
+3. [Component README](../../components/core/configuration/README.md)에서 적합한 상황과 오류 처리, 커스터마이징 방법을 확인한다.
+4. [최소 예제](../../components/core/configuration/examples/basic.py)와 [독립 소비자](../../examples/configuration_consumer/main.py)를 실행해 검증한다. 필수 Component가 있으면 같은 방식으로 정확한 버전을 먼저 준비한다.
+
+아래 각 절은 Linux의 POSIX 셸과 Python 3.10 이상에서 저장소 루트를 기준으로 독립 실행한다. 원본과 분리된 새 환경을 만들기 위해 가상환경을 활성화하지 않은 셸에서 시작한다. 예제 소비자는 보고서 스키마를 직접 정의한다. 호스트의 실제 배포에는 사용한 모듈과 런타임 의존성만 필요하다.
+
+## 2A. wheel 설치 · 기본 방식
+
+```sh
+consumer=$(mktemp -d)
+cp examples/configuration_consumer/main.py examples/configuration_consumer/report.toml "$consumer/"
+python3 -m pip wheel --only-binary=:all: --wheel-dir "$consumer/wheels" ./components/core/configuration
+(
+  cd "$consumer" || exit 1
+  sha256sum wheels/*.whl > SHA256SUMS
+  sha256sum -c SHA256SUMS
+  python3 -m venv .venv
+  .venv/bin/python -m pip install --no-index --find-links wheels shared-components-configuration==0.1.0
+  .venv/bin/python -m pip check
+  .venv/bin/python -m pip freeze > runtime.lock
+  REPORT_PAGE__ROWS=17 .venv/bin/python main.py
+)
+```
+
+대상 OS, 아키텍처와 Python 버전에 맞춰 wheel을 준비한다. 설치 파일과 신뢰할 수 있는 출처에서 확보한 체크섬을 함께 보존한다. 위 명령은 현재 작업 트리의 빌드 결과를 기록한다. 최초 배포본 자체가 필요하면 4절을 사용한다.
+
+## 2B. 소스 복사
+
+```sh
+consumer=$(mktemp -d)
+cp examples/configuration_consumer/main.py examples/configuration_consumer/report.toml "$consumer/"
+cp examples/configuration_consumer/requirements-source.txt "$consumer/"
+mkdir "$consumer/shared_configuration"
+cp components/core/configuration/src/shared_configuration/__init__.py \
+   components/core/configuration/src/shared_configuration/py.typed "$consumer/shared_configuration/"
+(
+  cd "$consumer" || exit 1
+  printf '%s\n' 'id=configuration' 'version=0.1.0' 'source=shy020501/shared-components' \
+    'commit=7bcf79257df8967c5cea0822a8b766f08058bb6f' \
+    'path=components/core/configuration/src/shared_configuration' \
+    'local_changes=none' > component-versions.txt
+  sha256sum shared_configuration/* > source.sha256
+  python3 -m venv .venv
+  .venv/bin/python -m pip install -r requirements-source.txt
+  .venv/bin/python -m pip check
+  .venv/bin/python -m pip freeze > runtime.lock
+  REPORT_PAGE__ROWS=17 .venv/bin/python main.py
+)
+```
+
+위 예시는 최초 0.1.0과 동일한 두 소스 파일을 전제로 한다. 다른 버전은 `integration.source_copy.include`를 기준으로 복사 대상을 정하고 실제 출처와 커밋으로 바꾼다. 커스터마이징할 때 원본 해시와 변경 사유, 로컬 패치 또는 소비자 커밋 ID도 남긴다. 설치본과 복사본은 각각 다른 환경에서 사용한다.
+
+## 3. 결과 및 Docker 확인
+
+두 방식 모두 출력은 `Preview | rows=17 | header=True`다. 각 소비자 디렉터리에서 `.venv/bin/python main.py`만 실행하면 행 수는 5다. `REPORT_PAGE__ROWS=101`로 실행하면 표준 오류에 `invalid_settings (page)`를 쓰고 코드 2로 종료한다.
+
+[소비자 Dockerfile](../../examples/configuration_consumer/Dockerfile)은 Python 3.13 이미지의 빌드 단계에서 wheel과 [호스트 제약 파일](../../examples/configuration_consumer/requirements-docker.txt)을 사용해 가상환경을 만든다. 최종 이미지에는 그 환경과 소비자의 `main.py`, 비밀이 없는 `report.toml`만 추가한다. Docker Engine을 사용할 수 있는 셸에서 다음과 같이 [검증 프로그램](../../examples/configuration_consumer/verify_docker.py)을 실행한다.
+
+```sh
+tools=$(mktemp -d)
+python3 -m venv "$tools/venv"
+"$tools/venv/bin/python" -m pip install 'build>=1.2,<2' 'hatchling>=1.26,<2'
+"$tools/venv/bin/python" examples/configuration_consumer/verify_docker.py
+```
+
+빌드에는 기본 이미지와 패키지 공급원이 필요하다. 실행 검증은 저장소 마운트 없이 UID/GID 10001, 읽기 전용 루트, 네트워크 차단 상태에서 수행한다. 검증용 컨테이너와 이미지는 스크립트가 정리한다.
+
+실제 배포에서는 호스트가 이미지, 환경변수, 설정 경로, 서비스 주소와 볼륨 권한을 관리한다. 비밀은 실행 시 필요한 범위로 주입하고 빌드 사본, 빌드 인자, 이미지의 환경변수 기본값과 로그에서 제외한다. 빌드 중 필요한 인증 정보는 [Docker 빌드 시크릿](https://docs.docker.com/build/building/secrets/)으로 전달한다.
+
+## 4. 과거 버전 재현
+
+Registry는 ID별 현재 버전 하나만 가리킨다. 기존 프로젝트에서 사용한 ID·버전과 커밋, 패키지 파일명·체크섬 또는 소스 복사 이력을 먼저 찾는다. 없다면 해당 Component의 [버전 이력](../../components/core/configuration/RELEASES.md)과 대조한다. 태그를 사용할 때도 최종 커밋 해시를 확인한다.
+
+보관한 wheel이 있으면 체크섬을 신뢰 가능한 기록과 비교한 뒤 2A의 오프라인 설치를 사용한다. 직접 재빌드할 때는 해당 커밋이 있는 Git 저장소에서 아래 절차를 따른다. 원래 작업 트리를 전환하지 않는다. 기준 wheel의 환경은 CPython 3.10.12, Linux x86-64다.
+
+```sh
+revision=7bcf79257df8967c5cea0822a8b766f08058bb6f
+restore=$(mktemp -d)
+mkdir "$restore/source"
+git archive "$revision:components/core/configuration" | tar -xf - -C "$restore/source"
+git show "$revision:requirements-dev.txt" > "$restore/build-constraints.txt"
+python3 -m venv "$restore/builder"
+"$restore/builder/bin/python" -m pip install -c "$restore/build-constraints.txt" build hatchling
+"$restore/builder/bin/python" -m build --wheel --no-isolation --outdir "$restore" "$restore/source"
+(
+  cd "$restore" || exit 1
+  printf '%s  %s\n' faec0faf7d9cbbe86acc04f33fa46af933ef8ca73657a0c743182220176c696f \
+    shared_components_configuration-0.1.0-py3-none-any.whl | sha256sum -c -
+)
+```
+
+빌드 제약 파일은 복원용 임시 환경에서만 쓴다. 해시가 다르면 설치를 중단하고 소스 커밋, 빌드 도구와 산출물 출처를 확인한다. 소스 복사본을 복구하려면 `$restore/source/src/shared_configuration`을 새 디렉터리로 복사하고 보관한 `source.sha256`과 비교한다. 그 뒤 로컬 패치를 다시 적용하고 소비자의 런타임 잠금 파일로 의존성을 복원한다.
+
+## 5. 업데이트
+
+새 버전의 공개 타입·기본값·오류와 릴리스 기록을 비교한다. 런타임, 시스템 라이브러리, 직접·전이 의존성의 호환성을 확인하고 별도 환경에서 호스트 테스트와 컨테이너 실행을 반복한다. 패키지는 wheel과 체크섬을, 소스 복사는 원본과 패치를, 두 방식 모두 버전 기록과 잠금 파일을 갱신한다. 롤백용 이전 산출물을 남긴다. 배포 대상에서 원본 경로를 가리키는 심볼릭 링크나 `PYTHONPATH`, editable 설치에 의존하지 않는다.

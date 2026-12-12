@@ -17,6 +17,7 @@ runtime:
 requirements:
   - 호스트가 Pydantic BaseModel 하위 클래스로 설정 계약을 정의한다.
   - 파일을 사용할 때만 읽을 수 있는 UTF-8 TOML 경로가 필요하다.
+  - 대상 OS·아키텍처와 Python에 맞는 pydantic-core wheel을 사용한다. 별도 시스템 서비스와 쓰기 권한은 필요 없다.
 dependencies:
   external:
     - ecosystem: pypi

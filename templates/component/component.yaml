@@ -13,7 +13,8 @@ features:
 runtime:
   replace_me: "TODO 버전 제약"
 requirements:
-  - "TODO 호스트가 제공할 조건"
+  - "TODO 호스트 주입값과 외부 리소스"
+  - "TODO OS·시스템 의존성, non-root 권한과 영속성 조건 또는 추가 요구 없음"
 dependencies:
   external: []
   # 예시 항목 {ecosystem: pypi, name: httpx, version: ">=0.28,<1"}
@@ -33,6 +34,7 @@ integration:
   #   manifest: pyproject.toml
   #   install: python -m pip install .
 usage: "TODO 최소 사용 코드"
+# 아래 문자열은 독자가 확인하는 설명이다. 공통 검증기가 명령으로 해석하지 않는다.
 verification: "TODO Component 루트에서 실행할 검증 명령"
 paths:
   readme: README.md

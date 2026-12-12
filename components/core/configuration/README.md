@@ -15,6 +15,12 @@ Python 3.10 이상, Pydantic `>=2.12,<3`을 사용한다. Python 3.10은 Tomli `
 python -m pip install 'pydantic>=2.12,<3' 'tomli>=2,<3; python_version < "3.11"'
 ```
 
+## 컨테이너 환경
+
+호스트 이미지 빌드 중 wheel을 설치한다. 대상 OS·CPU·Python에 맞는 `pydantic-core` wheel이 필요하다. 별도 데몬, 관리자 권한, 쓰기 가능한 파일 시스템은 필요 없다. 호스트가 환경변수 또는 읽을 수 있는 TOML 파일의 경로를 전달한다. 비밀은 이미지와 샘플 파일에 넣지 않는다.
+
+[Docker 소비자 예제](../../../examples/configuration_consumer/Dockerfile)는 비밀이 없는 기본 TOML과 앱만 배치한다. 실행 시 `REPORT_PAGE__ROWS`를 주입한다. [통합 절차](../../../docs/usage/INTEGRATION_GUIDE.md)와 [버전 이력](RELEASES.md)에서 이미지 검증과 기존 버전 복원 방법을 확인할 수 있다.
+
 ## 최소 실행 예제
 
 ```python
@@ -97,7 +103,7 @@ python -m pytest -q tests
 DEMO_PORT=9000 python examples/basic.py
 ```
 
-[실행 예제](examples/basic.py)는 [설정 파일](examples/settings.toml)을 읽는다. 다른 `DEMO_` 변수가 없을 때 결과는 `preview on port 9000`이다. 환경변수를 생략하면 포트가 8080이다. `DEMO_PORT=0`은 `invalid_settings (port)`로 실패한다. 저장소에서 외부 프로젝트에 패키지와 복사본을 각각 통합하는 방법은 [통합 가이드](../../../docs/INTEGRATION_GUIDE.md)에 있다.
+[실행 예제](examples/basic.py)는 [설정 파일](examples/settings.toml)을 읽는다. 다른 `DEMO_` 변수가 없을 때 결과는 `preview on port 9000`이다. 환경변수를 생략하면 포트가 8080이다. `DEMO_PORT=0`은 `invalid_settings (port)`로 실패한다. 저장소에서 외부 프로젝트에 패키지와 복사본을 각각 통합하는 방법은 [통합 가이드](../../../docs/usage/INTEGRATION_GUIDE.md)에 있다.
 
 ## 한계
 
