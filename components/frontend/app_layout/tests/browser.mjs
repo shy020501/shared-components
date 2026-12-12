@@ -23,7 +23,7 @@ try {
     page.setDefaultTimeout(5000);
     page.on("pageerror", () => errors.push("page error"));
     page.on("console", msg => { if (msg.type() === "error") errors.push("console error"); });
-    const toggle = page.getByRole("button");
+    const toggle = page.getByRole("button", { name: /^메뉴 (열기|닫기)$/ });
     const panel = page.getByRole("complementary");
     const inbox = page.getByRole("link", { name: "수신함" });
     const sent = page.getByRole("link", { name: "보낸 편지함" });
@@ -37,14 +37,14 @@ try {
       await page.setViewportSize({ width, height: 800 });
       const url = `http://127.0.0.1:${port}/`;
       await page.goto(url + "?empty");
-      await page.locator(".mail main").waitFor();
+      await page.getByRole("main").waitFor();
       assert.equal(await page.locator("button, aside, nav").count(), 0);
       assert(await page.evaluate(() => document.querySelector("main").offsetWidth ===
         document.querySelector("header").offsetWidth));
       await checkWidth();
 
       await page.goto(url);
-      await page.locator(".mail main").waitFor();
+      await page.getByRole("main").waitFor();
       await checkWidth();
       if (width < 768) {
         assert.match(await page.locator("body").ariaSnapshot(), /button "메뉴 열기"/);
@@ -142,6 +142,92 @@ try {
     }
     assert.deepEqual(errors, []);
     console.log("Native fragment and breakpoint focus passed");
+
+    const content = page.getByRole("main");
+    const nav = page.getByRole("navigation", { name: "주 탐색" });
+    const visibleFocus = locator => locator.evaluate(el =>
+      el.matches(":focus-visible") && getComputedStyle(el).outlineStyle !== "none");
+    const topURL = `http://127.0.0.1:${port}/?top`;
+    for (const width of [320, 767, 768, 899, 900, 901, 1280]) {
+      const narrow = width < 900;
+      await resize(width);
+      await page.goto(topURL);
+      await header.waitFor();
+      await page.keyboard.press("Tab");
+      assert(await focused(header));
+      await page.keyboard.press("Tab");
+      if (narrow) {
+        assert(await visibleFocus(menu));
+        assert.equal(await menu.evaluate(el => getComputedStyle(el).padding), "10px");
+        assert.equal(await nav.count(), 0);
+        await page.keyboard.press("Enter");
+        await panel.waitFor();
+        assert.equal(await toggle.getAttribute("aria-controls"), await panel.getAttribute("id"));
+        assert.match(await page.locator("body").ariaSnapshot(), /button "메뉴 닫기" \[expanded\]/);
+        await page.keyboard.press("Tab");
+        assert(await visibleFocus(inbox));
+        await page.keyboard.press("Escape");
+        await panel.waitFor({ state: "hidden" });
+        assert(await visibleFocus(menu));
+        await page.keyboard.press("Space");
+        await panel.waitFor();
+        await page.keyboard.press("Tab");
+      } else {
+        assert.equal(await menu.count(), 0);
+      }
+      assert(await visibleFocus(inbox));
+      assert.match(await nav.ariaSnapshot(), /link "수신함"/);
+      assert.equal(await inbox.getAttribute("aria-current"), "page");
+      assert.equal(await inbox.getAttribute("href"), "#inbox");
+      assert.equal(await inbox.evaluate(el => getComputedStyle(el).padding), "14px");
+      const first = await inbox.boundingBox();
+      const next = await sent.boundingBox();
+      if (narrow) {
+        assert(next.y >= first.y + first.height);
+      } else {
+        assert.equal(next.y, first.y);
+        assert.equal(next.x, first.x + first.width + 8);
+      }
+      const region = await panel.boundingBox();
+      assert.equal((await content.boundingBox()).y, region.y + region.height + 12);
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await page.keyboard.press("Tab");
+      assert(await visibleFocus(sent));
+      await page.keyboard.press("Enter");
+      const heading = page.getByRole("heading", { name: "sent 1" });
+      await heading.waitFor();
+      assert(await focused(heading), "the host can move focus to the new content");
+      assert.equal(page.url(), topURL);
+      if (narrow) {
+        await panel.waitFor({ state: "hidden" });
+        await menu.click();
+      }
+      assert.equal(await sent.getAttribute("aria-current"), "page");
+      assert.equal(await inbox.getAttribute("aria-current"), null);
+      assert.equal(await sent.textContent(), "● 보낸 편지함");
+      await sent.focus();
+      await page.keyboard.press("Tab");
+      assert(await focused(page.getByRole("link", { name: /^LongContent/ })));
+      await page.keyboard.press("Tab");
+      assert(await focused(sidebar));
+      await page.keyboard.press("Tab");
+      assert(await focused(main));
+      assert.deepEqual(errors, []);
+      console.log(`Top navigation · ${width}px passed`);
+    }
+    for (const target of [sent, sidebar, header, main]) {
+      await target.focus();
+      const inside = target === sent || target === sidebar;
+      await resize(899);
+      await panel.waitFor({ state: "hidden" });
+      assert(await focused(inside ? menu : target));
+      await resize(900);
+      await panel.waitFor();
+      assert(await focused(inside ? panel : target));
+    }
+    assert.deepEqual(errors, []);
+    console.log("Custom breakpoint focus passed");
+
   } finally {
     await browser.close();
   }

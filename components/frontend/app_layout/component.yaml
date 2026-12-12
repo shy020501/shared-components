@@ -1,17 +1,17 @@
 schema_version: 1
 id: app_layout
 name: Application Layout
-version: "0.1.0"
+version: "0.2.0"
 category: frontend
 summary: 헤더·사이드바·본문을 배치하고 화면 폭에 맞춰 호스트가 제어하는 탐색 메뉴를 제공한다.
 tags: [layout, navigation, responsive, accessibility]
 languages: [TypeScript]
 frameworks: [React]
 features:
-  - 넓은 화면은 두 열로 배치하고 48rem 미만에서는 메뉴를 접는다.
+  - 넓은 화면은 기본 두 열 또는 상단 패널로 배치하고 지정 폭(기본 48rem) 미만에서는 메뉴를 접는다.
   - 키보드 토글과 Escape 닫기, 현재 페이지 표시와 호스트 콜백을 제공한다.
   - 화면 폭이 바뀌어 포커스가 있는 패널이나 토글이 숨겨지면 새로 표시되는 쪽으로 포커스를 옮긴다.
-  - 슬롯과 className, CSS 변수로 콘텐츠와 테마를 변경한다.
+  - 슬롯과 링크 내용 렌더러, className, CSS 변수로 콘텐츠와 테마·간격·크기를 변경한다.
 runtime:
   node: ">=24"
 requirements:
@@ -31,9 +31,15 @@ public_api:
     signature: >-
       type AppLayoutProps = { header?: ReactNode; sidebar?: ReactNode;
       navigation?: readonly { id: string; label: string; href: string }[];
+      renderNavigationItem?: (item: Readonly<{ id: string; label: string; href: string }>, current: boolean) => ReactNode;
+      panelPlacement?: "side" | "top"; breakpointPx?: number;
       activeId?: string; onNavigate?: (id: string, href: string) => void;
       children?: ReactNode; className?: string }
-    description: 탐색 기본값은 빈 배열이다. 활성 ID와 경로 처리는 호스트가 제어하며 콜백을 생략하면 브라우저가 이동한다.
+    description: >-
+      탐색 기본값은 빈 배열이다. 활성 ID와 경로 처리는 호스트가 제어하며 콜백을 생략하면 브라우저가 이동한다.
+      링크 내용은 기본 label이며 렌더러 사용 시에도 접근 가능한 이름은 label이다.
+      기본 side를 top으로 바꾸면 넓은 화면에서 본문 위에 가로 탐색과 사이드바가 온다.
+      배치가 잘못되거나 렌더러가 함수가 아니면 TypeError, 지정한 CSS 픽셀 폭이 양의 안전한 정수가 아니면 RangeError다.
 integration:
   default: source_copy
   source_copy:
@@ -46,7 +52,7 @@ integration:
     manifest: package.json
     install: |
       npm pack --ignore-scripts
-      호스트에서 npm install --ignore-scripts --strict-peer-deps ./shared-components-app-layout-0.1.0.tgz
+      호스트에서 npm install --ignore-scripts --strict-peer-deps ./shared-components-app-layout-0.2.0.tgz
 usage: |
   import { AppLayout } from "@shared-components/app-layout";
   const page = <AppLayout header="일정" navigation={[{id: "today", label: "오늘", href: "#today"}]} activeId="today">오늘 할 일</AppLayout>;
@@ -61,4 +67,5 @@ paths:
   tests: tests
 limitations:
   - React Web 전용이며 서버 렌더링과 React Native를 지원하지 않는다.
+  - 렌더러는 비대화형 링크 내용만 반환한다. 슬롯 접근성과 화면 전환 후 본문 초점은 호스트가 맡는다.
   - 라우터, 접근 권한과 이동 대상 허용 목록은 호스트가 관리한다.

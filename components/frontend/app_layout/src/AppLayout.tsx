@@ -1,10 +1,15 @@
-import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import "./app-layout.css";
+
+type NavigationItem = { id: string; label: string; href: string };
 
 export type AppLayoutProps = {
   header?: ReactNode;
   sidebar?: ReactNode;
-  navigation?: readonly { id: string; label: string; href: string }[];
+  navigation?: readonly NavigationItem[];
+  renderNavigationItem?: (item: Readonly<NavigationItem>, current: boolean) => ReactNode;
+  panelPlacement?: "side" | "top";
+  breakpointPx?: number;
   activeId?: string;
   onNavigate?: (id: string, href: string) => void;
   children?: ReactNode;
@@ -32,9 +37,22 @@ function hasContent(slot: ReactNode) {
 export function AppLayout(props: AppLayoutProps) {
   const { header, sidebar, navigation = [], children, className } = props;
   validateNavigation(navigation);
+  const { panelPlacement = "side", breakpointPx, renderNavigationItem } = props;
+  if (panelPlacement !== "side" && panelPlacement !== "top") {
+    throw new TypeError("AppLayout panelPlacement must be side or top");
+  }
+  if (breakpointPx !== undefined && (!Number.isSafeInteger(breakpointPx) || breakpointPx <= 0)) {
+    throw new RangeError("AppLayout breakpointPx must be a positive safe integer");
+  }
+  if (renderNavigationItem !== undefined && typeof renderNavigationItem !== "function") {
+    throw new TypeError("AppLayout renderNavigationItem must be a function");
+  }
   const hasPanel = navigation.length > 0 || hasContent(sidebar);
   return (
-    <div className={["sc-app-layout", className].filter(Boolean).join(" ")}>
+    <div
+      className={["sc-app-layout", className].filter(Boolean).join(" ")}
+      data-panel-placement={panelPlacement === "top" ? "top" : undefined}
+    >
       {hasContent(header) && <header>{header}</header>}
       {hasPanel && <Panel {...props} />}
       <main>{children}</main>
@@ -42,12 +60,15 @@ export function AppLayout(props: AppLayoutProps) {
   );
 }
 
-function Panel({ navigation = [], activeId, onNavigate, sidebar }: AppLayoutProps) {
+function Panel({
+  navigation = [], activeId, onNavigate, sidebar, breakpointPx, renderNavigationItem,
+}: AppLayoutProps) {
   const panelId = useId();
   const toggle = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLElement>(null);
   const pendingFocus = useRef<HTMLElement | null>(null);
-  const [desktop] = useState(() => window.matchMedia?.("(min-width: 48rem)"));
+  const width = breakpointPx === undefined ? "48rem" : `${breakpointPx}px`;
+  const desktop = useMemo(() => window.matchMedia?.(`(min-width: ${width})`), [width]);
   const [wide, setWide] = useState(desktop?.matches ?? false);
   const [open, setOpen] = useState(false);
 
@@ -64,10 +85,10 @@ function Panel({ navigation = [], activeId, onNavigate, sidebar }: AppLayoutProp
       setWide(matches);
       setOpen(false);
     }
-    resize(desktop);
+    if (desktop.matches !== wide) resize(desktop);
     desktop.addEventListener("change", resize);
     return () => desktop.removeEventListener("change", resize);
-  }, [desktop]);
+  }, [desktop, wide]);
 
   useLayoutEffect(() => {
     const target = pendingFocus.current;
@@ -112,6 +133,7 @@ function Panel({ navigation = [], activeId, onNavigate, sidebar }: AppLayoutProp
               <a
                 key={id}
                 href={href}
+                aria-label={renderNavigationItem ? label : undefined}
                 aria-current={activeId === id ? "page" : undefined}
                 onClick={(event) => {
                   if (event.defaultPrevented || event.button !== 0 ||
@@ -121,7 +143,7 @@ function Panel({ navigation = [], activeId, onNavigate, sidebar }: AppLayoutProp
                   onNavigate?.(id, href);
                 }}
               >
-                {label}
+                {renderNavigationItem ? renderNavigationItem({ id, href, label }, activeId === id) : label}
               </a>
             ))}
           </nav>

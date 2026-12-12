@@ -21,7 +21,7 @@
 .sc-app-layout > button {
   justify-self: start;
   max-width: 100%;
-  padding: 0.5rem 0.875rem;
+  padding: var(--sc-app-layout-toggle-padding, 0.5rem 0.875rem);
   font: inherit;
   color: inherit;
   background: transparent;
@@ -36,7 +36,7 @@
 
 .sc-app-layout > aside > .sc-app-layout-nav > a {
   display: block;
-  padding: 0.625rem 0.875rem;
+  padding: var(--sc-app-layout-link-padding, 0.625rem 0.875rem);
   color: inherit;
   text-underline-offset: 0.2em;
   border-inline-start: 0.25rem solid transparent;
@@ -55,6 +55,12 @@
   outline-offset: -3px;
 }
 
-.sc-app-layout:has(> button[hidden]) {
+.sc-app-layout:where(:not([data-panel-placement="top"])):has(> button[hidden]) {
   grid-template-columns: minmax(0, min(40%, var(--sc-app-layout-sidebar-width, 16rem))) minmax(0, 1fr);
+}
+
+.sc-app-layout[data-panel-placement="top"]:has(> button[hidden]) > aside > .sc-app-layout-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sc-app-layout-nav-gap, 0);
 }
