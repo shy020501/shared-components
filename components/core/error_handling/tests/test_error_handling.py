@@ -1,6 +1,8 @@
 import copy
 import json
+import multiprocessing
 import pickle
+from concurrent.futures import ProcessPoolExecutor
 from http import HTTPStatus
 
 import pytest
@@ -220,3 +222,52 @@ def test_copy_and_pickle_preserve_keyword_only_status():
         assert restored is not error
         assert restored.status == 404
         assert to_response(restored) == to_response(error)
+
+
+class _MissingItem(AppError):
+    def __init__(self, code, message):
+        super().__init__(code, message, status=404)
+
+
+class _ReadOnlyMissing(_MissingItem):
+    def __setattr__(self, name, value):
+        raise AssertionError("restoration must not call subclass setters")
+
+
+def test_read_only_subclass_round_trip():
+    error = _ReadOnlyMissing("missing", "Missing.")
+    restored = pickle.loads(pickle.dumps(error))
+    assert type(restored) is _ReadOnlyMissing
+    assert restored.args == error.args
+    assert to_response(restored) == to_response(error)
+
+
+def _raise_missing_item():
+    raise _MissingItem("missing", "Missing.")
+
+
+@pytest.mark.parametrize("restore", [copy.copy, copy.deepcopy, pytest.param(None, id="pickle")])
+def test_subclass_round_trip_without_status_parameter(restore):
+    error = _MissingItem("missing", "Missing.")
+    error.args = ("diagnostic",)
+    error.details = ["extra"]
+    restored = restore(error) if restore else pickle.loads(pickle.dumps(error))
+    assert restored is not error
+    assert type(restored) is _MissingItem
+    assert restored.args == error.args
+    assert restored.details == error.details
+    assert (restored.details is error.details) == (restore is copy.copy)
+    assert to_response(restored) == (404, {"error": {"code": "missing", "message": "Missing."}})
+
+
+def test_subclass_crosses_process_boundary_without_breaking_pool():
+    with ProcessPoolExecutor(
+        max_workers=1, mp_context=multiprocessing.get_context("spawn")
+    ) as pool:
+        with pytest.raises(_MissingItem) as caught:
+            pool.submit(_raise_missing_item).result(timeout=30)
+        assert to_response(caught.value) == (
+            404,
+            {"error": {"code": "missing", "message": "Missing."}},
+        )
+        assert pool.submit(abs, -17).result(timeout=30) == 17

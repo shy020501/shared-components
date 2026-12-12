@@ -1,7 +1,6 @@
 """Convert exceptions to public error bodies without a web framework."""
 
 import re
-from functools import partial
 from types import MemberDescriptorType
 from typing import NamedTuple, cast
 
@@ -64,9 +63,17 @@ class AppError(Exception):
         return AppError._validated(self).status
 
     def __reduce__(self):
-        # Exception.args omits keyword-only status. Revalidate it during reconstruction.
-        status, code, message = AppError._validated(self)
-        return partial(type(self), status=status), (code, message), self.__dict__
+        # Subclasses may have their own constructor signature or derive status themselves.
+        cls, args, *state = super().__reduce__()
+        return (_restore_error, (cls, AppError._validated(self), args), *state)
+
+
+def _restore_error(cls: type[AppError], fields: _Fields, args: tuple) -> AppError:
+    error = Exception.__new__(cls)
+    AppError.__init__(error, fields.code, fields.message, status=fields.status)
+    # Diagnostic arguments may have changed independently of the verified public fields.
+    Exception.__init__(error, *args)
+    return error
 
 
 def to_response(exc: Exception, *, request_id: str | None = None) -> tuple[int, dict]:
