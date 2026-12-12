@@ -1,0 +1,88 @@
+schema_version: 1
+id: storage
+name: Storage Manager
+version: "0.1.0"
+category: core
+summary: 로컬 볼륨에 논리 키로 바이트와 파일을 저장하고 완성본만 원자적으로 공개한다.
+tags: [storage, local, files, atomic, streaming]
+languages: [Python]
+frameworks: []
+features:
+  - 작은 객체의 바이트 API와 1 MiB 청크 파일 전송을 제공한다.
+  - 경로의 모든 구간에서 심볼릭 링크를 따라가지 않는다.
+  - 기본 동시 쓰기 한 건만 성공하며 명시적 덮어쓰기는 마지막에 공개한 완성본을 남긴다.
+runtime:
+  python: ">=3.10"
+requirements:
+  - 디렉터리 FD와 O_NOFOLLOW, 하드 링크, 원자적 이름 교체를 지원하는 POSIX 로컬 파일 시스템이 필요하다.
+  - 호스트가 non-root 계정 전용 영속 루트와 신뢰하는 입출력 경로를 주입한다. 원본 읽기, 부모 디렉터리 탐색, 대상 생성·삭제 권한과 임시 파일 공간이 필요하다.
+  - 생성자와 모든 파일 작업은 호출 스레드에서 동기 실행한다. 호스트가 비동기 실행과 스레드 수명을 관리한다. 동시 호출은 각 호출의 FD와 임시 파일을 분리하며 호스트의 신호 설정을 유지한다.
+  - O_PATH가 없는 환경은 모든 상위 디렉터리에 탐색 외에 읽기 권한도 필요하다.
+  - Linux x86-64의 GIL 사용 CPython 3.10~3.15에서 검증했다.
+  - CPU별 추가 라이브러리나 서비스, 환경변수 또는 비밀값은 필요 없다.
+dependencies:
+  external: []
+  components: []
+public_api:
+  - name: shared_storage.Storage
+    signature: "class Storage(Protocol)"
+    description: 런타임에 구조를 확인할 수 있는 동기 프로토콜이다. 아래 7개 메서드를 LocalStorage가 구현한다. 잘못된 키는 ValueError, 접근 거부는 PermissionError다. 쓰기 메서드는 파일 접근 전에 overwrite가 bool인지 검사하고 위반 시 TypeError를 낸다.
+  - name: shared_storage.LocalStorage
+    signature: "LocalStorage(root: Path)"
+    description: 전용 루트가 없으면 생성하고 경로와 디렉터리 식별자를 보관한다. 정상 실행과 일반적인 예외에서는 호출 안에서 파일 핸들을 닫는다.
+  - name: shared_storage.ObjectStat
+    signature: "ObjectStat(size_bytes: int, modified_at: datetime | None = None)"
+    description: 크기와 선택적인 수정 시각을 담는 불변 메타데이터다. 로컬 시각은 UTC로 변환한다.
+  - name: shared_storage.Storage.put
+    signature: "put(key: str, data: bytes, *, overwrite: bool = False) -> None"
+    description: 전체 바이트를 저장한다. 기존 파일은 기본적으로 FileExistsError로 보호하며 True일 때만 교체한다.
+  - name: shared_storage.Storage.get
+    signature: "get(key: str) -> bytes"
+    description: 객체 전체를 읽는다. 누락 시 FileNotFoundError다.
+  - name: shared_storage.Storage.put_file
+    signature: "put_file(key: str, source: Path, *, overwrite: bool = False) -> None"
+    description: 원본을 보존하며 청크로 복사한다. 원본 누락은 FileNotFoundError, 기본 충돌은 FileExistsError다.
+  - name: shared_storage.Storage.download_to
+    signature: "download_to(key: str, destination: Path, *, overwrite: bool = False) -> None"
+    description: 대상 부모에 임시 파일을 써서 공개한다. 객체나 부모 누락은 FileNotFoundError, 기본 충돌은 FileExistsError다.
+  - name: shared_storage.Storage.exists
+    signature: "exists(key: str) -> bool"
+    description: 유효한 키가 없을 때만 False다.
+  - name: shared_storage.Storage.stat
+    signature: "stat(key: str) -> ObjectStat"
+    description: 로컬 파일 크기와 UTC 수정 시각을 반환한다. 누락 시 FileNotFoundError다.
+  - name: shared_storage.Storage.delete
+    signature: "delete(key: str) -> bool"
+    description: 파일을 삭제하면 True, 확인된 누락이면 False다. 삭제를 재시도하지 않으며 부모 디렉터리는 유지한다.
+integration:
+  default: package
+  package:
+    name: shared-components-storage
+    manifest: pyproject.toml
+    install: python -m pip install .
+  source_copy:
+    include: [src/shared_storage]
+    install: src/shared_storage의 Python 파일과 py.typed를 호스트 import 경로의 shared_storage에 복사한다. 추가 패키지는 없다.
+usage: |
+  from pathlib import Path
+  from tempfile import TemporaryDirectory
+  from shared_storage import LocalStorage
+  with TemporaryDirectory() as folder:
+      store = LocalStorage(Path(folder))
+      store.put("notes/1", b"hello")
+      assert store.get("notes/1") == b"hello"
+verification: |
+  python -m pip install . -r tests/requirements.txt
+  python -m pytest -q tests
+  python examples/basic.py
+paths:
+  readme: README.md
+  source: src
+  example: examples/basic.py
+  tests: tests
+limitations:
+  - 호스트가 별도 스레드에 맡긴 작업은 메인 스레드의 결과 대기를 취소해도 계속 실행될 수 있다. 호스트가 작업 종료와 결과를 관리한다.
+  - 대소문자와 유니코드 정규화 형태를 구분하는 로컬 파일 시스템 전용이다. Windows, S3, 네트워크 볼륨은 지원하지 않는다.
+  - 서로게이트 또는 파일 시스템 인코딩 왕복이 불가능한 키는 ValueError다. 기존 이름은 변경하지 않는다. 상대 입출력 경로는 호출 스레드가 파일을 열기 전에 절대 경로로 고정한다.
+  - 전용 경로와 입력 파일을 호스트가 보호해야 한다. 강제 종료, 정리 거부 또는 반복 중단으로 남은 임시 파일은 쓰기가 멈춘 뒤 호스트가 회수한다. 반복 중단으로 FD가 남을 수 있다.
+  - 파일 단위 공개만 보장한다. 전원 장애 후 내구성이나 다른 자원과의 일괄 트랜잭션은 제공하지 않는다.
