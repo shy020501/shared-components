@@ -12,6 +12,18 @@ const navigation = [
 function Mail() {
   const [active, setActive] = useState("inbox");
   const [events, setEvents] = useState(0);
+  if (location.search === "?native") {
+    return (
+      <AppLayout
+        header={<a href="#top">맨 위</a>}
+        sidebar={<button>보조 작업</button>}
+        navigation={[{ id: "fragment", label: "본문 이동", href: "#fragment" }]}
+      >
+        <h2 id="fragment" tabIndex={-1}>목적지</h2>
+        <button>본문 작업</button>
+      </AppLayout>
+    );
+  }
   const empty = location.search === "?empty";
   return (
     <AppLayout

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import "./app-layout.css";
 
 export type AppLayoutProps = {
@@ -45,16 +45,38 @@ export function AppLayout(props: AppLayoutProps) {
 function Panel({ navigation = [], activeId, onNavigate, sidebar }: AppLayoutProps) {
   const panelId = useId();
   const toggle = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLElement>(null);
+  const pendingFocus = useRef<HTMLElement | null>(null);
+  const [desktop] = useState(() => window.matchMedia?.("(min-width: 48rem)"));
+  const [wide, setWide] = useState(desktop?.matches ?? false);
   const [open, setOpen] = useState(false);
 
-  useEffect(() => {
-    const desktop = window.matchMedia?.("(min-width: 48rem)");
-    function reset() {
+  // Inspect focus before hiding either region. CSS alone can cause the browser
+  // to blur its contents before the media query listener gets a chance to run.
+  useLayoutEffect(() => {
+    if (!desktop) return;
+    function resize({ matches }: MediaQueryListEvent | MediaQueryList) {
+      const active = document.activeElement;
+      const hiding = matches ? toggle.current : panel.current;
+      pendingFocus.current = hiding?.contains(active)
+        ? (matches ? panel.current : toggle.current)
+        : null;
+      setWide(matches);
       setOpen(false);
     }
-    desktop?.addEventListener("change", reset);
-    return () => desktop?.removeEventListener("change", reset);
-  }, []);
+    resize(desktop);
+    desktop.addEventListener("change", resize);
+    return () => desktop.removeEventListener("change", resize);
+  }, [desktop]);
+
+  useLayoutEffect(() => {
+    const target = pendingFocus.current;
+    pendingFocus.current = null;
+    const active = document.activeElement;
+    if (active === document.body || (wide ? toggle : panel).current?.contains(active)) {
+      target?.focus();
+    }
+  }, [wide]);
 
   function close() {
     if (open) {
@@ -74,6 +96,7 @@ function Panel({ navigation = [], activeId, onNavigate, sidebar }: AppLayoutProp
     <>
       <button
         ref={toggle}
+        hidden={wide}
         type="button"
         aria-controls={panelId}
         aria-expanded={open}
@@ -82,7 +105,7 @@ function Panel({ navigation = [], activeId, onNavigate, sidebar }: AppLayoutProp
       >
         {open ? "메뉴 닫기" : "메뉴 열기"}
       </button>
-      <aside id={panelId} onKeyDown={handleKey}>
+      <aside ref={panel} id={panelId} tabIndex={-1} hidden={!wide && !open} onKeyDown={handleKey}>
         {navigation.length > 0 && (
           <nav className="sc-app-layout-nav" aria-label="주 탐색">
             {navigation.map(({ id, href, label }) => (

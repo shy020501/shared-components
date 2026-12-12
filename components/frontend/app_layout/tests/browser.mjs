@@ -99,6 +99,49 @@ try {
       assert.deepEqual(errors, []);
       console.log(`Chromium ${browser.version()} · ${width}px passed`);
     }
+    const resize = width => page.setViewportSize({ width, height: 800 });
+    const menu = page.getByRole("button", { name: "메뉴 열기" });
+    const native = page.getByRole("link", { name: "본문 이동" });
+    const header = page.getByRole("link", { name: "맨 위" });
+    const main = page.getByRole("button", { name: "본문 작업" });
+    const sidebar = page.getByRole("button", { name: "보조 작업" });
+    const focused = locator => locator.evaluate(el => el === document.activeElement);
+
+    await resize(320);
+    await page.goto(`http://127.0.0.1:${port}/?native`);
+    await menu.click();
+    await page.keyboard.press("Tab");
+    assert(await focused(native));
+    await page.keyboard.press("Enter");
+    await page.waitForURL(`http://127.0.0.1:${port}/?native#fragment`);
+    await panel.waitFor({ state: "hidden" });
+    assert(await focused(page.getByRole("heading", { name: "목적지" })));
+
+    await resize(1280);
+    await panel.waitFor();
+    await header.focus();
+    await page.keyboard.press("Tab");
+    assert(await focused(native));
+    for (const inside of [native, sidebar]) {
+      await inside.focus();
+      await resize(320);
+      await panel.waitFor({ state: "hidden" });
+      assert(await focused(menu), "collapsed panel must transfer focus to the toggle");
+      await resize(1280);
+      await panel.waitFor();
+      assert(await focused(panel), "hidden toggle must transfer focus to the panel");
+    }
+    for (const outside of [header, main]) {
+      await outside.focus();
+      await resize(320);
+      await panel.waitFor({ state: "hidden" });
+      assert(await focused(outside));
+      await resize(1280);
+      await panel.waitFor();
+      assert(await focused(outside));
+    }
+    assert.deepEqual(errors, []);
+    console.log("Native fragment and breakpoint focus passed");
   } finally {
     await browser.close();
   }

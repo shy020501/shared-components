@@ -30,7 +30,7 @@
   cursor: pointer;
 }
 
-.sc-app-layout > button[aria-expanded="false"] + aside {
+.sc-app-layout > :is(button, aside)[hidden] {
   display: none;
 }
 
@@ -55,16 +55,6 @@
   outline-offset: -3px;
 }
 
-@media (min-width: 48rem) {
-  .sc-app-layout:has(> aside) {
-    grid-template-columns: minmax(0, min(40%, var(--sc-app-layout-sidebar-width, 16rem))) minmax(0, 1fr);
-  }
-
-  .sc-app-layout > button {
-    display: none;
-  }
-
-  .sc-app-layout > button[aria-expanded="false"] + aside {
-    display: block;
-  }
+.sc-app-layout:has(> button[hidden]) {
+  grid-template-columns: minmax(0, min(40%, var(--sc-app-layout-sidebar-width, 16rem))) minmax(0, 1fr);
 }

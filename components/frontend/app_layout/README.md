@@ -81,7 +81,9 @@ const page = <AppLayout {...props}><h1 id="guide">시작하기</h1></AppLayout>;
 
 - 수정 키 조합이나 보조 버튼, 이미 취소된 이벤트에는 개입하지 않는다. 활성 ID는 콜백 후에도 호스트가 갱신해야 한다. 콜백 반환값을 기다리거나 오류를 복구하지 않는다. 라우팅 실패 처리와 전환 후 본문 포커스는 호스트가 맡는다.
 - ID는 목록에서 고유해야 하며 세 필드 모두 공백만 있거나 비어 있으면 안 된다. href는 문서의 base URI 기준으로 HTTP(S) URL로 해석되어야 한다. 위반하면 렌더 중 `TypeError`가 발생한다. label은 텍스트로 출력한다. 외부 출처도 허용하므로 입력의 신뢰 여부, 이동 대상 허용 목록과 권한은 호스트에서 검사한다.
-- 뷰포트가 48rem 이상이면 탐색 패널과 본문을 나란히 배치한다. 그 미만이면 패널은 처음에 접히고 ‘메뉴 열기’가 보인다. Enter나 Space로 펼치면 ‘메뉴 닫기’와 확장 상태가 표시된다. Tab으로 링크에 진입한다. 토글 또는 패널 안에서 Escape를 누르거나 일반 링크를 선택하면 닫히고 토글로 포커스가 돌아간다. 하위 컨트롤이 취소한 Escape는 무시한다.
+- 뷰포트가 48rem 이상이면 탐색 패널과 본문을 나란히 배치한다. 그 미만이면 패널은 처음에 접히고 ‘메뉴 열기’가 보인다. Enter나 Space로 펼치면 ‘메뉴 닫기’와 확장 상태가 표시된다. Tab으로 링크에 진입한다. 토글 또는 패널 안에서 Escape를 누르면 메뉴가 닫히고 토글로 포커스가 돌아간다. 하위 컨트롤이 취소한 Escape는 무시한다.
+- 좁은 화면에서 일반 링크를 선택하면 메뉴가 닫힌다. `onNavigate`를 지정하면 콜백 호출 전에 토글로 포커스를 돌린다. 이후 호스트가 새 본문으로 포커스를 옮길 수 있다. 콜백을 생략하면 브라우저의 기본 탐색이 최종 포커스를 결정한다. 예를 들어 `href="#guide"`로 이동할 때 `<h2 id="guide" tabIndex={-1}>`가 포커스를 받을 수 있다.
+- 화면이 좁아질 때 패널 안에 있던 포커스는 토글로, 넓어질 때 토글에 있던 포커스는 패널로 옮긴다. 헤더와 본문의 포커스는 유지한다.
 - 접어도 슬롯은 마운트 상태다. 폭이 경계를 넘거나 패널이 제거되면 펼침 상태를 초기화한다. 패널이 사라지면 미디어 쿼리 리스너도 해제한다. 전역 스타일, 라우터, 브라우저 저장소를 변경하지 않는다.
 
 ## 테마와 제약
@@ -117,16 +119,20 @@ python scripts/verify_portability.py --component app_layout
 
 [사용자 이벤트 테스트](tests/app-layout.test.tsx)는 슬롯, 활성 상태, 기본 이동, 오류와 정리를 검사한다. 이식성 검증은 원본과 네트워크를 차단한 환경에서 각 반입 방식의 타입 검사, 번들, Chromium 예제를 실행한다.
 
-[실제 화면 시험](tests/browser.mjs)은 위에서 만든 새 소비자에서 다음과 같이 재현한다. Component 디렉터리에서 시작하고 CHROMIUM_PATH에 설치된 브라우저 실행 파일을 지정한다. 1280·768·767·320px에서 긴 본문, 빈 목록, 접근성 트리, 키보드, 테마, 폭 전환 검사를 모두 통과해야 한다.
+[실제 화면 시험](tests/browser.mjs)은 위에서 만든 새 소비자에서 다음과 같이 재현한다. Component 디렉터리에서 시작하고 CHROMIUM_PATH에 설치된 브라우저 실행 파일을 지정한다. 1280·768·767·320px에서 긴 본문, 빈 목록, 접근성 트리, 키보드, 테마, 폭 전환 시 포커스와 기본 링크의 문서 내 이동 검사를 모두 통과해야 한다.
 
 ```sh
 cp -R tests "$consumer/"
 (
   cd "$consumer" || exit 1
   npm install --ignore-scripts -D --save-exact playwright-core@1.66.0
+  echo '{"extends":"./check.json","compilerOptions":{"noUncheckedSideEffectImports":true},"include":["tests/host-css.ts"]}' > host-css.json
+  ./node_modules/.bin/tsc -p host-css.json
   CHROMIUM_PATH="$(command -v google-chrome)" node tests/browser.mjs
 )
 ```
+
+CSS 타입 선언은 `src/app-layout.css.d.ts` 한 파일에 대응한다. 위 [타입 회귀 시험](tests/host-css.ts)은 호스트에서 존재하지 않는 CSS를 가져올 때 TypeScript 오류가 유지되는지 확인한다. 누락 오류를 가리는 전역 CSS 선언이 없는 새 소비자에서 실행한다.
 
 Ubuntu 22.04 x86-64에서 Node.js 24.23.0, npm 11.21.3, React와 React DOM 19.3.1, TypeScript 6.0.3, Vitest 5.1.2, Chromium 158.0.8127.107로 확인했다. Docker 소비자는 Linux amd64, Node.js 24.24.0, UID 1000과 읽기 전용 루트에서 소스 복사 예제를 제공했다. 다른 브라우저 및 지원 범위의 모든 조합은 시험하지 않았다.
 

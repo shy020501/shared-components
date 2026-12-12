@@ -8,12 +8,19 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+function viewport(size: "wide" | "narrow") {
+  vi.stubGlobal("matchMedia", () => ({
+    matches: size === "wide", addEventListener: vi.fn(), removeEventListener: vi.fn(),
+  }));
+}
+
 const navigation = [
   { id: "a", label: "홈", href: "#home" },
   { id: "b", label: "작업", href: "/tasks?sort=recent" },
 ] as const;
 
 test("renders the host slots and leaves selection under host control", async () => {
+  viewport("wide");
   const onNavigate = vi.fn();
   const props: AppLayoutProps = {
     navigation, activeId: "a", onNavigate, className: "host theme",
@@ -38,11 +45,13 @@ test("renders the host slots and leaves selection under host control", async () 
 });
 
 test("keyboard disclosure, Escape, and navigation return focus to the toggle", async () => {
+  viewport("narrow");
   const onNavigate = vi.fn();
   render(<AppLayout navigation={navigation} onNavigate={onNavigate} />);
   const user = userEvent.setup();
   const button = screen.getByRole("button", { name: "메뉴 열기", expanded: false });
-  expect(button.getAttribute("aria-controls")).toBe(screen.getByRole("complementary").id);
+  expect(screen.queryByRole("complementary")).toBeNull();
+  expect(button.getAttribute("aria-controls")).toBe(screen.getByRole("complementary", { hidden: true }).id);
   await user.tab();
   await user.keyboard("{Enter}");
   expect(screen.getByRole("button", { name: "메뉴 닫기", expanded: true })).toBe(button);
@@ -61,6 +70,7 @@ test("keyboard disclosure, Escape, and navigation return focus to the toggle", a
 });
 
 test("native and modified links keep their default browser action", async () => {
+  viewport("wide");
   const onNavigate = vi.fn();
   const { rerender } = render(<AppLayout navigation={navigation} />);
   const user = userEvent.setup();
@@ -88,6 +98,7 @@ test("native and modified links keep their default browser action", async () => 
 });
 
 test("respects cancellation by the host before navigation", async () => {
+  viewport("wide");
   const onNavigate = vi.fn();
   render(
     <div onClickCapture={event => event.preventDefault()}>
@@ -99,11 +110,12 @@ test("respects cancellation by the host before navigation", async () => {
 });
 
 test("empty navigation omits unused landmarks and resets the panel on removal", async () => {
+  viewport("narrow");
   const user = userEvent.setup();
   const { rerender } = render(<AppLayout sidebar={0} />);
   expect(screen.queryByRole("navigation")).toBeNull();
-  expect(screen.getByRole("complementary").textContent).toBe("0");
   await user.click(screen.getByRole("button"));
+  expect(screen.getByRole("complementary").textContent).toBe("0");
   rerender(<AppLayout navigation={[]} sidebar={false}>빈 목록</AppLayout>);
   for (const role of ["button", "navigation", "complementary", "banner"]) {
     expect(screen.queryByRole(role)).toBeNull();
@@ -114,6 +126,7 @@ test("empty navigation omits unused landmarks and resets the panel on removal", 
 });
 
 test("independent panels respect Escape consumed by a sidebar control", async () => {
+  viewport("narrow");
   const user = userEvent.setup();
   render(<>
     <AppLayout sidebar={<input onKeyDown={event => event.preventDefault()} />} />
@@ -133,7 +146,7 @@ test("independent panels respect Escape consumed by a sidebar control", async ()
 test("releases the media listener on unmount", () => {
   const addEventListener = vi.fn();
   const removeEventListener = vi.fn();
-  vi.stubGlobal("matchMedia", () => ({ addEventListener, removeEventListener }));
+  vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener, removeEventListener }));
   const { unmount } = render(<AppLayout navigation={navigation} />);
   unmount();
   expect(addEventListener).toHaveBeenCalledWith("change", expect.any(Function));
@@ -141,6 +154,7 @@ test("releases the media listener on unmount", () => {
 });
 
 test("renders markup as text and allows HTTP(S) links", () => {
+  viewport("wide");
   const label = "<img src=x>";
   render(<AppLayout navigation={[{ id: "a", label, href: "https://example.org" }]} />);
   expect(screen.getByRole("link", { name: label })).toBeTruthy();
