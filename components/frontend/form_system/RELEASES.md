@@ -1,5 +1,11 @@
 # Form System 배포 이력
 
+## form_system 0.1.0 배포용 README 보완 · 2026-12-13
+
+- `shy020501/shared-components`의 `648287486dc73da23de25c5d48cb35e2ef0653e3`에서 `components/frontend/form_system`을 재빌드했다. [예제 원본과 복사 방법](README.md#예약-예제-가져오기), [화면별 초기화 방법](README.md#필드와-제출-버튼-배치-바꾸기)을 보완했다. 직전 문서 갱신본과 비교해 패키지에서는 README만 바뀌었다. 패키지 구성, 공개 계약과 의존성은 그대로다. 외부 발행과 마이그레이션은 없다.
+- `shared-components-form-system-0.1.0.tgz`의 SHA-256은 `044827dce78ce0862bf0772bf58f78a767a77baa5a8eba6892c2920460e13ea4`다. 복사 대상 `src/`의 Git tree ID는 `6df9d382bc90443b5d1620e01d1565b9a1d175bc`다. Ubuntu 22.04.5 x86-64, Node.js 24.23.0과 npm 11.21.3으로 세 기준본을 각각 재빌드해 해시와 소스를 대조했다.
+- [복원 절차](#복원과-롤백)의 `revision`과 SHA-256을 원하는 항목의 값으로 함께 교체한다. 같은 버전과 파일명을 쓰므로 각 결과물을 커밋별로 보관한다. 이전 두 기준본은 아래 기록으로 복원한다.
+
 ## form_system 0.1.0 문서·예제 갱신 · 2026-12-13
 
 - `shy020501/shared-components`의 `039509fc4ddad2eab5ff3fa40f5a983bd98f2864`에서 `components/frontend/form_system`을 로컬 재빌드했다. [두 예약 화면](README.md#필드와-제출-버튼-배치-바꾸기)과 검증을 추가했다. 공개 API, 기본값, 오류 처리, 지원 환경, 의존성과 잠금은 그대로다. 마이그레이션은 필요 없다.
