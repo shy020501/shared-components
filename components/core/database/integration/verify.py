@@ -19,6 +19,7 @@ from tests.contract import (
     Base,
     check_commit_interruption,
     check_disposal,
+    check_pool_policy,
     check_transactions,
     notes,
 )
@@ -71,6 +72,7 @@ async def check_postgres_cancellation(db: Database) -> None:
 
 
 async def apply(url: URL) -> None:
+    await check_pool_policy(url)
     db = Database(url)
     try:
         async with db.engine.connect() as connection:
@@ -116,7 +118,8 @@ async def revert(url: URL) -> None:
 
 
 def postgres(work: Path) -> None:
-    project = "sc13-database-" + secrets.token_hex(8)
+    project = "sc14-database-" + secrets.token_hex(8)
+    print("Compose project", project, flush=True)
     shutil.copyfile(Path(__file__).with_name("compose.yaml"), work / "compose.yaml")
     (work / "empty").mkdir()
     password = secrets.token_hex(32)
@@ -175,7 +178,10 @@ def main() -> None:
             asyncio.run(revert(url))
         else:
             postgres(work)
-    print(backend, "transactions, pool disposal, migration rollback, upgrade and downgrade passed")
+    print(
+        backend,
+        "pool policies, transactions, disposal, migration rollback, upgrade and downgrade passed",
+    )
 
 
 if __name__ == "__main__":

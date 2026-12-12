@@ -2,9 +2,11 @@
 
 import asyncio
 from importlib.util import find_spec
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from shared_database import Database
-from sqlalchemy import text
+from sqlalchemy import URL, text
 
 
 async def main() -> None:
@@ -28,9 +30,20 @@ async def main() -> None:
             value = await session.scalar(text("SELECT :value"), {"value": 42})
         if value != 42:
             raise RuntimeError("Unexpected query result")
-        print(value)
     finally:
         await db.close()
+
+    # A file can survive connection replacement. Keep one connection and bound the wait.
+    with TemporaryDirectory() as directory:
+        url = URL.create("sqlite+aiosqlite", database=str(Path(directory) / "example.db"))
+        db = Database(url, pool_size=1, max_overflow=0, pool_timeout=0.5, pool_pre_ping=True)
+        try:
+            async with db.transaction() as session:
+                if await session.scalar(text("SELECT 42")) != value:
+                    raise RuntimeError("Unexpected file query result")
+        finally:
+            await db.close()
+    print(value)
 
 
 if __name__ == "__main__":
