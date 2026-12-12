@@ -35,6 +35,34 @@ wheel과 소스 복사에서 각각 드라이버 없는 기본 예제와 명시 
 )
 ```
 
+### 오프라인용 소스 배포본
+
+위 배포 기준 커밋은 wheel과 소스 복사본을 복원할 때 사용한다. 1.0.0 이력을 처음 기록한 커밋은 `50eb24ef13cac05af8a16ecb3d83453690c76d1c`다. 두 커밋에서 만든 sdist에는 RELEASES.md가 빠져 있다. 오프라인 이전에는 이 보완 내역이 포함된 1.0.0 사본에서 sdist를 만든다. 해당 사본의 커밋과 압축 파일 해시를 함께 보관한다.
+
+sdist에 RELEASES.md를 포함해 README 두 곳과 MIGRATION 한 곳에서 배포 이력으로 연결되도록 했다. 압축을 푼 문서 4개의 상대 링크 24건을 확인했다. 이 사본과 sdist에서 각각 재빌드한 wheel의 SHA-256 및 `src/shared_authentication`의 파일 내용은 위 배포 기준과 일치했다.
+
+다음 검사는 이 보완을 반영한 Component 디렉터리에서 위와 같은 빌드 환경으로 실행한다.
+
+```sh
+(
+  set -eu
+  out=$(mktemp -d)
+  umask 022
+  python -m build --sdist --no-isolation --outdir "$out" .
+  archive="$out/shared_components_authentication-1.0.0.tar.gz"
+  sha256sum "$archive"
+  tar -xf "$archive" -C "$out"
+  source="$out/shared_components_authentication-1.0.0"
+  for doc in README.md MIGRATION.md RELEASES.md SECURITY.md; do
+    cmp "$doc" "$source/$doc"
+  done
+  python -m build --wheel --no-isolation --outdir "$out" "$source"
+  cd "$out"
+  printf '%s  %s\n' 25f956739f7c77db84082325ae46d0e9eaf70c3eeae07d1449bfd9e3a6357b5f \
+    shared_components_authentication-1.0.0-py3-none-any.whl | sha256sum -c -
+)
+```
+
 ## 0.1.0 · 2026-12-12
 
 - ID는 `authentication`이고 출처는 `shy020501/shared-components`의 `components/services/authentication`이다. 배포 기준 커밋은 `fc50364baceace112ea48d28fab7ef515bd21a0f`다. Git 이력으로 보존하는 로컬 기준본이며 외부 레지스트리에 발행하지 않았다.
