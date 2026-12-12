@@ -1,0 +1,16 @@
+**
+!Dockerfile
+!*.tsx
+!*.css
+!*.css.d.ts
+!package*.json
+!check.json
+!vitest.config.mjs
+!index.html
+!copies/**
+!wheels/**
+!npm-cache/**
+!requirements.lock
+!runtime.py
+!server.py
+!init.sql

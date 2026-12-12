@@ -1,0 +1,149 @@
+import { useEffect, useState } from "react";
+import { AppLayout } from "@shared-components/app-layout";
+import { DataTable } from "@shared-components/data-table";
+import { Alert, Loading } from "@shared-components/feedback";
+import { Form } from "@shared-components/form-system";
+import "./style.css";
+
+type Book = { id: number; title: string };
+type Shelf = { email: string; books: Book[]; csrf: string };
+type Credentials = { email: string; password: string };
+
+class Failure extends Error {
+  constructor(readonly status: number) { super(); }
+}
+
+async function request<T>(path: string, csrf?: string, body?: object): Promise<T> {
+  const response = await fetch(path, {
+    credentials: "same-origin", mode: "same-origin", redirect: "error", cache: "no-store",
+    ...(csrf === undefined ? {} : {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+      body: JSON.stringify(body),
+    }),
+  });
+  if (!response.ok) throw new Failure(response.status);
+  return response.status === 204 ? (undefined as T) : response.json();
+}
+
+async function token() {
+  return (await request<{ csrf_token: string }>("/auth/csrf")).csrf_token;
+}
+
+async function loadShelf(): Promise<Shelf> {
+  const csrf = await token();
+  return { ...await request<Omit<Shelf, "csrf">>("/api/books"), csrf };
+}
+
+const unavailable = "요청을 완료하지 못했습니다. 잠시 후 다시 시도해 주세요.";
+
+function SignIn({ open }: { open: (shelf: Shelf) => void }) {
+  const [joining, setJoining] = useState(false);
+  const [error, setError] = useState("");
+  const [accepted, setAccepted] = useState(false);
+  const action = joining ? "회원가입" : "로그인";
+
+  async function submit(values: Credentials) {
+    setError("");
+    setAccepted(false);
+    try {
+      if (joining) {
+        await request("/auth/register", await token(), values);
+        setJoining(false);
+        setAccepted(true);
+      } else {
+        await request("/auth/login", await token(), values);
+        open(await loadShelf());
+      }
+    } catch (e) {
+      const status = e instanceof Failure && e.status;
+      setError(status === 401 ? "이메일과 비밀번호를 확인하세요." :
+        status === 422 ? "올바른 이메일과 8자 이상의 비밀번호를 입력하세요." :
+        status === 429 ? "시도 횟수를 초과했습니다. 나중에 다시 시도하세요." : unavailable);
+    }
+  }
+
+  return <section className="signin">
+    <h2>{action}</h2>
+    {accepted && <Alert tone="success">가입 요청을 접수했습니다. 로그인해 주세요.</Alert>}
+    {error && <Alert tone="error">{error}</Alert>}
+    <Form key={action} defaultValues={{ email: "", password: "" }} onSubmit={submit}>
+      {({ register }) => <>
+        <label>이메일<input type="email" autoComplete="username"
+          {...register("email", { required: "이메일을 입력하세요." })} /></label>
+        <label>비밀번호<input type="password" autoComplete={joining ? "new-password" : "current-password"}
+          {...register("password", { required: "비밀번호를 입력하세요." })} /></label>
+        <button type="submit">{action}</button>
+        <button type="button" className="quiet" onClick={() => {
+          setError(""); setAccepted(false); setJoining(!joining);
+        }}>{joining ? "로그인으로 돌아가기" : "회원가입"}</button>
+      </>}
+    </Form>
+  </section>;
+}
+
+function Library({ initial, close }: { initial: Shelf; close: () => void }) {
+  const [books, setBooks] = useState(initial.books);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  function failed(e: unknown) {
+    if (e instanceof Failure && [401, 403].includes(e.status)) return close();
+    setError(e instanceof Failure && e.status === 409 ? "이미 목록에 있는 책입니다." : unavailable);
+  }
+  async function add(values: { title: string }) {
+    setBusy(true);
+    setError("");
+    try {
+      const book = await request<Book>("/api/books", initial.csrf, values);
+      setBooks([book, ...books]);
+    } catch (e) { failed(e); }
+    finally { setBusy(false); }
+  }
+  async function logout() {
+    setBusy(true);
+    try {
+      await request("/auth/logout", initial.csrf);
+      close();
+    } catch (e) { failed(e); }
+    finally { setBusy(false); }
+  }
+  return <>
+    <div className="account">{initial.email}
+      <button className="quiet" disabled={busy} onClick={logout}>로그아웃</button>
+    </div>
+    <h2>나의 독서 목록</h2>
+    {error && <Alert tone="error">{error}</Alert>}
+    <Form key={"form-" + books.length} defaultValues={{ title: "" }} onSubmit={add}>
+      {({ register }) => <>
+        <label>책 제목<input maxLength={100} disabled={busy}
+          {...register("title", { validate: value => !!value.trim() || "책 제목을 입력하세요." })} /></label>
+        <button type="submit" disabled={busy}>목록에 추가</button>
+      </>}
+    </Form>
+    <DataTable key={"table-" + books.length} rows={books} getRowId={book => book.id}
+      caption="읽을 책" pageSize={8}
+      columns={[{ id: "title", title: "제목", accessor: book => book.title, sortable: true }]} />
+  </>;
+}
+
+export function App() {
+  const [shelf, setShelf] = useState<Shelf | null>();
+  const [error, setError] = useState(false);
+  useEffect(() => {
+    loadShelf().then(setShelf, e => {
+      setError(!(e instanceof Failure && e.status === 401));
+      setShelf(null);
+    });
+    function restore(event: PageTransitionEvent) {
+      if (event.persisted) location.reload();
+    }
+    window.addEventListener("pageshow", restore);
+    return () => window.removeEventListener("pageshow", restore);
+  }, []);
+  return <AppLayout header={<h1>책갈피</h1>} className="reader">
+    {error ? <Alert tone="error">{unavailable} <button onClick={() => location.reload()}>새로고침</button></Alert>
+      : shelf === undefined ? <Loading />
+      : shelf ? <Library initial={shelf} close={() => setShelf(null)} />
+      : <SignIn open={setShelf} />}
+  </AppLayout>;
+}

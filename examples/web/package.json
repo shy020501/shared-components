@@ -1,0 +1,28 @@
+{
+  "name": "reading-list-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24", "npm": ">=11" },
+  "scripts": {
+    "build": "tsc -p check.json && vitest run --environment jsdom --maxWorkers=1 && esbuild main.tsx --bundle --tsconfig=check.json --minify --outdir=dist && node -e \"require('node:fs').copyFileSync('index.html', 'dist/index.html')\""
+  },
+  "dependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-hook-form": "7.93.0"
+  },
+  "devDependencies": {
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/react": "16.3.3",
+    "@testing-library/user-event": "14.6.15",
+    "@types/node": "24.19.5",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "esbuild": "0.28.2",
+    "jsdom": "31.2.0",
+    "playwright-core": "1.66.0",
+    "typescript": "6.0.3",
+    "vitest": "5.1.2"
+  }
+}

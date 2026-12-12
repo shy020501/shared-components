@@ -1,0 +1,65 @@
+"""Read deployment settings at startup. Do not log driver exceptions or request data."""
+
+import asyncio
+import logging
+import os
+import time
+from pathlib import Path
+
+import uvicorn
+from server import application, migrate
+from shared_database import Database
+from sqlalchemy import URL
+
+
+async def run():
+    logging.disable(logging.CRITICAL)
+    config = Path(os.environ["WEB_CONFIG"])
+    db = Database(
+        URL.create(
+            "postgresql+asyncpg",
+            host=os.environ["DB_HOST"],
+            database=os.environ["DB_NAME"],
+            username=os.environ["DB_USER"],
+            password=Path(os.environ["DB_PASSWORD_FILE"]).read_text().strip(),
+        )
+    )
+    try:
+        await migrate(db, int(os.environ["SCHEMA_VERSION"]))
+        # Compose assigns the external loopback port only when it starts this service.
+        deadline = time.monotonic() + 60
+        while not (config / "origin").exists():
+            if time.monotonic() >= deadline:
+                raise TimeoutError
+            await asyncio.sleep(0.1)
+        app = application(
+            db,
+            (config / "origin").read_text().strip(),
+            Path(os.environ["WEB_STATIC"]),
+            idle=int(os.environ["IDLE_SECONDS"]),
+        )
+        server = uvicorn.Server(
+            uvicorn.Config(
+                app,
+                host="0.0.0.0",
+                port=8443,
+                proxy_headers=False,
+                access_log=False,
+                log_config=None,
+                ssl_certfile=config / "cert.pem",
+                ssl_keyfile=config / "key.pem",
+            )
+        )
+        print("HTTPS ready to bind", flush=True)
+        await server.serve()
+        if not server.started:
+            raise RuntimeError
+    finally:
+        await db.close()
+
+
+if __name__ == "__main__":
+    try:
+        asyncio.run(run())
+    except Exception:
+        raise SystemExit("Web startup failed") from None

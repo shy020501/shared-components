@@ -1,0 +1,14 @@
+{
+  "compilerOptions": {
+    "strict": true, "noEmit": true, "noUncheckedSideEffectImports": true,
+    "module": "ESNext", "moduleResolution": "Bundler", "jsx": "react-jsx",
+    "target": "ES2022",
+    "paths": {
+      "@shared-components/app-layout": ["./copies/app_layout/index.ts"],
+      "@shared-components/data-table": ["./copies/data_table/index.ts"],
+      "@shared-components/feedback": ["./copies/feedback/index.ts"],
+      "@shared-components/form-system": ["./copies/form_system/index.ts"]
+    }
+  },
+  "include": ["*.tsx", "*.d.ts"]
+}
