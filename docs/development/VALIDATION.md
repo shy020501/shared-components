@@ -10,12 +10,33 @@
 | Component | `python scripts/verify_components.py` | 각 항목을 별도 환경에 기본 방식으로 반입하고 개별 테스트와 실행 예제를 모두 통과 |
 | Portability | `python scripts/verify_portability.py` | 항목별로 선언한 모든 방식을 별도 환경에서 설치·실행하고 원본 접근 차단 확인 |
 | Repository | `python scripts/verify_components.py --repository` | 전체 Registry, 저장소 계약 테스트와 각 Component의 독립 검증 통과 |
-| 공통 의존성 호환성 | `python scripts/verify_portability.py --compatibility` | 등록된 전체 항목을 기본 방식으로 한 환경에 반입한 뒤 공통 버전 제약, 실제 설치 버전과 예제 확인 |
+| 공통 의존성 호환성 | `python scripts/verify_portability.py --compatibility` | 등록된 전체 항목을 기본 방식으로 한 환경에 반입한 뒤 공통 버전 제약, 실제 설치 버전과 예제 확인. React 패키지 전체의 동시 설치도 별도 검증 |
 | Integration | `python scripts/verify_portability.py --integration <host>` | 둘 이상의 지정 항목을 하나의 호스트에 설치하고 해당 소비자의 조합 동작 검증 |
 
 실행 단위별로 종료 코드 0만 성공이다. 실패 시 첫 오류에서 중단할 수 있다. 뒤의 미실행 단위까지 성공으로 집계하지 않는다. 빈 카탈로그, 알 수 없는 ID, 지원하지 않는 스택, 테스트 수집 실패·건너뜀, 예제 실패, 격리 불가와 조합 대상 누락은 0이 아닌 코드로 끝난다. Docker가 없으면 해당 증거도 미확보로 기록한다.
 
-기본 `python -m pytest -q`는 저장소의 `tests/`만 수집한다. `--repository`도 이 경로를 명시하고 이어서 각 항목을 별도로 한 번씩 시험한다. 개별 항목의 설치를 생략하고 루트 테스트만 통과한 상태는 전체 검증으로 인정하지 않는다. Python 3.10 도구와 Configuration 검사는 유지한다. Python 3.11 이상을 요구하는 항목과 함께 실행할 때는 예를 들어 3.13 환경에서 전체 명령을 실행한다.
+기본 `python -m pytest -q`는 저장소의 `tests/`만 수집한다. `--repository`도 이 경로를 명시하고 이어서 각 항목을 별도로 한 번씩 시험한다. 개별 항목의 설치를 생략하고 루트 테스트만 통과한 상태는 전체 검증으로 인정하지 않는다.
+
+### Python 버전별 검증
+
+[전체 명령](../../README.md#검증)은 CPython 3.13에서 실행한다. [Authentication의 지원 하한](../../components/services/authentication/SECURITY.md)은 FastAPI 수정판에 맞춘 3.11이다. [Storage](../../components/core/storage/component.yaml)는 Python 3.10 이상과 디렉터리 FD 등 지정된 POSIX 기능을 요구한다. 잠금 파일의 조건은 패키지 해석에만 적용한다. 선택한 항목이 실행 중인 Python을 지원하지 않으면 검증이 오류로 종료된다.
+
+3.10에서는 별도 환경으로 도구와 기존 지원 항목을 확인한다. 아래 명령은 Configuration을 예로 든다. 3.10에서 전체 `--compatibility`는 Authentication의 `unsupported Python` 오류로 끝난다.
+
+```sh
+(
+  set -eu
+  tools=$(mktemp -d)
+  python3.10 -m venv "$tools/venv"
+  . "$tools/venv/bin/activate"
+  python -m pip install -r requirements-dev.txt
+  python -m pip check
+  python scripts/validate_registry.py
+  python -m pytest -q tests/test_reference_contract.py tests/test_validation.py
+  python scripts/verify_components.py --component configuration
+  python scripts/verify_portability.py --component configuration
+)
+```
 
 ## Component 담당자
 
@@ -47,28 +68,41 @@ Linux의 기존 격리 도구에 Node.js 24, npm 11과 Chromium 계열 브라우
 
 1. [템플릿](../../templates/component/react/README.md)을 복사해 [패키지 계약](COMPONENT_SPEC.md#react-web-패키지)에 맞춘다. `npm install --package-lock-only --ignore-scripts`로 잠금을 갱신한다. 공개 Registry tarball의 SHA-512를 포함해야 한다. 설치 스크립트에 의존하는 패키지는 지원하지 않는다.
 2. 개별 명령은 위와 같다. 준비 단계에서 검증 도구는 루트의 npm 명세와 잠금으로, 개별 항목은 자체 명세와 잠금으로 외부 디렉터리에서 `npm ci --ignore-scripts --strict-peer-deps`를 실행한다. 검증기는 전용 임시 캐시를 만든다. 여러 번 실행할 때는 저장소 밖의 새 빈 디렉터리를 `SC_NPM_CACHE`로 지정해 해당 실행들의 다운로드만 재사용할 수 있다.
-3. 실제 소비자는 원본과 네트워크를 가린 뒤, 잠금에서 선택한 호스트 의존성으로 `npm ci --offline`과 `npm ls --all`을 실행한다. 패키지 준비 단계에서는 원본 Component 루트를 읽기 전용으로 열어 `npm pack --dry-run --json --offline --ignore-scripts`로 배포 목록을 얻는다. 루트 사본에서 만든 tarball의 전체 파일 목록이 이 결과와 같아야 하고 각 파일 내용도 원본과 일치해야 한다. 패키지 명세, README, 라이선스 및 `src/` 외 파일이 포함되거나 소스가 누락되면 실패한다. 대조한 tarball을 설치하고 설치본도 검사한다. 복사 방식은 `src/` 전체를 `web/copies/<id>/`에 넣고 공개 이름을 그 안의 `index.ts`에 매핑한다. 이식성 환경에는 런타임 의존성과 React 타입만 설치한다. 검증기 자체는 별도 경로에서 실행한다.
+3. 실제 소비자는 원본과 네트워크를 가린 뒤, 잠금에서 선택한 호스트 의존성으로 `npm ci --offline`과 `npm ls --all`을 실행한다. 패키지 준비 단계에서는 원본 Component 루트를 읽기 전용으로 열어 `npm pack --dry-run --json --offline --ignore-scripts`로 배포 목록을 얻는다. 각 항목의 루트 사본과 출력 디렉터리를 임시 작업 공간 안에서 ID별로 분리한다. 빈 출력 디렉터리에 생긴 tarball 한 개의 전체 파일 목록이 이 결과와 같아야 하고 각 파일 내용도 원본과 일치해야 한다. 패키지 명세, README, 라이선스 및 `src/` 외 파일이 포함되거나 소스가 누락되면 실패한다. 대조한 tarball을 설치하고 설치본도 검사한다. 복사 방식은 `src/` 전체를 `web/copies/<id>/`에 넣고 공개 이름을 그 안의 `index.ts`에 매핑한다. 이식성 환경에는 런타임 의존성과 React 타입만 설치한다. 검증기 자체는 별도 경로에서 실행한다.
 4. `verify_components.py`는 테스트 도구도 설치한다. `tests/**/*.{test,spec}.{ts,tsx}`에서 Vitest를 명시적으로 import하고 jsdom과 Testing Library의 user-event로 공개 동작을 검증한다. `tests/build/`와 `tests/dist/`를 포함한 원본 파일 목록을 복사본과 JUnit의 파일별 실행 기록에 대조한다. 파일·테스트 누락, skip, only, 실패는 통과할 수 없다. 실패 사례는 동적 입력을 포함할 수 있어 파일 경로와 해당 파일 안의 사례 순번으로 표시한다. 각 예제는 `examples/`의 TSX 파일에서 공개 배포 이름으로 가져와 `#root`에 렌더하고 동작을 검사하는 `export async function verify()`를 제공한다. 실패 시 예외를 던지고 성공 시 렌더 결과를 남긴다.
 5. 두 검증기 모두 준비 경로를 가린 뒤 TypeScript의 `strict`·`noEmit` 검사, esbuild 번들링, 격리된 127.0.0.1 임의 포트에서 실제 Chromium 실행을 요구한다. 예제에서 사용하지 않은 공개 이름도 [React Web 패키지 규칙](COMPONENT_SPEC.md#react-web-패키지)에 따라 개별 검사한다. TypeScript checker는 생성한 `public.ts`의 타입 전용 import가 별칭과 재수출을 따라 최종 타입 선언으로 해석되는지 확인한다. 제네릭은 타입 인자를 지정하지 않고 검사한다. 타입 전용 이름은 값으로 노출될 수 없다. 값은 같은 파일에서 직접 가져와 사용한다. 대문자로 시작하는 값에는 JSX 컴포넌트 타입을, 호출 형태로 설명한 소문자 값에는 호출 시그니처를 요구한다. 모든 공개 값은 소비자 엔트리를 재수출한 esbuild 번들의 export 목록에도 있어야 한다. 타입 검사에 사용한 경로는 TypeScript 표준 라이브러리와 해당 소비자 안으로 제한한다. 소스 안에서 `import type`으로 같은 루트의 `.` 엔트리를 참조할 수 있다. 타입만 사용하는 경우도 Component 소스가 직접 가져오는 외부 패키지는 명세에 선언해야 한다. 각 예제는 페이지 탐색 시작부터 렌더와 `verify()` 완료까지 10초 안에 검사를 마쳐야 한다. 브라우저가 동기 작업으로 멈춰도 Node에서 시간을 제한한다. 브라우저 프로필과 소켓은 외부 임시 경로 길이와 무관하게 격리된 장치 파일 시스템의 짧은 임시 경로를 사용한다. CSS와 자산은 상대 경로로 import한다. SVG·PNG·JPEG·GIF·WebP·WOFF·WOFF2를 지원한다. 파일명은 URL 경로에서 디코딩하고 쿼리 문자열은 파일명에서 제외한다. 페이지 예외, 콘솔 오류, 실패 응답과 빈 렌더를 확인한다. 가시성, 키보드 탐색, 콜백과 오류 처리는 각 예제·테스트가 직접 검증한다.
 
-`--compatibility`와 `--integration`은 대상 저장소 루트의 `package.json`과 `package-lock.json`을 사용한다. 통합 담당자가 필요한 외부 런타임 패키지를 루트 `dependencies`에 추가하고 잠금을 갱신한다. 선택한 항목의 범위에 공통 설치 버전이 들어가는지 확인한다. 같은 호스트에서 여러 웹 항목을 검사할 때도 React와 React DOM은 같은 버전 한 쌍을 사용한다. 검증 명령은 Metadata와 npm scripts의 문자열을 실행하지 않는다. 검토한 소스·테스트·예제 코드를 대상으로 한다.
+`--compatibility`와 `--integration`은 대상 저장소 루트의 `package.json`과 `package-lock.json`을 사용한다. 통합 담당자가 필요한 외부 런타임 패키지를 루트 `dependencies`에 추가하고 잠금을 갱신한다. 선택한 항목의 범위에 공통 설치 버전이 들어가는지 확인한다. 같은 호스트에서 여러 웹 항목을 검사할 때도 React와 React DOM은 같은 버전 한 쌍을 사용한다. 설치한 직접 의존성의 이름과 버전을 잠금과 대조하고, 각 항목의 peer와 런타임 범위를 실제 설치본으로 확인한다. `--compatibility`는 기본 방식 검사 후 React 항목을 모두 npm 패키지로 바꿔 새 웹 소비자에서 함께 검사한다. 검증 명령은 Metadata와 npm scripts의 문자열을 실행하지 않는다. 검토한 소스·테스트·예제 코드를 대상으로 한다.
 
 ## 통합 담당자
 
-1. [개발 규칙](../../AGENTS.md)에 따라 등록 행을 반영하고 `validate_registry.py`와 `verify_components.py --repository`를 실행한다. 기존 참조 구현에 대한 설치 계약은 임시 경로에 새 wheel을 설치해 확인한다.
-2. [관리 도구 제약](../../requirements-dev.in)과 Python 런타임 요구사항으로 [공통 잠금 파일](../../requirements-dev.txt)을 갱신한다. 현재 구성에서는 아래 명령을 사용한다. uv는 잠금 파일 갱신에만 필요하다. 소스 전용 항목의 외부 요구사항도 입력에 추가한다. 로컬 패키지 간 참조가 생기면 해당 wheel을 먼저 준비해 로컬에서 해석한다.
-3. 개별 이식성 검증 후 공통 `--compatibility`를 실행한다. 버전 충돌과 전이 의존성의 잠금 누락을 확인한다. 단일 등록 항목일 때의 성공은 한 항목의 잠금 호환성만 의미한다.
-4. 준비된 독립 소비자마다 `--integration <host>`와 Docker 검증을 별도로 수행한다. 실행 환경, 지원 방식별 결과, 미지원 및 대기 항목을 함께 기록한다.
+1. [개발 규칙](../../AGENTS.md)에 따라 제안 행과 이력, 검증 결과, 배포 이름과 역의존을 확인한다. 등록 행을 ID 순으로 반영한 뒤 `python scripts/validate_registry.py`로 대조한다.
+2. 아래 절차로 공통 잠금을 갱신하고 별도 도구 환경에 재설치한다. [전체 명령](../../README.md#검증)으로 저장소 계약과 개별 테스트·예제, 모든 반입 방식, 공통 호환성과 Ruff를 확인한다. 참조 구현의 설치 계약은 임시 경로에 새 wheel을 설치해 검사한다.
+3. 준비된 독립 소비자마다 `--integration <host>`와 Docker 검증을 별도로 수행한다. 실행 환경, 지원 방식별 결과, 미지원 및 대기 항목을 함께 기록한다.
+
+### 공통 잠금 갱신
+
+[생성기](../../scripts/compile_requirements.py)는 전체 명세를 검사하고 Python 외부 요구사항을 모은다. 패키지는 정적 `pyproject.toml`의 `requires-python`과 `dependencies`가 명세와 같은지 먼저 확인한다. 소스 전용 항목은 명세의 `runtime.python`을 따른다. 각 버전 조건을 `python_full_version`으로 옮기고 기존 PEP 508 marker 전체를 괄호로 묶어 AND로 결합한다. 예를 들어 FastAPI는 3.11부터 필요하며 Database와 Authentication이 함께 사용하는 SQLAlchemy는 3.10에서도 Database의 제약을 따른다. 로컬 배포 이름은 외부에서 조회하지 않는다.
+
+[관리 도구 제약](../../requirements-dev.in)과 생성기가 표준 입력으로 전달한 외부 요구사항을 `uv pip compile --universal --python-version 3.10`으로 함께 해석한다. 3.10은 관리 도구 하한이다. 모든 pyproject.toml을 조건 없이 전달하면 3.10에서 FastAPI 제약을 만족할 수 없다. 표준 입력을 쓰면 [잠금 파일](../../requirements-dev.txt)에 임시 경로가 남지 않는다. uv는 갱신에만 필요하다. 이번 검증에는 uv 0.13.14와 npm 11.21.3을 사용했다.
+
+루트 `package.json`의 `dependencies`에 호스트 제공 패키지와 모든 React 항목의 추가 직접 런타임 패키지를 정확한 버전으로 지정한다. 다음 명령은 저장소 루트의 변경을 검토할 때 사용한다.
 
 ```sh
-uv pip compile --universal --python-version 3.10 --no-header requirements-dev.in components/*/*/pyproject.toml -o requirements-dev.txt
+python scripts/compile_requirements.py
+npm install --package-lock-only --ignore-scripts --strict-peer-deps
+git diff -- requirements-dev.in requirements-dev.txt package.json package-lock.json
 ```
+
+잠금 변경을 반영한 깨끗한 사본에서 다시 생성하고 `git diff --exit-code -- requirements-dev.txt package-lock.json`으로 재현성을 확인한다. 두 Python 환경의 설치 후 `python -m pip check`를 실행한다. 공통 호환성 검사는 각 외부 wheel의 활성 고정 버전을 확인하며 누락이나 충돌 시 실패한다. 선택 드라이버와 호스트 전용 의존성은 아래 조합 절차로 따로 시험한다.
 
 ### 원본 차단과 조합
 
 이식성, 공통 호환성과 조합 검사는 Linux의 `bwrap`과 사용자·네트워크 네임스페이스가 필요하다. 임시 디렉터리는 저장소 밖이어야 한다. Python 준비 단계에는 빌드 도구와 런타임 의존성의 wheel 공급원이 필요하다. 설치부터 원본 저장소를 가리고 별도 네트워크 네임스페이스에서 로컬 wheel만 사용한다. 실행 시 빌드 디렉터리까지 가린 뒤 `pip check`, import 위치, 실제 예제와 소비자 결과를 검사한다.
 
 조합 호스트는 `examples/<host>/components.txt`에 서로 다른 등록 ID를 한 줄에 하나씩 적고 같은 디렉터리에 `verify.py`를 둔다. Python 항목이 없는 경우에는 `verify.py`가 필요 없다. 웹 항목이 있으면 같은 경로의 `verify.tsx`에서 선택한 모든 웹 항목을 공개 이름으로 가져와 위 브라우저 계약을 수행한다. 진입점과 같은 디렉터리의 보조 모듈과 `web/build/`, `web/dist/` 등 하위 경로의 자산은 상대 import로 사용할 수 있다. 웹 검증기는 이 입력을 번들 출력과 별도 경로에 복사한다. `web/dist/host/`는 조합 번들 출력에 사용한다. 혼합 호스트에서는 웹 검사 뒤 같은 소비자에서 `verify.py`를 실행하므로 `web/dist/host/index.html`과 정적 파일을 함께 검사할 수 있다. 실제 서버와 브라우저 사이의 통신은 별도 서비스 통합 시험에서 검증한다. 필요한 항목만 함께 설치하고 공개 인터페이스를 통한 성공·실패 흐름을 확인한다. 검증 실패 시 0이 아닌 코드로 종료한다. 단독 설치, 전체 호환성, 선택한 조합의 결과를 구분하고 의존성이 충돌하면 충돌한 제약과 해결 근거를 기록한다.
+
+Python 항목을 포함한 `--integration` 호스트는 선택 드라이버나 서버를 `examples/<host>/requirements.txt`에 추가할 수 있다. 예를 들어 Database의 SQLite 호스트라면 한 줄에 `aiosqlite>=0.20,<1`을 적는다. 패키지마다 PEP 508 명세 한 줄을 사용하고 빈 줄과 주석 줄을 허용한다. 직접 URL, 로컬 파일, 링크, pip 옵션과 중첩 입력 파일은 허용하지 않는다. 준비 단계에서 선택한 항목과 함께 `pip download --only-binary=:all:`로 해석하고 원본과 네트워크를 가린 뒤 수집한 wheel만 설치한다. 단독 소비자와 `--compatibility`는 이 파일을 요구사항으로 읽지 않는다. 웹 전용 조합에 Python 요구사항을 지정하면 실패한다.
 
 여러 리소스를 변경하는 호스트는 작업 중단, 롤백, 재시도 후의 일관성과 복구를 확인한다. 처리량이나 메모리 사용량이 중요한 경우 해당 Task 또는 Mission의 부하 조건과 허용 범위에 맞춰 측정한다. 외부 서비스에 연결하는 시험은 오프라인 검사 및 테스트 대역을 사용한 결과와 구분한다.
 
@@ -77,6 +111,21 @@ uv pip compile --universal --python-version 3.10 --no-header requirements-dev.in
 - [Configuration 소비자 검증](../../examples/configuration_consumer/verify_docker.py)은 Docker Engine 권한이 있는 셸에서 `python examples/configuration_consumer/verify_docker.py`로 실행한다. 최소 빌드 컨텍스트에 독립 wheel과 소비자 입력만 전달한다. 이미지 내부의 전용 가상환경, non-root, 읽기 전용 루트, 마운트와 네트워크 부재에 대한 검사 및 실제 앱 실행을 포함한다.
 - 새 항목은 각자 Dockerfile을 만들 필요가 없다. 소비자 이미지에서 OS·아키텍처와 시스템 패키지를 명시하고 최소 권한으로 실행한 증거를 제출한다. Python은 이미지 빌드 중 wheel을 설치하고, 웹은 소비자 앱의 이미지 빌드와 브라우저 실행까지 시험한다.
 - DB 등 외부 서비스가 필요하면 호스트가 Docker Compose의 독립 네트워크와 전용 테스트 볼륨을 제공한다. [서비스 준비 확인](https://docs.docker.com/compose/how-tos/startup-order/)과 마이그레이션 이후에 검증한다. 실제 데이터에 연결하지 않는다. 컨테이너 교체·롤백·실패 후에도 영속 데이터와 접근 권한이 유지되고 호스트가 정상 복구되는지 확인한다.
+
+## 카탈로그 통합 검증 기록 · 2026-12-12
+
+Ubuntu 22.04.5 x86-64의 non-root 계정으로 저장소 외부 사본에서 확인했다. 신규 등록 항목과 Configuration의 버전은 모두 0.1.0이다.
+
+| 범위 | 결과 |
+| --- | --- |
+| Python 잠금 | CPython 3.10.12와 3.13.18에 별도 설치 후 `pip check` 통과. uv로 재생성한 59개 항목 일치 |
+| 3.10 지원 범위 | Configuration 테스트 37개와 두 반입 방식, 공통 회귀 34개 통과. 3.10을 지원하는 Python 7개를 잠금으로 함께 설치해 예제를 확인했다. 전체 호환성 명령은 Authentication의 지원 범위 오류로 종료했다 |
+| 3.13 전체 | 저장소 테스트 191개, 개별 테스트와 예제 12개 항목, 이식성 24건과 공통 호환성 통과. FastAPI 0.168.0, SQLAlchemy 2.0.59, Pydantic 2.14.4 |
+| React Web | Node.js 24.23.0, npm 11.21.3, React와 React DOM 19.3.1, React Hook Form 7.93.0, TypeScript 6.0.3, Chrome 158.0.8127.107. 4개 동시 소스 복사와 동시 npm 설치에서 타입 검사·번들·브라우저 예제 통과 |
+| 선택 드라이버 | Database 단독 설치는 드라이버 부재를 감지했다. 임시 Database·Logging 조합은 호스트에서 aiosqlite 0.22.1과 uvicorn 0.56.0을 추가해 SQLite 쿼리와 로그를 확인했다. 서버를 기동하지 않았다 |
+| 복원 | [소비자 복원 결과](../usage/INTEGRATION_GUIDE.md#복원-검증-범위) 참조. Configuration 기준 wheel로 별도 Compose 소비자에서 CPython 3.13.18, UID/GID 10001, 읽기 전용 루트, 네트워크 차단 상태의 설정 검사를 통과했다 |
+
+이 통합 검증에서는 외부 PostgreSQL, 대용량 전송, 별도 CLI·Backend·Web 조합 예제와 다른 OS·브라우저를 실행하지 않았다. 개별 항목의 추가 검증 범위는 해당 배포 이력을 따른다.
 
 ## Foundation Refinement 검증 기록 · 2026-12-12
 

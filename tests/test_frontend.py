@@ -79,6 +79,7 @@ def test_mixed_repository_and_consumers(tmp_path, candidate):
     host = tmp_path / "examples/pair"
     write(host / "components.txt", "integer\nsample\n")
     # Keep both the host's sibling import and its nested web assets.
+    write(host / "web/build/style.css.d.ts", "export {};")
     write(host / "verify.tsx", 'export { verify } from "./verify-counter";')
     write(
         host / "web/build/style.css",
@@ -601,3 +602,66 @@ def test_helper_is_not_a_documented_component(tmp_path, candidate):
     write(entry, entry.read_text() + 'export { Counter as renderCounter } from "./Counter";')
     output = invoke(tmp_path, "verify_components.py", "--component", "sample", success=False)
     assert "missing documented React component" in output
+
+
+def test_shared_react_packages_and_copies(tmp_path, candidate):
+    base, item = candidate
+    other = shutil.copytree(base, base.with_name("second"))
+    for name in ("package.json", "package-lock.json", "component.yaml", "examples/basic.tsx"):
+        path = other / name
+        write(path, path.read_text().replace("sample", "second"))
+    index(tmp_path, item, yaml.safe_load((other / "component.yaml").read_text()))
+    for name in ("package.json", "package-lock.json"):
+        shutil.copyfile(ROOT / name, tmp_path / name)
+    output = invoke(tmp_path, "verify_portability.py", "--compatibility")
+    assert output.count("TypeScript passed") == 2
+    for name in ("sample", "second"):
+        assert output.count(f"{name}/basic.tsx: bundle and Chromium") == 2
+        assert f"'{name}': 'package'" in output and f"'{name}': 'source_copy'" in output
+
+
+def test_template_preserves_host_stylesheet_diagnostics(tmp_path, candidate):
+    base, _ = candidate
+    example = base / "examples/basic.tsx"
+    write(example, example.read_text() + '\nimport "./missing-host.css";\n')
+    index(tmp_path, candidate[1])
+    for name in ("package.json", "package-lock.json"):
+        shutil.copyfile(ROOT / name, tmp_path / name)
+    for flags in [("--component", "sample"), ("--compatibility",)]:
+        output = invoke(tmp_path, "verify_portability.py", *flags, success=False)
+        assert "TS2882" in output and "missing-host.css" in output
+
+
+def test_pack_keeps_same_filenames_separate(tmp_path, candidate):
+    from scripts.verify_frontend import pack
+
+    base, _ = candidate
+    other = shutil.copytree(base, base.with_name("other"))
+    write(other / "README.md", "Second package with the same npm filename")
+    web = tmp_path / "web"
+    web.mkdir()
+    env = dict(os.environ, TMPDIR=str(web), HOME=str(web), npm_config_userconfig=os.devnull)
+    manifest = json.loads((base / "package.json").read_text())
+    first = pack(base, tmp_path / "stage", web, manifest, env)
+    path = web / first["resolved"].removeprefix("file:")
+    original = path.read_bytes()
+    second = pack(other, tmp_path / "stage", web, manifest, env)
+    target = web / second["resolved"].removeprefix("file:")
+    assert path.name == target.name and path != target
+    assert path.read_bytes() == original != target.read_bytes()
+    assert first["integrity"] != second["integrity"]
+
+
+def test_shared_install_rejects_version_different_from_lock(tmp_path, candidate):
+    _, item = candidate
+    index(tmp_path, item)
+    for name in ("package.json", "package-lock.json"):
+        data = json.loads((ROOT / name).read_text())
+        root = data if name == "package.json" else data["packages"][""]
+        root["dependencies"]["@types/react-dom"] = "19.3.99"
+        if "packages" in data:
+            # Leave the URL and integrity pointing at the real, different tarball.
+            data["packages"]["node_modules/@types/react-dom"]["version"] = "19.3.99"
+        write(tmp_path / name, json.dumps(data))
+    output = invoke(tmp_path, "verify_portability.py", "--compatibility", success=False)
+    assert "@types/react-dom: expected installed version 19.3.99" in output

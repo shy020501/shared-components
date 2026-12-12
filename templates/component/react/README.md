@@ -16,7 +16,7 @@ python scripts/verify_components.py --root "$repo" --component sample
 python scripts/verify_portability.py --root "$repo" --component sample
 ```
 
-타입 검사, Vitest, 브라우저에서 `Count 1`과 CSS·이미지 확인이 통과해야 한다. 두 번째 실행기는 npm 설치와 소스 복사를 각각 검증한다.
+타입 검사, Vitest, 브라우저에서 `Count 1`과 CSS·이미지 확인이 통과해야 한다. 두 번째 실행기는 npm 설치와 소스 복사를 각각 검증한다. `src/counter.css.d.ts`는 `counter.css`에만 적용된다. CSS 파일명을 바꿀 때 선언 파일도 함께 바꾼다. 전역 `*.css` 선언은 소비자의 누락된 스타일 import까지 숨긴다. TypeScript에서 `noUncheckedSideEffectImports`를 켜고 예제에 존재하지 않는 `import "./missing-host.css";`를 추가하면 TS2882가 발생해야 한다.
 
 ## 새 항목으로 바꾸기
 

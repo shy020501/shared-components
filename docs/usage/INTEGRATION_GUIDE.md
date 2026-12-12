@@ -7,7 +7,9 @@
 3. [Component README](../../components/core/configuration/README.md)에서 적합한 상황과 오류 처리, 커스터마이징 방법을 확인한다.
 4. [최소 예제](../../components/core/configuration/examples/basic.py)와 [독립 소비자](../../examples/configuration_consumer/main.py)를 실행해 검증한다. 필수 Component가 있으면 같은 방식으로 정확한 버전을 먼저 준비한다.
 
-아래 각 절은 Linux의 POSIX 셸과 Python 3.10 이상에서 저장소 루트를 기준으로 독립 실행한다. 원본과 분리된 새 환경을 만들기 위해 가상환경을 활성화하지 않은 셸에서 시작한다. 예제 소비자는 보고서 스키마를 직접 정의한다. 호스트의 실제 배포에는 사용한 모듈과 런타임 의존성만 필요하다.
+2~4절의 Configuration 예제는 Linux의 POSIX 셸과 Python 3.10 이상에서 저장소 루트를 기준으로 독립 실행한다. 원본과 분리된 새 환경을 만들기 위해 가상환경을 활성화하지 않은 셸에서 시작한다. 예제 소비자는 보고서 스키마를 직접 정의한다. 호스트의 실제 배포에는 사용한 모듈과 런타임 의존성만 필요하다.
+
+다른 항목은 해당 명세의 지원 환경을 먼저 확인한다. 예를 들어 [Authentication](../../components/services/authentication/README.md)은 Python 3.11 이상이 필요하고 [Storage](../../components/core/storage/README.md)는 POSIX 로컬 파일 시스템 기능을 요구한다. [Database](../../components/core/database/README.md)는 호스트가 대상 DB의 비동기 드라이버를 선택한다. SQLite라면 `aiosqlite`, PostgreSQL이라면 `asyncpg`를 호스트 잠금에 포함한다. 마이그레이션 도구와 서버도 호스트가 별도로 관리한다. 저장소의 개발용 잠금은 해당 호스트의 배포 잠금을 대신하지 않는다.
 
 ## 2A. wheel 설치 · 기본 방식
 
@@ -96,6 +98,38 @@ python3 -m venv "$restore/builder"
 
 빌드 제약 파일은 복원용 임시 환경에서만 쓴다. 해시가 다르면 설치를 중단하고 소스 커밋, 빌드 도구와 산출물 출처를 확인한다. 소스 복사본을 복구하려면 `$restore/source/src/shared_configuration`을 새 디렉터리로 복사하고 보관한 `source.sha256`과 비교한다. 그 뒤 로컬 패치를 다시 적용하고 소비자의 런타임 잠금 파일로 의존성을 복원한다.
 
+### npm 배포본 복원
+
+npm tarball의 파일 모드는 체크아웃과 압축 해제 권한에 따라 달라질 수 있다. 새 비공개 임시 폴더를 먼저 만들고 **서브셸 안에서만** `umask 022`를 적용해 `git archive`를 풀고 패키징한다. 아래는 [App Layout 0.1.0 이력](../../components/frontend/app_layout/RELEASES.md)의 예다. 다른 항목은 해당 `RELEASES.md`의 커밋, 경로, 소스 트리, 파일명과 해시로 바꾼다. Node.js 24.23.0과 npm 11.21.3으로 확인했다.
+
+```sh
+(
+  set -eu
+  restore=$(mktemp -d)
+  umask 022
+  revision=0bdf13b35ebcee1cf7a882b141be28b45829ee1c
+  component=components/frontend/app_layout
+  test "$(git rev-parse "$revision:$component/src")" = 098cdc99fce776f54aff7ff8a7b615d0ed477803
+  git archive "$revision:$component" > "$restore/source.tar"
+  mkdir "$restore/source"
+  tar -xf "$restore/source.tar" -C "$restore/source"
+  cd "$restore/source"
+  npm pack --offline --ignore-scripts --pack-destination "$restore"
+  cd "$restore"
+  archive=shared-components-app-layout-0.1.0.tgz
+  printf '%s  %s\n' 9280af3bdab444b8836ca8fa40c12c4e04b45e7415fc838241cb5e2f48834782 "$archive" | sha256sum -c -
+  tar -xzf "$archive"
+  diff -r source/src package/src
+  printf '%s\n' "$restore"
+)
+```
+
+해시가 일치한 파일과 당시 호스트의 잠금 파일을 복원하고 `npm ci --ignore-scripts --strict-peer-deps`로 다시 설치한다. 소스 복사라면 복원한 `source/src` 전체에 보관한 패치를 적용한다. 두 방식 모두 타입 검사, 번들링과 실제 브라우저 예제를 다시 실행한다.
+
+### 복원 검증 범위
+
+2026-12-12 Ubuntu 22.04 x86-64에서 0.1.0 배포 기준 커밋을 항목별로 복원했다. 등록된 Python 8개와 React Web 4개의 소스 Git tree ID와 wheel 8개·npm tarball 4개의 SHA-256이 각 이력과 일치했다. CPython 3.13.18과 Node.js 24.23.0, npm 11.21.3, TypeScript 6.0.3, Chrome 158.0.8127.107에서 원본과 네트워크를 가린 소비자로 두 방식의 예제 24건을 재실행했다. 이 결과는 Git에서 재빌드한 로컬 기준본에 해당한다. 외부 레지스트리 발행본, 이전 운영 데이터·호스트 패치의 복구, 다른 OS·CPU·브라우저 또는 모든 허용 버전 조합은 이 절차에서 확인하지 않았다.
+
 ## 5. 업데이트
 
 새 버전의 공개 타입·기본값·오류와 릴리스 기록을 비교한다. 런타임, 시스템 라이브러리, 직접·전이 의존성의 호환성을 확인하고 별도 환경에서 호스트 테스트와 컨테이너 실행을 반복한다. 패키지는 wheel과 체크섬을, 소스 복사는 원본과 패치를, 두 방식 모두 버전 기록과 잠금 파일을 갱신한다. 롤백용 이전 산출물을 남긴다. 배포 대상에서 원본 경로를 가리키는 심볼릭 링크나 `PYTHONPATH`, editable 설치에 의존하지 않는다.
@@ -125,7 +159,7 @@ echo '{"compilerOptions":{"paths":{"@shared-components/sample":["./counter/index
 (cd "$consumer" && tar -tzf ./*.tgz && sha256sum ./*.tgz > SHA256SUMS && sha256sum -c SHA256SUMS)
 ```
 
-어느 방식이든 호스트가 peer 범위를 만족하는 React와 React DOM 한 쌍을 설치한다. 복사 방식에서는 Metadata와 package.json에 명시된 추가 런타임 의존성도 직접 설치한다. 다음 예제는 호스트 잠금을 처음 만들고 깨끗하게 재설치한다.
+어느 방식이든 호스트가 peer 범위를 만족하는 React와 React DOM 한 쌍을 설치한다. 복사 방식에서는 Metadata와 package.json에 명시된 추가 런타임 의존성도 직접 설치한다. 예를 들어 [Form System](../../components/frontend/form_system/README.md)은 `react-hook-form@^7.93.0`을 요구한다. 호환성 검사에서는 7.93.0을 사용했다. 스타일과 같은 이름의 `.css.d.ts` 파일을 함께 반입한다. 아래 Counter 예제는 호스트 잠금을 처음 만들고 깨끗하게 재설치한다.
 
 ```sh
 (
@@ -138,7 +172,7 @@ echo '{"compilerOptions":{"paths":{"@shared-components/sample":["./counter/index
   npm ci --ignore-scripts --strict-peer-deps
   npm ls react react-dom --all
   echo 'import {verify} from "./basic"; verify().then(() => document.title = "Passed")' > main.ts
-  echo '{"extends":"./tsconfig.json","compilerOptions":{"jsx":"react-jsx","module":"ESNext","moduleResolution":"bundler","target":"ES2022","strict":true,"noEmit":true}}' > check.json
+  echo '{"extends":"./tsconfig.json","compilerOptions":{"jsx":"react-jsx","module":"ESNext","moduleResolution":"bundler","target":"ES2022","strict":true,"noUncheckedSideEffectImports":true,"noEmit":true}}' > check.json
   if ! test -f tsconfig.json; then echo '{}' > tsconfig.json; fi
   ./node_modules/.bin/tsc -p check.json
   ./node_modules/.bin/esbuild main.ts --bundle --jsx=automatic --loader:.svg=file --outdir=dist

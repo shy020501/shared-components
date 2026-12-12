@@ -97,14 +97,17 @@ def original_packlist(base: Path, env: dict) -> set[str]:
 def pack(base: Path, staging: Path, web: Path, manifest: dict, env: dict) -> dict:
     # Pack the component root, including the same README and ignore rules as a user.
     expected = original_packlist(base, env)
-    checks.copy_tree(base, staging, ignore=web_ignore)
+    source = staging / base.name
+    destination = web / "archives" / base.name
+    destination.mkdir(parents=True)
+    checks.copy_tree(base, source, ignore=web_ignore)
     subprocess.run(
-        [*NPM, "pack", "--offline", "--silent", "--pack-destination", web],
-        cwd=staging,
+        [*NPM, "pack", "--offline", "--silent", "--pack-destination", destination],
+        cwd=source,
         env=env,
         check=True,
     )
-    (archive,) = web.glob("*.tgz")
+    (archive,) = destination.glob("*.tgz")
     with tarfile.open(archive, "r:gz") as tar:
         seen = set()
         for member in tar:
@@ -135,7 +138,7 @@ def pack(base: Path, staging: Path, web: Path, manifest: dict, env: dict) -> dic
     digest = base64.b64encode(hashlib.sha512(archive.read_bytes()).digest()).decode()
     return dict(
         version=manifest["version"],
-        resolved=f"file:{archive.name}",
+        resolved=f"file:{archive.relative_to(web).as_posix()}",
         integrity=f"sha512-{digest}",
         peerDependencies=manifest["peerDependencies"],
         dependencies=manifest.get("dependencies", {}),
@@ -290,6 +293,12 @@ def verify(
     subprocess.run(
         [*install, *NPM, "ci", "--offline", *([] if tests else ["--omit=dev"])], env=env, check=True
     )
+    for dep in dependencies:
+        installed_manifest = web / "node_modules" / dep / "package.json"
+        actual = json.loads(installed_manifest.read_text(encoding="utf-8"))
+        expected_version = packages[f"node_modules/{dep}"]["version"]
+        if actual["name"] != dep or actual["version"] != expected_version:
+            raise ValueError(f"{dep}: expected installed version {expected_version}")
     for name, contract in contracts.items():
         if name not in aliases:
             original = bases[contract["id"]] / "src"
@@ -300,8 +309,8 @@ def verify(
                     and (installed / file.relative_to(original)).read_bytes() != file.read_bytes()
                 ):
                     raise ValueError(f"{name}: packed source differs from {file}")
-    for archive in web.glob("*.tgz"):
-        archive.unlink()
+    if (web / "archives").exists():
+        shutil.rmtree(web / "archives")
     runtime = [*install, "--tmpfs", stage]
     subprocess.run(
         [*runtime, *NPM, "ls", "--offline", "--all", "--silent"],

@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from zipfile import ZipFile
 
-from packaging.requirements import Requirement
+from packaging.requirements import InvalidRequirement, Requirement
 from packaging.specifiers import SpecifierSet
 from packaging.utils import canonicalize_name, parse_wheel_filename
 
@@ -172,6 +172,41 @@ def check_lock(lock: Path, wheels: Path, local: set[str]) -> None:
             raise ValueError(f"{lock.name}: missing pin for {name}=={version}")
 
 
+def package_requirements(path: Path) -> list[str]:
+    """Read optional PEP 508 lines without passing file contents to pip's -r parser."""
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        raise ValueError(f"{path}: expected a regular requirements file")
+    if not path.exists():
+        return []
+    result = []
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        try:
+            requirement = Requirement(line)
+        except InvalidRequirement:
+            raise ValueError(f"{path}:{number}: invalid package specification") from None
+        # A bare archive filename can also parse as a distribution name.
+        archives = (
+            ".whl",
+            ".zip",
+            ".tar",
+            ".tar.gz",
+            ".tgz",
+            ".tar.bz2",
+            ".tbz",
+            ".tar.xz",
+            ".txz",
+            ".tlz",
+            ".tar.lz",
+            ".tar.lzma",
+        )
+        if requirement.url or requirement.name.lower().endswith(archives):
+            raise ValueError(f"{path}:{number}: only package specifications are supported")
+        result.append(str(requirement))
+    return result
+
+
 def prepare(
     root: Path,
     catalog: dict,
@@ -180,6 +215,7 @@ def prepare(
     *,
     tests: bool = False,
     locked: bool = False,
+    host_requirements: list[str] | None = None,
 ) -> tuple[list[str], dict[str, str]]:
     """Collect runtime wheels separately from the consumer. Never install the checkout."""
     if work.resolve().is_relative_to(root.resolve()):
@@ -223,21 +259,16 @@ def prepare(
         modules.update(dict.fromkeys(names, mode))
 
     if not modules:
+        if host_requirements:
+            raise ValueError("host requirements need a Python component")
         return [], {}
+    extras = host_requirements or []
     if tests:
         (target,) = targets
         copy_tree(root / registry_entry(catalog[target])["path"] / "tests", project / "tests")
-        extras = ["pytest>=8,<10"]
-        deps = project / "tests/requirements.txt"
-        if deps.is_file():
-            for line in deps.read_text(encoding="utf-8").splitlines():
-                if line.strip() and not line.lstrip().startswith("#"):
-                    requirement = Requirement(line)
-                    if requirement.url:
-                        raise ValueError(f"{deps}: only package specifications are supported")
-                    extras.append(str(requirement))
-        downloads.extend(extras)
-        install.extend(extras)
+        extras = ["pytest>=8,<10", *package_requirements(project / "tests/requirements.txt")]
+    downloads.extend(extras)
+    install.extend(extras)
 
     if downloads:
         constraints = ["-c", str(root / "requirements-dev.txt")] if locked else []

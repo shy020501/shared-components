@@ -319,3 +319,112 @@ def test_missing_isolation_and_invalid_example_cannot_pass(tmp_path):
     error = invoke(tmp_path, "verify_portability.py", "--component", "solo", success=False)
     assert "exit status 13" in error
     assert "Isolated checks passed" not in error
+
+
+def test_integration_installs_only_host_requirements_offline(tmp_path):
+    vendor = tmp_path / "vendor"
+    fixture_component(vendor, "driver", package=True)
+    wheel = build_wheel(vendor / "components/fixtures/driver", vendor / "build")
+    env = dict(os.environ, PIP_NO_INDEX="1", PIP_FIND_LINKS=str(wheel.parent))
+    index(tmp_path, fixture_component(tmp_path, "one"), fixture_component(tmp_path, "two"))
+    host = tmp_path / "examples/combined"
+    write(host / "components.txt", "one\ntwo")
+    write(
+        host / "requirements.txt",
+        '\n # optional driver\nfixture-driver==0.1.0\nnot-required; python_version < "3.0"\n',
+    )
+    write(host / "verify.py", "import driver\nassert driver.value == 17\nprint('driver ready')")
+    assert "driver ready" in invoke(
+        tmp_path, "verify_portability.py", "--integration", "combined", env=env
+    )
+
+    write(host / "requirements.txt", "fixture-driver==9.0")
+    error = invoke(
+        tmp_path, "verify_portability.py", "--integration", "combined", env=env, success=False
+    )
+    assert "fixture-driver" in error and "driver ready" not in error
+    # The same filename in a single consumer must not affect independent or locked installs.
+    single = tmp_path / "examples/one_consumer"
+    write(single / "requirements.txt", "fixture-driver==9.0")
+    write(
+        single / "verify.py", "from importlib.util import find_spec\nassert not find_spec('driver')"
+    )
+    write(tmp_path / "requirements-dev.txt", "")
+    for flags in [("--component", "one"), ("--compatibility",)]:
+        assert "Isolated checks passed" in invoke(
+            tmp_path, "verify_portability.py", *flags, env=env
+        )
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "pkg @ https://example.invalid/pkg.whl",
+        "pkg @ file:///example.whl",
+        "pkg @ git+https://example.invalid/pkg",
+        "--extra-index-url https://example.invalid",
+        "-r other.txt",
+        "../local",
+        "local.whl",
+        "local.tar.xz",
+        "invalid input",
+        None,
+    ],
+)
+def test_reject_integration_requirement_before_install(tmp_path, content):
+    index(tmp_path, fixture_component(tmp_path, "one"), fixture_component(tmp_path, "two"))
+    host = tmp_path / "examples/combined"
+    write(host / "components.txt", "one\ntwo")
+    path = host / "requirements.txt"
+    if content is None:
+        path.symlink_to(tmp_path / "missing")
+    else:
+        write(path, content)
+    error = invoke(tmp_path, "verify_portability.py", "--integration", "combined", success=False)
+    assert (
+        "requirements.txt" in error and "example.invalid" not in error and "verify.py" not in error
+    )
+
+
+def test_runtime_inputs_intersect_markers_and_exclude_local_packages(tmp_path):
+    from packaging.requirements import Requirement
+
+    from scripts.compile_requirements import runtime_inputs
+
+    base = fixture_component(tmp_path, "base", package=True)
+    app = fixture_component(tmp_path, "app")
+    app["runtime"]["python"] = ">=3.11.2,<3.14"
+    app["dependencies"]["components"] = [{"id": "base", "version": base["version"]}]
+    app["dependencies"]["external"] = [
+        dict(
+            ecosystem="pypi",
+            name="driver",
+            version=">=2",
+            marker='sys_platform == "linux" or sys_platform == "win32"',
+        )
+    ]
+    lines = runtime_inputs({"app": app, "base": base})
+    (req,) = map(Requirement, lines)
+    assert req.name == "driver" and str(req.specifier) == ">=2"
+    for version, platform, active in [
+        ("3.10.1", "win32", False),
+        ("3.11.1", "linux", False),
+        ("3.11.2", "linux", True),
+        ("3.13.1", "darwin", False),
+        ("3.13.1", "win32", True),
+        ("3.14.0", "linux", False),
+    ]:
+        assert (
+            req.marker.evaluate({"python_full_version": version, "sys_platform": platform})
+            == active
+        )
+
+
+def test_unsupported_python_is_a_failure_even_with_a_marker(tmp_path):
+    item = fixture_component(tmp_path, "future")
+    item["runtime"]["python"] = ">=99"
+    dump(tmp_path / "components/fixtures/future/component.yaml", item)
+    index(tmp_path, item)
+    assert "unsupported Python" in invoke(
+        tmp_path, "verify_portability.py", "--compatibility", success=False
+    )

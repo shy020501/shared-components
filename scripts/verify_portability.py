@@ -41,12 +41,15 @@ def verify(
     targets: dict,
     *,
     host: Path | None = None,
+    host_requirements: list[str] | None = None,
     locked: bool = False,
     tests: bool = False,
 ) -> None:
     with tempfile.TemporaryDirectory(prefix="shared-components-") as directory:
         work = Path(directory).resolve()
-        requirements, modules = checks.prepare(root, catalog, targets, work, locked=locked)
+        requirements, modules = checks.prepare(
+            root, catalog, targets, work, locked=locked, host_requirements=host_requirements
+        )
         project = work / "host"
         web = {name: mode for name, mode in targets.items() if checks.react_web(catalog[name])}
         if host is not None:
@@ -152,7 +155,19 @@ def main() -> None:
             else:
                 host, names = integration_host(root, args.integration, catalog)
             targets = {name: catalog[name]["integration"]["default"] for name in names}
-            verify(root, catalog, targets, host=host, locked=args.compatibility)
+            extras = checks.package_requirements(host / "requirements.txt") if host else None
+            verify(
+                root,
+                catalog,
+                targets,
+                host=host,
+                host_requirements=extras,
+                locked=args.compatibility,
+            )
+            if args.compatibility:
+                packages = {name: "package" for name in names if checks.react_web(catalog[name])}
+                if packages:
+                    verify(root, catalog, packages, locked=True)
             return
 
         for name in [args.component] if args.component else sorted(catalog):

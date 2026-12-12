@@ -43,12 +43,14 @@ Shared Components는 여러 독립 프로젝트에서 재사용할 수 있는 Co
 
 ### 검증
 
-Linux에서 Python 3.10 이상과 venv, bubblewrap, Node.js 24, npm 11, Chromium 또는 Google Chrome을 준비한다. 전체 실행에는 모든 항목이 지원하는 Python을 사용한다. 준비 단계에서 PyPI 또는 로컬 wheel 공급원과 npm 공개 Registry가 필요하다. 저장소 루트에서 실행한다.
+전체 검증은 Linux에서 CPython 3.13과 venv, bubblewrap, Node.js 24, npm 11, Chromium 또는 Google Chrome으로 실행한다. 관리 도구와 Configuration은 [Python 3.10에서도 별도로 검증](docs/development/VALIDATION.md#python-버전별-검증)한다. Authentication은 Python 3.11 이상이 필요하다. 준비 단계에서 PyPI 또는 로컬 wheel 공급원과 npm 공개 Registry가 필요하다. 저장소 루트에서 실행한다.
 
 ```sh
-python3 -m venv .venv
-. .venv/bin/activate
+tools=$(mktemp -d)
+python3.13 -m venv "$tools/venv"
+. "$tools/venv/bin/activate"
 python -m pip install -r requirements-dev.txt
+python -m pip check
 python scripts/validate_registry.py
 python scripts/verify_components.py --repository
 python scripts/verify_portability.py
