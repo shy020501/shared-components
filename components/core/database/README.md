@@ -20,7 +20,7 @@ Python 3.10 이상에서 이 디렉터리를 기준으로 실행한다. SQLAlche
 python -m pip install 'SQLAlchemy>=2.0.38,<2.1' 'greenlet>=3.1,<4' 'aiosqlite>=0.20,<1'
 ```
 
-[실행 예제](examples/basic.py)를 호스트로 복사해 `python basic.py`를 실행하면 SQLite에서 `42`를 출력한다. aiosqlite가 없으면 드라이버 누락 오류를 처리해 설치 안내만 출력한다. 이 경우 실제 연결 검증은 아래의 드라이버별 명령으로 진행한다.
+[실행 예제](examples/basic.py)를 호스트로 복사해 `python basic.py`를 실행하면 SQLite에서 `42`를 출력한다. 공통 이식성 검사는 선택 드라이버를 설치하지 않으므로 이 예제에서 동기 URL 거부와 aiosqlite 누락 오류를 확인하고 설치 안내를 출력한다. 이 결과에는 SQL 실행이 포함되지 않는다. 실제 연결은 아래 드라이버별 명령으로 검증한다. wheel과 소스 복사 양쪽에서 SQLite를 검증할 때는 각 호스트에 aiosqlite와 Alembic을 설치하고 이 디렉터리의 `examples/`, `integration/`, `tests/`를 함께 복사한 뒤 호스트 루트에서 `python -m examples.basic`과 `python -m integration.verify sqlite`를 실행한다.
 
 ```python
 import asyncio
