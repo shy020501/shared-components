@@ -2,9 +2,9 @@
 
 ## 0.1.0 · 2026-12-12
 
-- ID는 `authentication`이고 출처는 `shy020501/shared-components`의 `components/services/authentication`이다. 배포 기준 커밋은 `05f01f49d66133d139b206efc83504d954f3ccae`다. Git 이력으로 보존하는 로컬 기준본이며 외부 레지스트리에 발행하지 않았다.
-- 소스 복사 대상은 `src/shared_authentication` 전체이며 Git tree ID는 `e68c9472548f869298179b4c0a6acf7916bcdaab`다.
-- 기준 파일은 `shared_components_authentication-0.1.0-py3-none-any.whl`이고 SHA-256은 `41154983b3f40292fed2ca72559977d52c9fdcb8094401e3ba4005f3020b2f49`다. Ubuntu 22.04 x86-64, CPython 3.13.18, build 1.6.1, Hatchling 1.33.0에서 기준 커밋의 루트 requirements-dev.txt로 두 번 빌드해 동일성을 확인했다. 런타임 잠금은 호스트가 별도로 보존한다.
+- ID는 `authentication`이고 출처는 `shy020501/shared-components`의 `components/services/authentication`이다. 배포 기준 커밋은 `fc50364baceace112ea48d28fab7ef515bd21a0f`다. Git 이력으로 보존하는 로컬 기준본이며 외부 레지스트리에 발행하지 않았다.
+- 소스 복사 대상은 `src/shared_authentication` 전체이며 Git tree ID는 `0f04f93c354c2487e0e580630fcc747c43723c76`다.
+- 기준 파일은 `shared_components_authentication-0.1.0-py3-none-any.whl`이고 SHA-256은 `df444c7aac837583b7f00b9a63ce244ea5839faf9d70bc7e9e773232ae7193d5`다. Ubuntu 22.04 x86-64, CPython 3.13.18, build 1.6.1, Hatchling 1.33.0에서 기준 커밋의 루트 requirements-dev.txt로 두 번 빌드해 동일성을 확인했다. 런타임 잠금은 호스트가 별도로 보존한다.
 - 최초 API는 create_auth, Auth, User, Limiter, Attempt와 metadata다. 유휴 1800초·절대 28800초를 기본으로 한다. 로그인 제한·인증 실패·검증 오류·장애의 HTTP 계약과 관리 함수는 [README](README.md), 직접 의존성과 시그니처는 [명세](component.yaml)에 있다. 다른 Component 의존성은 없다. [FastAPI 보안 수정](SECURITY.md)에 따라 Python 3.11 이상을 지원한다.
 
 ### 검토 후보와의 차이
@@ -13,7 +13,8 @@
 - GET /auth/csrf에 동일 출처 증거를 요구한다. 거부 시 쿠키를 설정하지 않는다. 비브라우저 클라이언트는 Origin을 명시한다. 취소된 해시 작업도 실제 완료 시점까지 동시 실행 수에 포함한다.
 - 로그인 재해시와 비밀번호 변경을 구분하는 auth_accounts.credential_version 열을 추가했다. 이전 후보로 생성한 테이블은 [이전 절차](README.md#최초-검토-후보에서-이전)를 적용한다. 소스 배포본에서 테스트 의존성 파일을 제외했다.
 - 미배포 중간 후보 `15cf6bba5b5cf0ecd3486912e5bed4734103bd72`의 wheel SHA-256은 `fb39d28ec4ced4d2a7b3b2d908a19314fc5d96d49013ca3fe515a356fe27ce92`다.
-- 가입 INSERT의 중첩 트랜잭션을 제거해 SQLite 커밋 전 장애 시 계정 생성을 롤백한다. 이메일은 로컬 파트의 ASCII 대문자만 소문자로 변환하며 도메인은 IDNA ASCII 형태로 보존한다. 두 이전 후보 모두 저장값에서 원문을 역산할 수 없어 이전 시 독립적인 주소 확인이 필요하다.
+- 가입 INSERT의 중첩 트랜잭션을 제거해 SQLite 커밋 전 장애 시 계정 생성을 롤백한다. 이메일은 로컬 파트의 ASCII 대문자만 소문자로 변환하며 도메인은 IDNA ASCII 형태로 보존한다. 후보 `5717713`과 `15cf6bb`는 저장값에서 원문을 역산할 수 없어 이전 시 독립적인 주소 확인이 필요하다.
+- 미배포 후보 `05f01f49d66133d139b206efc83504d954f3ccae`의 wheel SHA-256은 `41154983b3f40292fed2ca72559977d52c9fdcb8094401e3ba4005f3020b2f49`다. 이번 기준본은 로컬 파트의 ASCII 소문자화 후 NFC를 다시 적용해 공개 이메일을 재입력해도 계정과 로그인 제한 키가 유지된다. 기존 후보의 주소와 제한 기록은 [이전 절차](README.md#최초-검토-후보에서-이전)에 따라 충돌을 확인하고 이행한다.
 
 ### 복원 및 롤백
 
@@ -21,19 +22,19 @@
 
 ```sh
 set -e
-rev=05f01f49d66133d139b206efc83504d954f3ccae
+rev=fc50364baceace112ea48d28fab7ef515bd21a0f
 path=components/services/authentication
 restore=$(mktemp -d)
 mkdir "$restore/source"
 git archive "$rev:$path" | tar -xf - -C "$restore/source"
-test "$(git rev-parse "$rev:$path/src/shared_authentication")" = e68c9472548f869298179b4c0a6acf7916bcdaab
+test "$(git rev-parse "$rev:$path/src/shared_authentication")" = 0f04f93c354c2487e0e580630fcc747c43723c76
 git show "$rev:requirements-dev.txt" > "$restore/constraints.txt"
 python3 -m venv "$restore/builder"
 "$restore/builder/bin/python" -m pip install -c "$restore/constraints.txt" build hatchling
 "$restore/builder/bin/python" -m build --wheel --no-isolation --outdir "$restore" "$restore/source"
 (
   cd "$restore"
-  printf '%s  %s\n' 41154983b3f40292fed2ca72559977d52c9fdcb8094401e3ba4005f3020b2f49 \
+  printf '%s  %s\n' df444c7aac837583b7f00b9a63ce244ea5839faf9d70bc7e9e773232ae7193d5 \
     shared_components_authentication-0.1.0-py3-none-any.whl | sha256sum -c -
 )
 ```
