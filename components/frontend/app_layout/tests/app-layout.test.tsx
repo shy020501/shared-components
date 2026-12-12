@@ -171,3 +171,86 @@ test.each([
 ])("rejects invalid navigation %#", (...items) => {
   expect(() => render(<AppLayout navigation={items} />)).toThrow(TypeError);
 });
+
+test("custom content preserves the link name, target, selection and callback", async () => {
+  viewport("wide");
+  const onNavigate = vi.fn();
+  const renderNavigationItem = vi.fn<NonNullable<AppLayoutProps["renderNavigationItem"]>>((item, current) =>
+    <strong>{current ? "●" : "○"} {item.label}</strong>);
+  const { rerender } = render(
+    <AppLayout navigation={navigation} activeId="a" renderNavigationItem={renderNavigationItem}
+      onNavigate={onNavigate} panelPlacement="top" />,
+  );
+  expect(renderNavigationItem.mock.calls).toEqual([[navigation[0], true], [navigation[1], false]]);
+  const link = screen.getByRole("link", { name: "홈", current: "page" });
+  expect(link.getAttribute("href")).toBe("#home");
+  expect(link.textContent).toBe("● 홈");
+  await userEvent.setup().click(screen.getByText("● 홈"));
+  expect(onNavigate.mock.calls).toEqual([["a", "#home"]]);
+  rerender(<AppLayout navigation={navigation} activeId="b" renderNavigationItem={renderNavigationItem} />);
+  expect(screen.getByRole("link", { name: "홈" })).toBe(link);
+  expect(link.textContent).toBe("○ 홈");
+  expect(link.getAttribute("aria-current")).toBeNull();
+});
+
+test("changing the breakpoint transfers focus only on crossing and replaces listeners", async () => {
+  const queries = new Map(["48rem", "900px", "960px"].map(width => [
+    `(min-width: ${width})`,
+    { matches: width === "48rem", addEventListener: vi.fn(), removeEventListener: vi.fn() },
+  ]));
+  vi.stubGlobal("matchMedia", (query: string) => queries.get(query));
+  const { rerender, unmount } = render(<AppLayout navigation={navigation} />);
+  screen.getByRole("link", { name: "홈" }).focus();
+  rerender(<AppLayout navigation={navigation} breakpointPx={900} />);
+  const button = screen.getByRole("button", { expanded: false });
+  expect(document.activeElement).toBe(button);
+  const user = userEvent.setup();
+  await user.keyboard("{Enter}");
+  await user.tab();
+  const link = screen.getByRole("link", { name: "홈" });
+  rerender(<AppLayout navigation={navigation} breakpointPx={960} panelPlacement="top" />);
+  expect(screen.getByRole("button", { expanded: true })).toBe(button);
+  expect(document.activeElement).toBe(link);
+  await user.keyboard("{Escape}");
+  rerender(<AppLayout navigation={navigation} />);
+  expect(document.activeElement).toBe(screen.getByRole("complementary"));
+  unmount();
+  for (const query of queries.values()) {
+    expect(query.addEventListener).toHaveBeenCalled();
+    expect(query.removeEventListener.mock.calls).toEqual(query.addEventListener.mock.calls);
+  }
+});
+
+test.each([0, -1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1, "900", null])(
+  "rejects invalid breakpoint %# even without a panel", value => {
+    expect(() => render(<AppLayout breakpointPx={value as number} />)).toThrow(RangeError);
+  },
+);
+
+test.each([{ panelPlacement: "bottom" }, { renderNavigationItem: true }])(
+  "rejects invalid presentation option %#", option => {
+    expect(() => render(<AppLayout {...(option as AppLayoutProps)} />)).toThrow(TypeError);
+  },
+);
+
+test("rendered link content respects modified clicks and cancellation while open", async () => {
+  viewport("narrow");
+  const onNavigate = vi.fn();
+  let cancelled = false;
+  render(
+    <div onClickCapture={event => { if (cancelled) event.preventDefault(); }}>
+      <AppLayout navigation={navigation} onNavigate={onNavigate} panelPlacement="top"
+        renderNavigationItem={({ label }) => <span>→ {label}</span>} />
+    </div>,
+  );
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button"));
+  const content = screen.getByText("→ 홈");
+  await user.keyboard("{Control>}");
+  await user.click(content);
+  await user.keyboard("{/Control}");
+  cancelled = true;
+  await user.click(content);
+  expect(onNavigate).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { expanded: true })).toBeTruthy();
+});
