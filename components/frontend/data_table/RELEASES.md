@@ -1,5 +1,49 @@
 # Data Table 배포 이력
 
+## data_table 0.2.0 · 2026-12-13
+
+`shy020501/shared-components`의 `45b5e789b87c80e2193d5ed88d04ea8a1310053c`, 경로 `components/frontend/data_table`이 배포 기준이다. Git에서 복원하는 로컬 기준본으로 외부 레지스트리에 발행하지 않았다.
+
+| 대상 | 식별 정보 |
+| --- | --- |
+| 기본 소스 복사 | `src/` 전체, Git tree ID `8e3137a05d0b522a4473b94d207f99d71bec8abe` |
+| npm 패키지 | `@shared-components/data-table`, 파일 `shared-components-data-table-0.2.0.tgz` |
+| SHA-256 | `acaba005bd2275c0f6299d98060097ab75bef99cf02cea5a5dc67bae171336c3` |
+| 빌드 | Ubuntu 22.04.5 x86-64, Node.js 24.23.0, npm 11.21.3, 기준 커밋의 package.json과 package-lock.json v3 |
+| 검증 | CPython 3.13.18, React와 React DOM 19.3.1, TypeScript 6.0.3, Chrome 158.0.8127.107 |
+
+[useDataTable과 DataTableState](README.md#직접-그리는-목록--020)를 추가했다. 표와 직접 구성한 화면이 같은 검색, 필터, 안정 정렬, 페이지 이동과 행 교체 처리를 사용한다. Hook의 조작 함수는 지원하지 않는 열 ID에 TypeError, 잘못된 페이지에 RangeError를 던진다. 기존 표의 호출, 기본값, 오류, CSS와 지원 환경은 유지한다. React와 React DOM 각각 `^19.0.0`인 한 쌍 외에 추가 의존성은 없다. 기존 표의 이행 작업은 없다.
+
+소스 복사와 npm 설치 각각에서 기존 17건과 Hook 4건, 호스트 CSS 진단, 이전·현재 예제와 [브라우저 비교 시험](tests/browser.mjs)을 확인했다. 1280px와 320px에서 각 13개 상태가 일치했다. 기존 Web 0.1.3의 프런트엔드 빌드와 테스트 10건도 통과했다. 이번 검증은 실제 화면 읽기 프로그램, 다른 OS·브라우저, Docker와 HTTPS 서버 실행을 포함하지 않는다.
+
+### 0.2.0 복원과 롤백
+
+저장소 루트의 POSIX 셸에서 위 도구 버전으로 실행한다. README가 포함되므로 기준 커밋에서 복원한다.
+
+```sh
+(
+  set -eu
+  restore=$(mktemp -d)
+  umask 022
+  revision=45b5e789b87c80e2193d5ed88d04ea8a1310053c
+  component=components/frontend/data_table
+  test "$(git rev-parse "$revision:$component/src")" = 8e3137a05d0b522a4473b94d207f99d71bec8abe
+  git archive "$revision:$component" > "$restore/source.tar"
+  mkdir "$restore/source"
+  tar -xf "$restore/source.tar" -C "$restore/source"
+  cd "$restore/source"
+  npm pack --offline --ignore-scripts --pack-destination "$restore"
+  cd "$restore"
+  archive=shared-components-data-table-0.2.0.tgz
+  printf '%s  %s\n' acaba005bd2275c0f6299d98060097ab75bef99cf02cea5a5dc67bae171336c3 "$archive" | sha256sum -c -
+  tar -xzf "$archive"
+  diff -r source/src package/src
+  printf '%s\n' "$restore"
+)
+```
+
+불일치하면 설치를 중단한다. 검증한 tarball이나 소스 사본, 패치와 호스트 잠금을 함께 보관한다. 0.1.0으로 되돌릴 때는 Hook 도입 전 호스트 코드와 잠금으로 복귀하고 아래 0.1.0 기준본을 복원한다. 두 방식 모두 [검증과 업데이트](README.md#검증과-업데이트)를 반복한다. 영속 데이터 이행은 없다.
+
 ## data_table 0.1.0 · 2026-12-12
 
 최초 배포 기준은 `shy020501/shared-components`의 `f983065ce77c711dacd487e11516675d1aac0d79`, 경로는 `components/frontend/data_table`이다. 로컬 기준본이며 외부 레지스트리에 발행하지 않았다.
