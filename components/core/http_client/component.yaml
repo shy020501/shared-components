@@ -9,6 +9,8 @@ languages: [Python]
 frameworks: []
 features:
   - HTTPX 전송 풀을 재사용하고 컨텍스트 종료 시 정리한다.
+  - 양쪽 모두 timeout을 각 단계에 최대 2,147,483초까지 적용한다.
+  - 성공 응답의 elapsed는 마지막 전송부터 본문 종료까지의 timedelta다.
   - 본문 없는 GET·HEAD의 연결 실패와 미소비 502·503·504만 상한 내에서 재시도한다.
   - 원본 예외를 연결하지 않고 오류 종류와 상태 코드, 시도 횟수를 반환한다.
 runtime:
@@ -45,11 +47,13 @@ public_api:
       HttpClient와 같은 제한과 실패 규칙이다.
       async request(method: str, url: str | httpx.URL, *, headers: Mapping[str, str] | None = None,
       params: Mapping[str, str | int | float | bool | None] | None = None, json: object = None)
-      -> httpx.Response는 취소를 전파한다. async with 종료 또는 await aclose()로 풀을 닫는다.
+      -> httpx.Response는 읽기 취소를 지원하며 반복 취소 시에도 응답 정리 후 취소를 전파한다. async with 종료 또는 await aclose()로 풀을 닫는다.
   - name: shared_http_client.HttpClientError
     signature: >-
       HttpClientError(kind: Literal["timeout", "transport", "status"], status: int | None, attempts: int)
-    description: Exception 하위 타입이다. kind, 수신한 status 또는 None, 최초 시도를 포함한 attempts를 제공한다.
+    description: >-
+      Exception 하위 타입이다. kind, 수신한 status 또는 None, 최초 시도를 포함한 attempts를 제공한다.
+      읽기와 정리가 모두 실패하면 읽기 오류를 유지한다. 호출자 예외나 원본 오류를 연결하지 않는다.
 integration:
   default: package
   package:

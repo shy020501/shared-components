@@ -65,6 +65,7 @@ def test_request_and_lifetime(client_type):
         json={"count": 3},
     )
     assert response.status_code == 201
+    assert response.elapsed.total_seconds() >= 0
     assert response.is_closed and response.json() == {"ok": True}
     request = response.request
     assert request.headers["X-Shared"] == "shared"
@@ -358,3 +359,141 @@ def test_nested_connect_timeout_stays_timeout(client_type):
         send(client_type(timeout=1, max_attempts=3, transport=transport))
     assert caught.value.args == ("timeout", None, 1)
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize("timeout", [2_147_483, 2_147_484, 1e20])
+def test_large_timeout_is_portable(client_type, timeout):
+    client = client_type(timeout=timeout, transport=Transport(lambda request: httpx.Response(204)))
+    response = send(client)
+    assert response.request.extensions["timeout"] == dict.fromkeys(
+        ("read", "connect", "pool", "write"), 2_147_483
+    )
+
+
+@pytest.mark.parametrize(
+    "status,read_fails,kind",
+    [
+        (200, True, "timeout"),
+        (200, False, "transport"),
+        (401, False, "status"),
+        (503, False, "status"),
+    ],
+)
+def test_stream_close_failure_preserves_first_error(client_type, status, read_fails, kind):
+    class Stream(BrokenStream):
+        def __iter__(self):
+            yield b"partial"
+            if read_fails:
+                raise httpx.ReadTimeout("read")
+
+        def close(self):
+            self.closed = True
+            raise httpx.CloseError("close")
+
+    stream = Stream()
+    transport = Transport(lambda request: httpx.Response(status, stream=stream))
+    with pytest.raises(HttpClientError) as caught:
+        send(client_type(timeout=1, transport=transport, max_attempts=3))
+    assert caught.value.args == (kind, status, 1)
+    assert caught.value.__cause__ is caught.value.__context__ is None
+    assert stream.closed
+
+
+@pytest.mark.parametrize("outcome", ["status", "transport", "timeout"])
+def test_request_during_host_exception(client_type, outcome):
+    marker = secrets.token_hex()
+
+    def handler(request):
+        if outcome == "status":
+            return httpx.Response(403)
+        if outcome == "timeout":
+            raise httpx.ReadTimeout(marker)
+        raise httpx.ConnectError(marker)
+
+    def check(error):
+        assert error.kind == outcome
+        assert error.__context__ is error.__cause__ is None
+        assert marker not in "".join(traceback.format_exception(error))
+
+    client = client_type(timeout=1, transport=Transport(handler))
+
+    async def run():
+        async with client:
+            try:
+                raise ValueError(marker)
+            except ValueError:
+                with pytest.raises(HttpClientError) as caught:
+                    await client.request("GET", URL)
+                check(caught.value)
+
+    if client_type is AsyncHttpClient:
+        asyncio.run(run())
+    else:
+        with client:
+            try:
+                raise ValueError(marker)
+            except ValueError:
+                with pytest.raises(HttpClientError) as caught:
+                    client.request("GET", URL)
+                check(caught.value)
+
+
+@pytest.mark.parametrize("resource", ["stream", "pool"])
+@pytest.mark.parametrize("fail", [False, True])
+def test_repeated_cancel_waits_for_cleanup(resource, fail):
+    async def run():
+        started = asyncio.Event()
+        release = asyncio.Event()
+        closed = asyncio.Event()
+
+        async def cleanup():
+            started.set()
+            await release.wait()
+            closed.set()
+            if fail:
+                raise httpx.CloseError("cleanup")
+
+        class Stream(httpx.AsyncByteStream):
+            async def __aiter__(self):
+                yield b"done"
+
+            async def aclose(self):
+                if resource == "stream":
+                    await cleanup()
+
+        class SlowTransport(Transport):
+            async def aclose(self):
+                if resource == "pool":
+                    await cleanup()
+
+        client = AsyncHttpClient(
+            timeout=1, transport=SlowTransport(lambda r: httpx.Response(200, stream=Stream()))
+        )
+        async with client:
+            operation = client.request("GET", URL) if resource == "stream" else client.aclose()
+
+            async def caller():
+                # Check inside the task: Python 3.10 drops the cancellation
+                # message when another task awaits a cancelled task.
+                with pytest.raises(asyncio.CancelledError, match="first"):
+                    await operation
+                assert closed.is_set()
+
+            task = asyncio.create_task(caller())
+            await asyncio.wait_for(started.wait(), 1)
+            for message in ("first", "second"):
+                task.cancel(message)
+                await asyncio.sleep(0)
+            release.set()
+            await asyncio.wait_for(task, 1)
+
+    asyncio.run(run())
+
+
+def test_configuration_error_during_host_exception(client_type):
+    try:
+        raise ValueError(secrets.token_hex())
+    except ValueError:
+        with pytest.raises(ValueError) as caught:
+            client_type(timeout=0)
+        assert caught.value.__context__ is caught.value.__cause__ is None

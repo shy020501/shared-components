@@ -44,12 +44,13 @@ def server(caplog):
                     pass
                 return
             status = 503 if self.path.startswith("/fail") else 200
-            self.close_connection = status == 503
+            truncated = self.path.startswith("/truncated")
+            self.close_connection = status == 503 or truncated
             body = marker.encode()
             try:
                 self.send_response(status)
                 self.send_header("Set-Cookie", "s=" + marker)
-                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Content-Length", str(len(body) + int(truncated)))
                 self.end_headers()
                 self.wfile.write(body)
             except OSError:
@@ -176,3 +177,64 @@ def test_no_nested_connect_retries(asynchronous, caplog):
     assert (
         sum("connect_tcp.started" in record.message for record in caplog.get_records("call")) == 2
     )
+
+
+def test_large_timeout(server):
+    url, marker, *_ = server
+    with HttpClient(timeout=1e20) as client:
+        response = client.request("GET", url)
+        assert response.text == marker
+        assert response.elapsed.total_seconds() >= 0
+
+    async def run():
+        async with AsyncHttpClient(timeout=1e20) as client:
+            response = await client.request("GET", url)
+            assert response.text == marker
+            assert response.elapsed.total_seconds() >= 0
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("path", ["/", "/fail", "/truncated"])
+def test_cancel_during_response_close_releases_only_slot(server, path):
+    url, marker, clients, _, disconnected = server
+
+    async def run():
+        closing = asyncio.Event()
+        release = asyncio.Event()
+        finished = asyncio.Event()
+
+        class ObservedTransport(httpx.AsyncHTTPTransport):
+            async def handle_async_request(self, request):
+                original = request.extensions["trace"]
+
+                async def observe(event, info):
+                    await original(event, info)
+                    if event.endswith(".response_closed.started"):
+                        closing.set()
+                        await release.wait()
+                    if event.endswith(".response_closed.complete"):
+                        finished.set()
+
+                request.extensions["trace"] = observe
+                return await super().handle_async_request(request)
+
+        transport = ObservedTransport(limits=httpx.Limits(max_connections=1))
+        async with AsyncHttpClient(timeout=1, transport=transport) as client:
+            task = asyncio.create_task(client.request("GET", url + path))
+            await asyncio.wait_for(closing.wait(), 2)
+            task.cancel()
+            await asyncio.sleep(0)
+            task.cancel()
+            await asyncio.sleep(0)
+            release.set()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(task, 2)
+            assert finished.is_set()
+            response = await client.request("GET", url)
+            assert response.text == marker
+            assert response.elapsed.total_seconds() >= 0
+            assert len(clients) == 2
+        assert await asyncio.to_thread(disconnected.wait, 2)
+
+    asyncio.run(run())

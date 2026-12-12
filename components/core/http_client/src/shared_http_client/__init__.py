@@ -5,9 +5,11 @@ from __future__ import annotations
 import asyncio
 import math
 import time
-from collections.abc import Mapping
+from collections.abc import Coroutine, Mapping
+from contextlib import suppress
+from datetime import timedelta
 from types import TracebackType
-from typing import Literal
+from typing import Any, Literal, NoReturn
 
 import httpcore
 import httpx
@@ -28,16 +30,30 @@ class HttpClientError(Exception):
         super().__init__(kind, status, attempts)
 
 
+def _raise_clean(error: Exception) -> NoReturn:
+    # "from None" hides the caller's active exception but keeps a reference.
+    # Clear that link after Python has attached it, then re-raise unchanged.
+    try:
+        raise error from None
+    except Exception:
+        error.__context__ = None
+        raise
+
+
+# Whole seconds representable by poll implementations using signed 32-bit ms.
+_MAX_TIMEOUT = (2**31 - 1) // 1000
+
+
 def _timeout(timeout: float, max_attempts: int) -> httpx.Timeout:
     if type(max_attempts) is not int or max_attempts < 1:
-        raise ValueError("max_attempts must be a positive integer")
+        _raise_clean(ValueError("max_attempts must be a positive integer"))
     if type(timeout) in (float, int) and timeout > 0:
         try:
             if math.isfinite(timeout):
-                return httpx.Timeout(float(timeout))
+                return httpx.Timeout(min(float(timeout), _MAX_TIMEOUT))
         except OverflowError:
             pass
-    raise ValueError("timeout must be positive and finite")
+    _raise_clean(ValueError("timeout must be positive and finite"))
 
 
 def _headers(headers: Mapping[str, str] | None) -> httpx.Headers:
@@ -45,7 +61,7 @@ def _headers(headers: Mapping[str, str] | None) -> httpx.Headers:
         return httpx.Headers(headers)
     except (ValueError, TypeError, AttributeError):
         pass
-    raise ValueError("invalid headers")
+    _raise_clean(ValueError("invalid headers"))
 
 
 class _Trace:
@@ -53,6 +69,7 @@ class _Trace:
 
     def __init__(self) -> None:
         self.timed_out = False
+        self.closing = False
 
     def sync(self, event: str, info: dict[str, object]) -> None:
         if event == "connection.retry.started":
@@ -67,6 +84,8 @@ class _Trace:
             info.clear()
 
     async def async_(self, event: str, info: dict[str, object]) -> None:
+        if event.endswith(".response_closed.started"):
+            self.closing = True
         self.sync(event, info)
 
 
@@ -92,6 +111,9 @@ def _status(response: httpx.Response, attempt: int, retry: bool) -> HttpClientEr
 def _failure(
     exc: Exception, status: int | None, attempt: int, retry: bool
 ) -> HttpClientError | None:
+    if status is not None and not 200 <= status < 300:
+        # Closing an error response failed. Keep the original status and stop.
+        return HttpClientError("status", status, attempt)
     if retry and status is None and isinstance(exc, httpx.ConnectError):
         return None
     if isinstance(exc, httpx.TimeoutException):
@@ -120,7 +142,7 @@ class HttpClient:
 
     def __enter__(self) -> HttpClient:
         if self._closed:
-            raise RuntimeError("client is closed")
+            _raise_clean(RuntimeError("client is closed"))
         return self
 
     def __exit__(
@@ -143,7 +165,7 @@ class HttpClient:
                 return
             except Exception:
                 pass
-            raise RuntimeError("transport close failed")
+            _raise_clean(RuntimeError("transport close failed"))
 
     def request(
         self,
@@ -156,7 +178,7 @@ class HttpClient:
     ) -> httpx.Response:
         for attempt in range(1, self._limit + 1):
             if self._closed:
-                raise RuntimeError("client is closed")
+                _raise_clean(RuntimeError("client is closed"))
             retry = False
             status = None
             try:
@@ -171,23 +193,66 @@ class HttpClient:
                     extensions={"timeout": self._timeout.as_dict(), "trace": _Trace().sync},
                 )
                 retry = _retry(request, attempt, self._limit)
+                started = time.monotonic()
                 response = self._transport.handle_request(request)
                 try:
                     response.request = request
                     status = response.status_code
                     if response.is_success:
                         response.read()
+                        response.close()
+                        response.elapsed = timedelta(seconds=time.monotonic() - started)
                         return response
                     error = _status(response, attempt, retry)
-                finally:
-                    response.close()
+                except BaseException:
+                    with suppress(Exception):
+                        response.close()
+                    raise
+                response.close()
             except Exception as exc:
                 error = _failure(exc, status, attempt, retry)
-            # Raising outside the handler also drops the implicit context.
             if error is not None:
-                raise error
+                _raise_clean(error)
             time.sleep(_delay(attempt))
         raise AssertionError("unreachable")
+
+
+async def _finish(
+    operation: Coroutine[Any, Any, None],
+    *,
+    response: httpx.Response | None = None,
+    trace: _Trace | None = None,
+) -> None:
+    """Forward cancellation once to an active read, never to cleanup."""
+    task = asyncio.create_task(operation)
+    try:
+        await asyncio.shield(task)
+    except asyncio.CancelledError:
+        # HTTPX marks the response closed *before* awaiting stream.aclose().
+        # HTTPcore can also start closing internally on a failed read.
+        if (
+            response is not None
+            and not response.is_closed
+            and trace is not None
+            and not trace.closing
+        ):
+            task.cancel()
+        while not task.done():
+            with suppress(asyncio.CancelledError, Exception):
+                await asyncio.shield(task)
+        if not task.cancelled():
+            task.exception()  # Consume cleanup failures without masking cancellation.
+        raise
+
+
+async def _consume(response: httpx.Response) -> None:
+    try:
+        await response.aread()
+    except BaseException:
+        with suppress(Exception):
+            await response.aclose()
+        raise
+    await response.aclose()
 
 
 class AsyncHttpClient:
@@ -211,7 +276,7 @@ class AsyncHttpClient:
 
     async def __aenter__(self) -> AsyncHttpClient:
         if self._closed:
-            raise RuntimeError("client is closed")
+            _raise_clean(RuntimeError("client is closed"))
         return self
 
     async def __aexit__(
@@ -230,11 +295,11 @@ class AsyncHttpClient:
         if not self._closed:
             self._closed = True
             try:
-                await self._transport.aclose()
+                await _finish(self._transport.aclose())
                 return
             except Exception:
                 pass
-            raise RuntimeError("transport close failed")
+            _raise_clean(RuntimeError("transport close failed"))
 
     async def request(
         self,
@@ -247,43 +312,35 @@ class AsyncHttpClient:
     ) -> httpx.Response:
         for attempt in range(1, self._limit + 1):
             if self._closed:
-                raise RuntimeError("client is closed")
+                _raise_clean(RuntimeError("client is closed"))
             retry = False
             status = None
             try:
                 merged = self._headers.copy()
                 merged.update(headers or {})
+                trace = _Trace()
                 request = httpx.Request(
                     method,
                     url,
                     headers=merged,
                     params=params,
                     json=json,
-                    extensions={"timeout": self._timeout.as_dict(), "trace": _Trace().async_},
+                    extensions={"timeout": self._timeout.as_dict(), "trace": trace.async_},
                 )
                 retry = _retry(request, attempt, self._limit)
+                started = time.monotonic()
                 response = await self._transport.handle_async_request(request)
-                try:
-                    response.request = request
-                    status = response.status_code
-                    if response.is_success:
-                        await response.aread()
-                        return response
-                    error = _status(response, attempt, retry)
-                except asyncio.CancelledError:
-                    # A broken custom stream must not replace cancellation.
-                    try:
-                        await response.aclose()
-                    except Exception:
-                        pass
-                    raise
-                finally:
-                    if not response.is_closed:
-                        await response.aclose()
+                response.request = request
+                status = response.status_code
+                if response.is_success:
+                    await _finish(_consume(response), response=response, trace=trace)
+                    response.elapsed = timedelta(seconds=time.monotonic() - started)
+                    return response
+                error = _status(response, attempt, retry)
+                await _finish(response.aclose())
             except Exception as exc:
                 error = _failure(exc, status, attempt, retry)
-            # Raising outside the handler also drops the implicit context.
             if error is not None:
-                raise error
+                _raise_clean(error)
             await asyncio.sleep(_delay(attempt))
         raise AssertionError("unreachable")
