@@ -110,16 +110,26 @@ class Auth:
         limiter: Limiter,
         lifetime_seconds: int,
         idle_seconds: int,
+        *,
+        window_seconds: int = 600,
+        identifier_limit: int = 5,
+        ip_limit: int = 30,
     ):
         _check_origin(origin)
         for duration in (lifetime_seconds, idle_seconds):
             if type(duration) is not int or not 0 < duration <= 2**31 - 1:
                 raise ValueError("invalid session duration")
+        for value in (window_seconds, identifier_limit, ip_limit):
+            if type(value) is not int or not 0 < value <= 2**31 - 1:
+                raise ValueError("invalid login limit")
         if not callable(getattr(limiter, "attempt", None)):
             raise TypeError("expected a login limiter")
         self._sessions = sessions
         self._origin = origin
         self._limiter = limiter
+        self._window_seconds = window_seconds
+        self._identifier_limit = identifier_limit
+        self._ip_limit = ip_limit
         self._lifetime = lifetime_seconds
         self._idle = idle_seconds
         self._cookies = CookieTransport(cookie_name=COOKIE, cookie_samesite="strict")
@@ -244,7 +254,11 @@ class Auth:
         complete = False
         try:
             async with self._limiter.attempt(
-                email, ip, window_seconds=600, identifier_limit=5, ip_limit=30
+                email,
+                ip,
+                window_seconds=self._window_seconds,
+                identifier_limit=self._identifier_limit,
+                ip_limit=self._ip_limit,
             ) as attempt:
                 if type(attempt.retry_after) is not int or attempt.retry_after < 0:
                     raise ValueError
@@ -334,5 +348,17 @@ def create_auth(
     limiter: Limiter,
     lifetime_seconds: int = 28800,
     idle_seconds: int = 1800,
+    window_seconds: int = 600,
+    identifier_limit: int = 5,
+    ip_limit: int = 30,
 ) -> Auth:
-    return Auth(sessions, origin, limiter, lifetime_seconds, idle_seconds)
+    return Auth(
+        sessions,
+        origin,
+        limiter,
+        lifetime_seconds,
+        idle_seconds,
+        window_seconds=window_seconds,
+        identifier_limit=identifier_limit,
+        ip_limit=ip_limit,
+    )

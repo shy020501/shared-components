@@ -11,7 +11,7 @@ import pytest_asyncio
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 from fastapi import Depends, FastAPI, HTTPException
-from shared_authentication import User, create_auth, metadata
+from shared_authentication import Attempt, Auth, User, create_auth, metadata
 from sqlalchemy import event, select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -737,3 +737,103 @@ async def test_public_email_roundtrip_after_ascii_lowercase(host, browser, data)
         )
         assert blocked.status_code == 429
         assert blocked.headers["retry-after"] == "600"
+
+
+@pytest.mark.parametrize("name", ["window_seconds", "identifier_limit", "ip_limit"])
+async def test_invalid_login_policy(name):
+    for value in (None, True, False, 0, -1, 2**31, "1", 1.0, float("inf"), float("nan")):
+        with pytest.raises(ValueError, match="invalid login limit"):
+            create_auth(async_sessionmaker(), origin=ORIGIN, limiter=Window(), **{name: value})
+
+
+@pytest.mark.parametrize(
+    ("options", "expected"),
+    [
+        ({}, (600, 5, 30)),
+        ({"window_seconds": 1200}, (1200, 5, 30)),
+        ({"identifier_limit": 1}, (600, 1, 30)),
+        ({"ip_limit": 2}, (600, 5, 2)),
+        ({"window_seconds": 1, "identifier_limit": 1, "ip_limit": 1}, (1, 1, 1)),
+        (
+            dict.fromkeys(("window_seconds", "identifier_limit", "ip_limit"), 2**31 - 1),
+            (2**31 - 1,) * 3,
+        ),
+    ],
+)
+async def test_limiter_arguments(host, data, options, expected):
+    calls = []
+
+    class Recorder:
+        @asynccontextmanager
+        async def attempt(self, identifier, ip, *, window_seconds, identifier_limit, ip_limit):
+            calls.append((identifier, ip, (window_seconds, identifier_limit, ip_limit)))
+            yield Attempt(retry_after=17)
+
+    limiter = Recorder()
+    for auth in (
+        create_auth(host[2], origin=ORIGIN, limiter=limiter, **options),
+        Auth(host[2], ORIGIN, limiter, 28800, 1800, **options),
+    ):
+        app = FastAPI()
+        app.include_router(auth.router)
+        async with client(app, "::ffff:192.0.2.5") as http:
+            blocked = await http.post("/auth/login", headers=await csrf(http), json=data)
+            assert blocked.status_code == 429 and blocked.headers["retry-after"] == "17"
+            no_cookie(blocked)
+    assert calls == [("login@example.org", "192.0.2.5", expected)] * 2
+
+
+@pytest.mark.parametrize("same_identifier", [True, False])
+async def test_concurrent_login_policy(host, data, same_identifier, caplog):
+    limiter = Window()
+    auth = create_auth(
+        host[2],
+        origin=ORIGIN,
+        limiter=limiter,
+        window_seconds=900,
+        identifier_limit=1,
+        ip_limit=2,
+    )
+    app = FastAPI()
+    app.include_router(auth.router)
+    async with client(app) as http:
+        headers = await csrf(http)
+        assert (await http.post("/auth/register", headers=headers, json=data)).status_code == 202
+        wrong = secrets.token_urlsafe()
+        requests = [
+            http.post(
+                "/auth/login",
+                headers=headers,
+                json=PrivateFields(
+                    email=data["email"] if same_identifier else f"user{i}@example.org",
+                    password=wrong,
+                ),
+            )
+            for i in range(4)
+        ]
+        responses = await asyncio.gather(*requests)
+        allowed = 1 if same_identifier else 2
+        assert sorted(r.status_code for r in responses) == [401] * allowed + [429] * (4 - allowed)
+        assert len(limiter.history["127.0.0.1"]) == allowed
+        limiter.now = 899.1
+        blocked = await http.post("/auth/login", headers=headers, json=data)
+        assert blocked.status_code == 429 and blocked.headers["retry-after"] == "1"
+        limiter.now = 900
+        for phase in ("read", "write"):
+            limiter.outage = phase
+            failure = await http.post("/auth/login", headers=headers, json=data)
+            assert failure.status_code == 503
+            responses.append(failure)
+        observed = caplog.text
+        for result in [*responses, blocked]:
+            no_cookie(result)
+            assert result.headers["cache-control"] == "no-store"
+            observed += result.text + str(result.headers)
+        if any(
+            s in observed
+            for s in (data["password"], wrong, headers["X-CSRF-Token"], http.cookies[COOKIE])
+        ):
+            pytest.fail("sensitive value in login failure", pytrace=False)
+        assert (await http.get("/auth/me")).status_code == 401
+        limiter.outage = None
+        await login(http, data, False)
