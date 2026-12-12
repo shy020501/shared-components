@@ -1,0 +1,71 @@
+schema_version: 1
+id: form_system
+name: Form System
+version: "0.1.0"
+category: frontend
+summary: React 폼의 입력을 검증하고 중복 제출을 막으며 실패한 입력을 유지한다.
+tags: [form, validation, react, accessibility]
+languages: [TypeScript]
+frameworks: [React]
+features:
+  - 필드별 검증, 오류 설명 연결과 첫 오류 포커스
+  - 비동기 제출 잠금, 실패 후 재시도와 초기화
+  - 기본 입력과 호스트의 제어형 커스텀 입력 연결
+runtime:
+  node: ">=24"
+requirements:
+  - 호스트가 React와 React DOM 한 쌍, TSX와 CSS 번들러, 브라우저 DOM을 제공한다.
+  - 호스트가 초기값, 입력과 검증 규칙, 제출 콜백을 제공한다.
+  - 정적 배포에 별도 OS·CPU 제약, 영속 저장소, 쓰기 권한이나 외부 서비스가 필요 없다.
+dependencies:
+  external:
+    - {ecosystem: npm, name: react, version: "^19.0.0"}
+    - {ecosystem: npm, name: react-dom, version: "^19.0.0"}
+    - {ecosystem: npm, name: react-hook-form, version: "^7.93.0"}
+  components: []
+public_api:
+  - name: Form
+    signature: "Form<T extends FieldValues>(props: FormProps<T>): React.JSX.Element"
+    description: 제출 시 검증하고 첫 오류에 포커스한다. 유효하면 호스트 콜백을 호출하고 실패하면 입력을 유지한다.
+  - name: FormProps
+    signature: "type FormProps<T extends FieldValues> = { defaultValues: T; onSubmit: (values: T) => void | Promise<void>; children: (fields: FormFields<T>) => ReactNode; className?: string }"
+    description: 마운트 초기값, 제출 콜백, 폼 내부 렌더 함수와 선택적 CSS 클래스
+  - name: FormFields
+    signature: >-
+      type FormFields<T extends FieldValues> = {
+      register: <K extends FieldPath<T>>(name: K, options?: RegisterOptions<T, K>) => UseFormRegisterReturn<K> & Description;
+      control: Control<T>; describe: (name: FieldPath<T>) => Description;
+      errors: FieldErrors<T>; isSubmitting: boolean; submitError: string | undefined; reset: () => void }
+    description: 입력 등록, 제어형 입력 연결, 필드별 ARIA 속성(Description은 선택적인 aria-invalid와 aria-describedby), 오류와 제출 상태, 초기값 복원
+integration:
+  default: source_copy
+  source_copy:
+    include: [src]
+    install: |
+      src 전체를 호스트에 복사하고 공개 이름을 복사한 index.ts에 매핑한다.
+      npm install 'react@^19.0.0' 'react-dom@^19.0.0' 'react-hook-form@^7.93.0'
+  package:
+    name: "@shared-components/form-system"
+    manifest: package.json
+    install: |
+      npm pack --ignore-scripts
+      호스트에서 React와 React DOM 19 한 쌍을 제공하고 npm install --ignore-scripts ./shared-components-form-system-0.1.0.tgz
+usage: |
+  import { Form } from "@shared-components/form-system";
+  const names: string[] = [];
+  function save(data: { name: string }) { names.push(data.name); }
+  const view = <Form defaultValues={{ name: "" }} onSubmit={save}>
+    {({ register }) => <><label>이름<input {...register("name", { required: true })} /></label><button>저장</button></>}
+  </Form>;
+verification: |
+  python ../../../scripts/validate_registry.py --component form_system
+  python ../../../scripts/verify_components.py --component form_system
+  python ../../../scripts/verify_portability.py --component form_system
+paths:
+  readme: README.md
+  source: src
+  example: examples/basic.tsx
+  tests: tests
+limitations:
+  - React Web 전용이다. 등록한 입력의 검증은 제출 시에만 실행한다.
+  - 제출 중 초기화는 무시한다. 요청 취소, 서버 검증과 영속화는 호스트가 맡는다.

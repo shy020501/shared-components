@@ -1,0 +1,85 @@
+# Form System
+
+React Web에서 입력 검증과 비동기 제출을 함께 관리하는 폼이다. 호스트는 입력, 레이블, 검증 규칙, 제출할 작업을 정한다. 필드 경로별 타입과 검증, 제어형 입력 연결은 React Hook Form에 맡긴다. 여러 단계의 데이터 보존, 서버 검증, 요청 취소가 필요하면 호스트에서 구현한다.
+
+## 설치
+
+Node.js 24 이상과 TSX, ESM, CSS를 처리하는 브라우저 번들러가 필요하다. 호스트가 `react`와 `react-dom`을 같은 19 버전 한 쌍으로 제공한다(각 `^19.0.0`). 런타임 의존성은 `react-hook-form@^7.93.0`이다. 다른 Shared Component는 필요 없다.
+
+- **소스 복사(기본)**. [src](src) 전체를 호스트의 `src/form_system/`에 복사한다. 호스트 루트에서 `npm install 'react-hook-form@^7.93.0'`을 실행한다. TypeScript의 `compilerOptions.paths`에 `"@shared-components/form-system": ["./src/form_system/index.ts"]`를 추가하고 번들러에도 동일한 매핑을 적용한다. 상대 경로와 CSS 선언을 보존한다.
+- **npm 패키지**. Component 루트에서 `npm pack --ignore-scripts`를 실행한다. 파일 목록과 SHA-256을 확인하고 호스트 루트에 옮겨 `npm install --ignore-scripts --strict-peer-deps ./shared-components-form-system-0.1.0.tgz`로 설치한다. 이 패키지의 TSX와 CSS도 번들링 대상에 포함한다. 호스트가 직접 Controller를 사용하면 같은 React Hook Form을 직접 의존성으로 선언한다.
+
+## 사용 예
+
+```tsx
+import { Form } from "@shared-components/form-system";
+
+type Contact = { name: string };
+
+export function ContactForm({ save }: { save: (data: Contact) => Promise<void> }) {
+  return (
+    <Form<Contact> defaultValues={{ name: "" }} onSubmit={save} className="contact">
+      {({ register, isSubmitting, reset }) => (
+        <>
+          <label>이름<input {...register("name", { required: "이름을 입력하세요." })} /></label>
+          <button type="submit">{isSubmitting ? "저장 중" : "저장"}</button>
+          <button type="button" onClick={reset}>초기화</button>
+        </>
+      )}
+    </Form>
+  );
+}
+```
+
+[브라우저 예제](examples/basic.tsx)는 예약자와 시간대를 받는다. `#root`가 있는 페이지에서 `verify()`를 호출하면 빈 폼 제출, 지연된 첫 요청의 실패, 같은 값으로 재시도, 초기화를 확인한다. 성공하면 다시 입력할 수 있는 폼이 남고 실패하면 예외를 던진다. 예제의 제출은 메모리에서만 실행한다.
+
+## 공개 계약
+
+[진입점](src/index.ts)에서 값 `Form`과 타입 `FormProps`, `FormFields`를 named import한다. [타입 정의](src/Form.tsx)에서 `T extends FieldValues`는 호스트의 폼 데이터다.
+
+| 이름 | 동작 |
+| --- | --- |
+| `Form<T>(props: FormProps<T>)` | 브라우저 기본 검증과 페이지 이동을 막는 form 요소를 반환한다. `className?: string`은 기본 `sc-form`에 추가된다. |
+| `defaultValues: T` | 필수다. 마운트 시 모든 필드의 초기값을 제공한다. 객체를 변경하지 않는다. 다른 레코드를 열려면 React의 key를 변경한다. |
+| `onSubmit: (values: T) => void \| Promise<void>` | 필수다. 검증에 성공한 값을 한 번 전달한다. 서버가 실패하면 호스트가 throw 또는 reject해야 한다. |
+| `children: (fields: FormFields<T>) => ReactNode` | 필수다. 아래 속성으로 입력과 버튼을 렌더한다. 내부에 다른 form을 넣지 않는다. |
+
+### FormFields 속성
+
+- `register(name, options?)`의 결과를 입력에 펼친다. React Hook Form의 `FieldPath<T>`, `RegisterOptions`와 반환 속성에 오류 설명 속성을 더한다. 규칙 기본값은 없다. 예를 들어 숫자는 숫자 초기값과 `valueAsNumber: true`를 함께 사용한다. 기본 텍스트 값은 문자열이며 공백 제거는 자동으로 하지 않는다.
+- `control`은 React Hook Form의 `Control<T>`다. 제어형 입력에서는 `Controller`에 넘기고 실제 입력에 `{...field} {...describe(field.name)}`를 전달한다. 같은 필드에 register를 중복 적용하지 않는다. 사용자 정의 입력은 ref, 이름, 입력·포커스 이벤트, ARIA 속성을 실제 포커스 가능한 DOM 요소까지 전달한다.
+- `errors: FieldErrors<T>`는 초기에는 비어 있다. 제출할 때마다 검증한다. 다음 제출이나 초기화까지 이전 오류가 보일 수 있다. 중첩 경로는 `profile.name`처럼 점으로 구분한다. `describe(name)`은 오류가 없으면 빈 객체, 있으면 `aria-invalid`와 오류 설명을 가리키는 `aria-describedby`를 반환한다. 첫 번째 포커스 가능한 오류 입력으로 DOM 순서에 따라 이동한다. 설명은 폼 끝의 경고 영역에 일반 텍스트로 표시한다. 메시지가 없는 규칙의 기본 문구는 “입력값을 확인해 주세요.”다.
+- `isSubmitting`은 기본 false다. 검증과 제출 중 내부 fieldset이 비활성화되고 폼에 aria-busy가 설정된다. 같은 폼의 중복 제출과 초기화는 무시한다. DOM 밖에서 작동하는 커스텀 컨트롤은 이 값을 사용해 호스트가 비활성화한다.
+- `submitError: string | undefined`는 초기에는 undefined다. 검증 함수나 제출 콜백에서 예외가 발생하면 “제출하지 못했습니다. 다시 시도해 주세요.”를 표시한다. 원래 예외를 기록하거나 화면에 표시하지 않는다. 다음 제출 시작 또는 초기화 시 지운다. 예상 가능한 필드 오류는 검증 함수에서 설명 문자열로 반환한다.
+- `reset(): void` 또는 `type="reset"` 버튼으로 최초 값과 빈 오류 상태를 복원한다. 성공하거나 실패해도 자동으로 초기화하지 않는다. 마운트가 끝나면 폼 상태가 사라진다. 검증 중 언마운트하면 제출을 시작하지 않는다. 이미 시작한 요청은 호스트가 관리한다.
+
+## 테마와 운영 조건
+
+```css
+.contact {
+  --sc-form-gap: 1rem;
+  --sc-form-error-color: #ad162b;
+}
+```
+
+[로컬 CSS](src/form.css)의 기본 간격은 0.75rem, 오류 색상은 currentColor다. 배경과 대비되는 색상, 레이블과 업무별 문구는 호스트가 정한다. 필드 이름과 검증 규칙은 신뢰할 수 있는 코드에서 정한다. 검증 메시지에는 입력 원문과 민감값을 넣지 않는다. 브라우저 입력은 서버에서 다시 검증한다. 호스트는 서버 중복 처리 방지와 요청 제한 시간도 관리한다.
+
+React Native, Expo와 서버 전용 실행은 지원하지 않는다. 폼 밖의 입력, 동적 필드 배열 편집 및 파일 입력 복구는 검증 범위 밖이다. React Hook Form에서 등록 해제한 필드와 disabled 옵션을 지정한 값은 제출에서 빠질 수 있다. 호스트가 값 타입과 변환 규칙을 일치시켜야 한다.
+
+소비자 이미지 빌드 시 호스트 잠금으로 설치하고 타입 검사와 번들링을 거쳐 HTML, JS, CSS만 정적 배포한다. 런타임에 별도 OS·CPU 제약, 시스템 드라이버, 환경변수, 네트워크 서비스, 관리자 권한, 쓰기 권한이나 볼륨이 필요 없다. 재시작이나 새로고침 시 입력을 복원하지 않는다. 서버 비밀을 번들에 넣지 않는다.
+
+## 검증과 업데이트
+
+Ubuntu 22.04 x86-64, Node.js 24.23.0, npm 11.21.3, React와 React DOM 19.3.1, React Hook Form 7.93.0, TypeScript 6.0.3, Vitest 5.1.2, jsdom 31.2.0과 Chrome 158.0.8127.107에서 시험했다. 개발 의존성은 [package.json](package.json)의 devDependencies와 개별 잠금에 있다. 전체 버전 범위와 다른 브라우저는 시험하지 않았다.
+
+저장소 루트에서 Python 검증 환경, bubblewrap, Node.js 24, npm 11과 Chrome을 준비해 실행한다.
+
+```sh
+python scripts/validate_registry.py --component form_system
+python scripts/verify_components.py --component form_system
+python scripts/verify_portability.py --component form_system
+```
+
+[사용자 이벤트 테스트](tests/form.test.tsx)는 필수값, 수량 경계, 오류와 재제출, 초기화와 언마운트를 확인한다. 두 반입 방식 모두 원본과 격리된 소비자에서 타입 검사와 실제 브라우저 예제를 통과해야 한다.
+
+최초 버전은 0.1.0이다. 저장소의 [배포 이력](RELEASES.md)에서 기준 커밋, 복원과 롤백 절차를 확인한다. 업데이트 전 기존 tarball 또는 복사본, 사용자 패치와 호스트 잠금을 별도로 보관하고 새 환경에서 검증한다.
