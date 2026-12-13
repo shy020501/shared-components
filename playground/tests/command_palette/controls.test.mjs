@@ -4,27 +4,32 @@ import { renderConsumer } from '../shared/consumer.mjs'
 export default async function controls({ page, baseURL, capture }) {
   // 격리한 미리보기 안에서 수첩이 추가한 키 구독과 3초 모의 실행만 추적한다.
   await page.addInitScript(() => {
+    if (window === window.top) return
     const listeners = new Map()
     const timers = new Set()
-    const stats = window.tripStats = { listeners, timers, calls: 0 }
-    const add = document.addEventListener.bind(document)
-    const remove = document.removeEventListener.bind(document)
-    document.addEventListener = function (type, fn, options) {
-      if (type !== 'keydown' || !document.querySelector('.trip-notes') || typeof fn !== 'function') {
-        return add(type, fn, options)
+    const stats = window.tripStats = { listeners, timers, calls: 0, forwarded: 0 }
+    window.addEventListener('keydown', event => {
+      if (event.key.toLowerCase() === 'k' && (event.ctrlKey || event.metaKey)) stats.forwarded++
+    })
+    // 개발 서버는 미리보기의 초기 document를 교체하므로 실제 등록 대상에 위임한다.
+    const add = Document.prototype.addEventListener
+    const remove = Document.prototype.removeEventListener
+    Document.prototype.addEventListener = function (type, fn, options) {
+      if (this !== document || type !== 'keydown' || !this.querySelector('.trip-notes') || typeof fn !== 'function') {
+        return add.call(this, type, fn, options)
       }
       function counted(event) {
         stats.calls++
         fn.call(this, event)
       }
       listeners.set(fn, counted)
-      add(type, counted, options)
+      add.call(this, type, counted, options)
     }
-    document.removeEventListener = function (type, fn, options) {
-      if (type === 'keydown' && listeners.has(fn)) {
-        remove(type, listeners.get(fn), options)
+    Document.prototype.removeEventListener = function (type, fn, options) {
+      if (this === document && type === 'keydown' && listeners.has(fn)) {
+        remove.call(this, type, listeners.get(fn), options)
         listeners.delete(fn)
-      } else remove(type, fn, options)
+      } else remove.call(this, type, fn, options)
     }
     const schedule = window.setTimeout
     const cancel = window.clearTimeout
@@ -40,14 +45,17 @@ export default async function controls({ page, baseURL, capture }) {
   const trigger = frame.getByRole('button', { name: '명령 열기' })
   const input = frame.getByRole('combobox', { name: '명령 검색' })
   const dialog = frame.getByRole('dialog')
-  const stories = page.getByRole('treegrid')
+  const search = page.getByRole('searchbox', { name: 'Search for components' })
+  // 개발 모드에서 행의 접근 가능한 이름에 추가 작업 단축키가 붙는다.
+  const story = name => page.getByRole('treegrid').getByRole('row')
+    .filter({ has: page.getByText(name, { exact: true }) })
   const controls = page.getByRole('tab', { name: /Controls/ })
   const reset = page.getByRole('button', { name: 'Reset controls' })
   const radio = name => page.getByRole('radio', { name, exact: true }).check()
   const slider = name => page.getByRole('slider', { name, exact: true })
   const stats = () => frame.locator('body').evaluate(() => {
-    const { calls, listeners, timers } = window.tripStats
-    return { calls, listeners: listeners.size, timers: timers.size }
+    const { calls, listeners, timers, forwarded } = window.tripStats
+    return { calls, listeners: listeners.size, timers: timers.size, forwarded }
   })
   async function copy(part, check) {
     await page.getByRole('tab', { name: 'Code' }).click()
@@ -76,8 +84,11 @@ export default async function controls({ page, baseURL, capture }) {
   await frame.getByText('Alt + J').waitFor()
   await controls.press('Alt+j')
   assert.equal((await stats()).calls, 0)
-  await trigger.press('Control+k')
+  await trigger.press('ControlOrMeta+k')
   assert.equal(await dialog.count(), 0)
+  assert.equal((await stats()).forwarded, 1)
+  await search.and(page.locator(':focus')).waitFor()
+  await page.keyboard.press('Escape')
   await trigger.press('Alt+j')
   await input.waitFor()
   assert.equal((await stats()).listeners, 0)
@@ -112,15 +123,26 @@ export default async function controls({ page, baseURL, capture }) {
   await reset.click()
   await frame.getByText('4개 명령').waitFor()
   await frame.locator('[data-vertical="false"]').waitFor()
-  await trigger.press('Control+k')
-  await input.fill('next')
-  await input.press('Enter')
+  const forwarded = (await stats()).forwarded
+  await trigger.focus()
+  for (const [shortcut, action] of [['Meta+k', 'Escape'], ['Control+k', 'Enter']]) {
+    await page.keyboard.press(shortcut)
+    await input.waitFor()
+    assert(await input.evaluate(el => document.hasFocus() && el === document.activeElement))
+    await page.keyboard.type('next')
+    assert.equal(await input.inputValue(), 'next')
+    assert.equal(await search.inputValue(), '')
+    assert.equal((await stats()).forwarded, forwarded)
+    if (action === 'Enter') await capture('palette-shortcut')
+    await page.keyboard.press(action)
+    await dialog.waitFor({ state: 'hidden' })
+    assert(await trigger.evaluate(el => document.hasFocus() && el === document.activeElement))
+  }
   await frame.getByRole('textbox', { name: '오래된 책방 메모' }).waitFor()
-  assert(await trigger.evaluate(el => el === document.activeElement))
   await reset.click()
   await frame.getByRole('textbox', { name: '해안 산책로 메모' }).waitFor()
 
-  await stories.getByRole('row', { name: '맞춤 · 명령 설명과 실행 상태', exact: true }).click()
+  await story('맞춤 · 명령 설명과 실행 상태').click()
   await frame.locator('.trip-menu').waitFor()
   await radio('검색 키워드')
   await radio('파랑')
@@ -128,6 +150,7 @@ export default async function controls({ page, baseURL, capture }) {
   await radio('첫 실행 실패')
   await frame.getByText(/명령별 첫 실행/).waitFor()
   await slider('delay').press('Home')
+  await page.waitForFunction(() => new URLSearchParams(location.search).get('args')?.split(';').includes('delay:100'))
   await trigger.press('Alt+j')
   await dialog.getByText('이동 · 2').waitFor()
   await dialog.getByText('back · 뒤로').waitFor()
@@ -169,8 +192,8 @@ export default async function controls({ page, baseURL, capture }) {
   assert.equal((await stats()).timers, 0)
   assert.equal((await stats()).listeners, 1)
   const before = await stats()
-  await stories.getByRole('row', { name: 'Search & Selection', exact: true }).click()
-  await stories.getByRole('row', { name: '기본 · 독서 모임', exact: true }).click()
+  await story('Search & Selection').click()
+  await story('기본 · 독서 모임').click()
   await frame.locator('.club-shelf').waitFor()
   await frame.getByRole('button', { name: '초기화' }).press('Alt+j')
   assert.deepEqual(await stats(), { ...before, listeners: 0 })
