@@ -108,3 +108,38 @@ for (const [name, count, weight] of [
   }
   console.log({ name, count, maxMs, rssKiB: process.resourceUsage().maxRSS });
 }
+
+// A second separator borrows only from its suffix. Compare a mixed domain
+// large enough to overflow the interval table with an independent enumeration.
+const tail = Array.from({ length: 15 }, (_, i) => {
+  const w = 2 + 2 ** i / 2 ** 16;
+  return pane(String(i), w, w + (i === 4 ? 2 ** -36 : 0), true);
+});
+const anchored = [pane("prefix", 0, 100, false), main, ...tail];
+const saved = { ...Object.fromEntries(tail.map(p => [p.id, 0])), prefix: 59.875, main: 40.125 };
+const split = prepareBoundaries(anchored, saved);
+for (const delta of [-100, -15.25, -9.125, -5, -1, 100]) {
+  for (const key of [false, true]) {
+    let expected = saved.main, bestDistance = Infinity;
+    const wanted = saved.main + delta;
+    for (let mask = 0; mask < 2 ** tail.length; mask++) {
+      let lo = saved.main, hi = saved.main;
+      for (const [i, p] of tail.entries()) {
+        if (mask & (1 << i)) { lo -= p.max; hi -= p.min; }
+      }
+      const value = Math.max(lo, Math.min(hi, wanted));
+      if (key && (value - saved.main) * Math.sign(delta) < 1e-8) continue;
+      const d = Math.abs(value - wanted);
+      if (d < bestDistance || (d === bestDistance && value < expected)) {
+        bestDistance = d;
+        expected = value;
+      }
+    }
+    const next = split.move(1, delta, key);
+    assert.equal(split.target(1, delta, key), expected);
+    assert.equal(next.main, expected);
+    assert.equal(next.prefix, saved.prefix);
+    assert(fits(anchored, next));
+  }
+}
+console.log("fixed sums and one narrow interval: 12 anchored exhaustive comparisons passed");

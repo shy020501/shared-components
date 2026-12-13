@@ -6,6 +6,7 @@ type Drag = {
   pointerId: number;
   origin: number;
   available: number;
+  lastPosition?: number;
   next?: Sizes;
 };
 
@@ -69,9 +70,12 @@ export function usePointerResize(
     const drag = active.current;
     if (!drag || event.pointerId !== drag.pointerId || event.currentTarget !== drag.handle) return;
     const { handle, available, origin } = drag;
-    const delta = (horizontal ? event.clientX : event.clientY) - origin;
+    const position = horizontal ? event.clientX : event.clientY;
+    if (position === drag.lastPosition) return;
+    const delta = position - origin;
     const { sizes, offset } = project(handle, delta * 100 / available);
     drag.next = sizes;
+    drag.lastPosition = position;
     handle.style.setProperty("--sc-drag-offset", offset * available / 100 + "px");
     handle.setAttribute("data-preview", "");
   }

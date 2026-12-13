@@ -1,6 +1,6 @@
 import { Fragment, useId, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Group, Panel, Separator, type GroupImperativeHandle } from "react-resizable-panels";
-import { collapse, equalSizes, fits, fromEngine, prepareBoundaries, restore, same, validate,
+import { collapse, equalSizes, fits, fromEngine, prepareBoundaries, prepareConstraints, restore, same, validate,
   type ResizablePanelProps, type Sizes } from "./layout";
 import { usePointerResize } from "./usePointerResize";
 import "./panels.css";
@@ -35,9 +35,13 @@ function Split({
   const [, reconcile] = useReducer(n => n + 1, 0);
   const horizontal = orientation === "horizontal";
 
-  const revision = JSON.stringify(panels.map(({ id, min, max, collapsible }) =>
-    [id, current[id], min, max, collapsible]));
-  const boundaries = useMemo(() => prepareBoundaries(panels, current), [revision]);
+  const constraintKey = JSON.stringify(panels.map(({ id, min, max, collapsible }) => [id, min, max, collapsible]));
+  const constraints = useMemo(() => prepareConstraints(panels), [constraintKey]);
+  const revision = JSON.stringify([constraintKey, panels.map(({ id }) => current[id])]);
+  const boundaries = useMemo(() => prepareBoundaries(panels, current, constraints), [revision]);
+  const limits = useMemo(() => panels.slice(0, -1).map((_, i) => ({
+    low: boundaries.target(i, -100, true), high: boundaries.target(i, 100, true),
+  })), [boundaries]);
   function project(handle: HTMLDivElement, delta: number, key = false) {
     const index = panels.findIndex(({ id }) => domIds.get(id) === handle.getAttribute("aria-controls"));
     if (index < 0) return { sizes: current, offset: 0 };
@@ -74,13 +78,9 @@ function Split({
   // just the two limits when its own layout subscription repaints them.
   useLayoutEffect(() => {
     const handles = element.current!.querySelectorAll(":scope > .sc-panel-handle");
-    const limits = Array.from(handles, (handle, i) => {
-      const low = boundaries.target(i, -100, true);
-      const high = boundaries.target(i, 100, true);
-      return { handle, low, high };
-    });
+    const entries = Array.from(handles, (handle, i) => ({ handle, ...limits[i] }));
     function sync() {
-      for (const { handle, low, high } of limits) {
+      for (const { handle, low, high } of entries) {
         const now = Number(handle.getAttribute("aria-valuenow"));
         const min = String(Math.min(now, Number(low.toFixed(3))));
         const max = String(Math.max(now, Number(high.toFixed(3))));
@@ -93,7 +93,7 @@ function Split({
       attributeFilter: ["aria-valuemin", "aria-valuemax", "aria-valuenow"] });
     sync();
     return () => observer.disconnect();
-  }, [boundaries, display]);
+  }, [limits, display]);
 
   // Track only committed transitions. A rejected controlled proposal must never
   // replace the last expanded snapshot. Also reconcile after a rejected gesture.

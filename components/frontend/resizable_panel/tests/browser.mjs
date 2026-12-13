@@ -40,10 +40,11 @@ const { outputFiles } = await build({
           document.querySelector("#root").dir = props.controlled ? "rtl" : "ltr";
           flushSync(() => root.render(<Trio key={++sequence} {...props} />));
         };
-        window.large = ({ weights, vertical, sizes }) => {
-          const panels = [{ id: "main", label: "Main", content: "Main" },
+        window.large = ({ weights, vertical, sizes, leading, mixed }) => {
+          const panels = [...(leading ? [{ id: "prefix", label: "Prefix", content: "Prefix" }] : []),
+            { id: "main", label: "Main", content: "Main" },
             ...weights.map((size, i) => ({ id: String(i), label: String(i), content: i,
-              collapsible: true, min: size, max: size }))];
+              collapsible: true, min: size, max: size + (i === mixed ? 2 ** -36 : 0) }))];
           const t = performance.now();
           flushSync(() => root.render(<ResizablePanel panels={panels} sizes={sizes}
             orientation={vertical ? "vertical" : "horizontal"} onSizesChange={log}
@@ -807,6 +808,128 @@ async function largeLayout(page) {
   await cdp.detach();
 }
 
+async function longDrag(page) {
+  await page.setViewportSize({ width: 1600, height: 1600 });
+  const cdp = await page.context().newCDPSession(page);
+  const cases = [
+    [20, "binary", false], [32, "equal", false], [32, "binary", false],
+    [31, "irregular", true], [32, "binary", true], [32, "irregular", true],
+    [32, "mixed", true], [33, "irregular", true], [34, "irregular", true],
+  ];
+  for (const [n, kind, leading] of cases) {
+    let seed = 567891;
+    const weights = Array.from({ length: n }, (_, i) => {
+      seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5;
+      if (kind === "equal") return 2;
+      return kind === "irregular" ? 1.75 + 0.5 * (seed >>> 0) / 2 ** 32 : 2 + 2 ** (i - n);
+    });
+    const mixed = kind === "mixed" ? 4 : undefined;
+    const closed = Object.fromEntries(weights.map((_, i) => [i, 0]));
+    closed.main = leading ? 40.125 : 100;
+    if (leading) closed.prefix = 59.875;
+    const alternate = { ...closed, 0: weights[0], main: closed.main - weights[0] };
+    for (const vertical of [false, true]) {
+      await page.goto(url + "long");
+      const axis = vertical ? "height" : "width";
+      // Leave exactly 400px of panel space after all 24px separators.
+      await page.addStyleTag({ content: ".sc-resizable {height: 1500px} .sc-panel-group {" +
+        axis + ":" + (400 + 24 * (n + Number(leading))) + "px !important}" });
+      const render = (sizes, m = mixed) => page.evaluate(props => window.large(props),
+        { weights, vertical, leading, mixed: m, sizes });
+      const base = await cdp.send("Runtime.getHeapUsage");
+      const mountMs = await render(closed);
+      const handle = page.getByRole("separator", { name: "Main 크기" });
+      const samples = [];
+      await handle.evaluate(el => {
+        window.writes = 0;
+        window.times = {};
+        const set = el.style.setProperty.bind(el.style);
+        el.style.setProperty = (name, ...args) => {
+          if (name === "--sc-drag-offset") window.writes++;
+          return set(name, ...args);
+        };
+        for (const type of ["pointermove", "pointerup", "pointercancel"]) {
+          let start;
+          addEventListener(type, () => { start = performance.now(); }, true);
+          addEventListener(type, () => {
+            (window.times[type] ??= []).push(performance.now() - start);
+          });
+        }
+      });
+      const value = () => handle.evaluate(el => Number(el.getAttribute("aria-valuenow")));
+      const box = await handle.boundingBox();
+      const x = box.x + box.width / 2, y = box.y + box.height / 2;
+      const point = d => ({ x: x - (vertical ? 0 : d), y: y - (vertical ? d : 0) });
+      const move = async d => { const p = point(d); await page.mouse.move(p.x, p.y); };
+      const touch = (type, d) => cdp.send("Input.dispatchTouchEvent", {
+        type, touchPoints: d === undefined ? [] : [point(d)],
+      });
+      const preview = () => handle.evaluate(el => parseFloat(el.style.getPropertyValue("--sc-drag-offset")));
+      const events = () => page.evaluate(() => window.events);
+      const frame = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve(true))));
+      for (const mode of ["mouse", "touchCancel"]) {
+        if (mode === "mouse") { await move(0); await page.mouse.down(); }
+        else await touch("touchStart", 0);
+        const previous = await events();
+        let offset = 0;
+        for (const d of [20, 135]) {
+          if (mode === "mouse") await move(d);
+          else await touch("touchMove", d);
+          await frame();
+          const nextOffset = await preview();
+          assert(nextOffset < offset);
+          offset = nextOffset;
+          assert.deepEqual(await events(), previous);
+        }
+        const writes = await page.evaluate(() => window.writes);
+        if (mode === "mouse") await page.mouse.up();
+        else await touch("touchCancel");
+        assert.equal(await page.evaluate(() => window.writes), writes);
+        const after = await events();
+        assert.equal(after.length, previous.length + 1);
+        const next = after.at(-1);
+        if (leading) assert.equal(next.prefix, closed.prefix);
+        assert(Math.abs(4 * (next.main - closed.main) - offset) < 0.01);
+        assert(Math.abs(Object.values(next).reduce((a,b) => a+b, 0) - 100) <= 1e-8);
+        weights.forEach((w, i) => assert(next[i] === 0 ||
+          (next[i] >= w && next[i] <= w + (i === mixed ? 2 ** -36 : 0))));
+        if (n === 32 && kind === "binary") assert.equal(next.main, closed.main - (34 + (2 ** 17 - 1) / 2 ** 32));
+        if (n === 32 && kind === "irregular") assert.equal(next.main, 6.375000000931323);
+        samples.push(await render(next), await render(closed));
+        assert(Math.abs(await value() - closed.main) < 0.001);
+      }
+      // Same coordinates in a replaced gesture cannot commit an old map.
+      await move(0); await page.mouse.down(); await move(135);
+      samples.push(await render(alternate, mixed === undefined ? 0 : -1));
+      await page.mouse.up();
+      assert.equal((await events()).length, 2);
+      assert.equal(await handle.getAttribute("data-preview"), null);
+      samples.push(await render(closed));
+      await move(0); await page.mouse.down(); await move(135);
+      assert(Number.isFinite(await preview()));
+      await cdp.send("HeapProfiler.collectGarbage");
+      const live = await cdp.send("Runtime.getHeapUsage");
+      await page.evaluate(() => window.show(0));
+      await page.mouse.up();
+      await frame();
+      assert.equal((await events()).length, 2);
+      assert.equal((await page.evaluate(() => window.resources())).captures, 0);
+      await cdp.send("HeapProfiler.collectGarbage");
+      const cleared = await cdp.send("Runtime.getHeapUsage");
+      // React can retain the current and previous constraint sets. Account
+      // for both shared indexes plus host buffers, and check their release.
+      assert(live.backingStorageSize - base.backingStorageSize < 5 * 2 ** 20);
+      assert(cleared.backingStorageSize - base.backingStorageSize < 2 ** 20);
+      const times = await page.evaluate(() => Object.fromEntries(Object.entries(window.times)
+        .map(([type, values]) => [type, Math.max(...values)])));
+      console.log("long", JSON.stringify({ n, kind, vertical, leading, mountMs,
+        replaceMs: Math.max(...samples), ...times, liveBacking: live.backingStorageSize,
+        clearedBacking: cleared.backingStorageSize, baseBacking: base.backingStorageSize }));
+    }
+  }
+  await cdp.detach();
+}
+
 let browser;
 try {
   browser = await chromium.launch({ executablePath: process.argv[2] });
@@ -840,6 +963,7 @@ try {
   }
   await edges(page);
   await largeLayout(page);
+  await longDrag(page);
   assert.deepEqual(errors, []);
   console.log("Chrome", browser.version(), "passed");
 } finally {

@@ -159,31 +159,110 @@ function addOptional(rest: Range[], [min, max]: Range): Range[] | undefined {
   return merged;
 }
 
+// Each half indexes at most 2^16 exact sums. All prefix tables in both
+// halves together occupy less than 2 MiB, shared across a committed layout.
+const halfLimit = 16;
+const zero = Float64Array.of(0);
+
+function append(sorted: Float64Array, weight: number) {
+  const merged = new Float64Array(sorted.length * 2);
+  let closed = 0, open = 0;
+  for (let i = 0; i < merged.length; i++) {
+    if (open === sorted.length || (closed < sorted.length && sorted[closed] <= sorted[open] + weight)) {
+      merged[i] = sorted[closed++];
+    } else {
+      merged[i] = sorted[open++] + weight;
+    }
+  }
+  return merged;
+}
+
+function fixedSums(weights: readonly number[]) {
+  const split = Math.min(halfLimit, Math.ceil(weights.length / 2));
+  const halves = [[zero], [zero]];
+  function table(side: number, count: number) {
+    const tables = halves[side];
+    while (tables.length <= count) {
+      const last = tables.length - 1;
+      tables.push(append(tables[last], weights[side * split + last]));
+    }
+    return tables[count];
+  }
+  return {
+    capacity: split + halfLimit,
+    pair(count: number) {
+      const first = Math.min(count, split);
+      return [table(1, count - first), table(0, first)] as const;
+    },
+  };
+}
+
+function lowerBound(sorted: Float64Array, target: number, addend: number) {
+  let low = 0, high = sorted.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (addend + sorted[mid] < target) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+}
+
+// Find a pair sum inside [low, high], or the closest on either side.
+// Walking opposite ends discards an entire row or column on each step.
+// When one half is short, binary search avoids walking the longer table.
+function adjacentSums(small: Float64Array, large: Float64Array, low: number, high: number) {
+  let below = -Infinity, above = Infinity;
+  if (small.length * Math.log2(large.length + 1) < large.length) {
+    for (const x of small) {
+      const j = lowerBound(large, low, x);
+      if (j < large.length) {
+        const sum = x + large[j];
+        if (sum <= high) return [sum];
+        above = Math.min(above, sum);
+      }
+      if (j > 0) below = Math.max(below, x + large[j - 1]);
+    }
+  } else {
+    let i = Math.max(0, lowerBound(small, low, large.at(-1)!) - 1);
+    let j = Math.min(large.length - 1, lowerBound(large, high, small[0]));
+    while (i < small.length && j >= 0) {
+      const sum = small[i] + large[j];
+      if (sum < low) { below = Math.max(below, sum); i++; }
+      else if (sum > high) { above = Math.min(above, sum); j--; }
+      else return [sum];
+    }
+  }
+  return [below, above].filter(Number.isFinite);
+}
+
 function partialSums(values: number[]) {
   const result = [0];
   for (const value of values) result.push(result.at(-1)! + value);
   return result;
 }
 
-export function prepareBoundaries(panels: readonly Pane[], sizes: Sizes) {
+export function prepareConstraints(panels: readonly Pane[]) {
   const ranges = panels.map(rangeOf);
-  const initial = panels.map(({ id }) => sizes[id]);
   const end = panels.length;
-  const totals: number[] = [];
   const mandatory: Range[] = [];
   const optional: Range[] = []; // reverse panel order, shared by every separator
+  const weights: number[] = [];
+  const bands: Range[] = [];
+  const weightCounts = [0];
   const count: number[] = [];
   const openMin = [0], openMax = [0];
-  totals[end] = count[end] = 0;
+  count[end] = 0;
   mandatory[end] = [0, 0];
   for (let i = end - 1; i >= 0; i--) {
-    totals[i] = totals[i + 1] + initial[i];
     const [low, high] = mandatory[i + 1];
     const [min, max] = ranges[i][0];
     mandatory[i] = [low + min, high + max];
     if (ranges[i].length === 2) {
       const opened = ranges[i][1];
       optional.push(opened);
+      if (opened[0] === opened[1]) weights.push(opened[0]);
+      else bands.push(opened);
+      weightCounts.push(weights.length);
       openMin.push(openMin.at(-1)! + opened[0]);
       openMax.push(openMax.at(-1)! + opened[1]);
     }
@@ -191,6 +270,7 @@ export function prepareBoundaries(panels: readonly Pane[], sizes: Sizes) {
   }
   // Share one suffix index across handles. Shorter suffixes can use a
   // temporary index; they are never all retained by the committed layout.
+  const points = fixedSums(weights);
   const empty = { count: 0, intervals: [[0, 0]] as Range[] };
   let cached = empty;
   let overflow = Infinity;
@@ -235,10 +315,38 @@ export function prepareBoundaries(panels: readonly Pane[], sizes: Sizes) {
       if (bound === undefined || best === bound) continue;
       const indexed = suffix(n);
       const table = indexed.intervals;
+      const weightCount = weightCounts[n];
+      const pointCount = Math.min(weightCount, points.capacity);
+      if (pointCount > indexed.count) {
+        // Gaps between counts of open panes need no pair walk. Both extremes
+        // for each count are attainable even when other sums lie in between.
+        const options = optional.slice(0, n);
+        const lows = partialSums(options.map(r => r[0]).sort((a, b) => a - b));
+        const highs = partialSums(options.map(r => r[1]).sort((a, b) => b - a));
+        for (let k = 0; k <= n; k++) {
+          record(candidate(baseLow + lows[k], baseHigh + lows[k]));
+          record(candidate(baseLow + highs[k], baseHigh + highs[k]));
+        }
+        const needsSearch = lows.some((low, k) => {
+          const possible = candidate(baseLow + low, baseHigh + highs[k]);
+          return possible !== undefined && possible !== best && Math.abs(possible - desired) <= distance;
+        });
+        if (!needsSearch) continue;
+      }
+      const pair = pointCount > indexed.count ? points.pair(pointCount) : undefined;
       const goal = total - clamp(desired, min, max);
       // With a fixed prefix interval both ends of the translated table still
       // increase. The two neighbors of the goal suffice, including ties.
       function neighbors(low: number, high: number) {
+        if (pair) {
+          let result: number | undefined;
+          for (const sum of adjacentSums(pair[0], pair[1], goal - high, goal - low)) {
+            const value = candidate(low + sum, high + sum);
+            if (value !== undefined && (result === undefined ||
+                Math.abs(value - desired) <= Math.abs(result - desired))) result = value;
+          }
+          return result;
+        }
         let left = 0, right = table.length;
         while (left < right) {
           const mid = Math.floor((left + right) / 2);
@@ -257,7 +365,9 @@ export function prepareBoundaries(panels: readonly Pane[], sizes: Sizes) {
       // Split the remaining choices by the number opened. For r of the
       // first k panes, their minimum sum is at least the r smallest minima;
       // their maximum sum is at most the r largest maxima among those k.
-      const rest = optional.slice(indexed.count, n).sort((a, b) => a[1] - b[1]);
+      const rest = pair ? bands.slice(0, n - weightCount).concat(
+        weights.slice(pointCount, weightCount).map(w => [w, w] as Range)) : optional.slice(indexed.count, n);
+      rest.sort((a, b) => a[1] - b[1]);
       const lows = rest.map(([low]) => low);
       const openLow = partialSums(lows);
       const smallest = partialSums(lows.sort((a, b) => a - b));
@@ -272,8 +382,11 @@ export function prepareBoundaries(panels: readonly Pane[], sizes: Sizes) {
             continue;
           }
           // Widen the pruning envelope for floating point subtraction.
-          const optimistic = neighbors(low + smallest[r] - tolerance,
-            high + (largest[k] - largest[k - r]) + tolerance);
+          const minSum = low + smallest[r] - tolerance;
+          const maxSum = high + (largest[k] - largest[k - r]) + tolerance;
+          const optimistic = pair
+            ? candidate(minSum, maxSum + pair[0].at(-1)! + pair[1].at(-1)!)
+            : neighbors(minSum, maxSum);
           if (optimistic === undefined || Math.abs(optimistic - desired) > distance ||
               optimistic === best) continue;
           const [a, b] = rest[k - 1];
@@ -284,6 +397,16 @@ export function prepareBoundaries(panels: readonly Pane[], sizes: Sizes) {
     }
     return best;
   }
+
+  return closest;
+}
+
+export function prepareBoundaries(panels: readonly Pane[], sizes: Sizes, closest = prepareConstraints(panels)) {
+  const initial = panels.map(({ id }) => sizes[id]);
+  const end = panels.length;
+  const totals: number[] = [];
+  totals[end] = 0;
+  for (let i = end - 1; i >= 0; i--) totals[i] = totals[i + 1] + initial[i];
 
   function target(index: number, delta: number, key: boolean) {
     const start = initial[index];
