@@ -56,7 +56,9 @@ export function Split({ files, preview, onResizingChange }: {
     }
   }
   return <section className="split" aria-label="자료 탐색"
-    onPointerDownCapture={({ target, pointerId }) => {
+    onPointerDownCapture={({ target, pointerId, isPrimary, button }) => {
+      // Another device can have implicit capture without owning the active resize.
+      if (pointer.current !== null || !isPrimary || button !== 0) return;
       if (target instanceof Element && target.getAttribute("role") === "separator" &&
           target.hasPointerCapture(pointerId)) {
         pointer.current = pointerId;

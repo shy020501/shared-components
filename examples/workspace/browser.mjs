@@ -219,6 +219,51 @@ async function exercise(origin, width) {
       console.log(width, pointer, cancel ? "cancel" : "end", "command interlock passed", changed);
     }
   }
+  // Mouse and touch can both be primary and report capture on the same handle.
+  for (const owner of ["mouse", "touch"]) {
+    await separator.scrollIntoViewIfNeeded();
+    const grip = await point(separator);
+    const end = width === 320 ? { ...grip, y: grip.y - 40 } : { ...grip, x: grip.x - 40 };
+    const before = await separator.getAttribute("aria-valuenow");
+    const saved = () => page.evaluate(() => localStorage.getItem("studio.split.v1"));
+    const stored = await saved();
+    await page.mouse.move(grip.x, grip.y);
+    if (owner === "mouse") {
+      await page.mouse.down();
+      await touch("Start", grip);
+      await touch("End");
+    } else {
+      await touch("Start", grip);
+      await page.mouse.down();
+      await page.mouse.up();
+    }
+    await press("Control+k");
+    await frame();
+    assert.equal(await page.getByRole("dialog").count(), 0, owner + " still resizing");
+    await focus(separator);
+    assert.equal(await separator.getAttribute("aria-valuenow"), before);
+    assert.equal(await saved(), stored);
+    if (owner === "mouse") {
+      await page.mouse.move(end.x, end.y);
+      await page.mouse.up();
+    } else {
+      await touch("Move", end);
+      await touch("End");
+    }
+    await frame();
+    const changed = await separator.getAttribute("aria-valuenow");
+    assert(Number(changed) < Number(before));
+    assert.notEqual(await saved(), stored);
+    await press("Control+k");
+    await command.waitFor();
+    await focus(command);
+    await press("Escape");
+    await focus(separator);
+    await page.reload();
+    await frame();
+    assert.equal(await separator.getAttribute("aria-valuenow"), changed);
+    console.log(width, owner, "retained resize through overlapping input", before, "→", changed);
+  }
   async function drag(input, name, action) {
     const handle = button(name + " 이동");
     const target = action === "sort" ? button(sound + " 이동") : page.getByText("빈 그룹");
