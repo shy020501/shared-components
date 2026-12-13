@@ -1,0 +1,30 @@
+.rental {
+  color-scheme: light;
+  word-break: keep-all;
+  margin: 1rem auto;
+  padding: clamp(.5rem, 2vw, 1.5rem);
+  background: var(--pg-surface, white);
+  color: var(--pg-text, #1b243c);
+  border: 1px solid var(--pg-line, #dde2ee);
+  border-radius: var(--pg-radius, 12px);
+  font: 1rem/1.5 system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+.rental h1 { margin: 0; font-size: 1.35rem; }
+.rental p, .rental footer { color: var(--pg-muted, #56617a); font-size: .9rem; }
+.rental p { margin: .4rem 0 1rem; }
+.rental footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .4rem;
+  margin-top: 1rem;
+  border-top: 1px solid var(--pg-line, #dde2ee);
+  padding-top: .85rem;
+}
+.rental output { font-weight: 650; color: var(--pg-accent, #4148c6); }
+.rental .rental-day { display: grid; white-space: nowrap; font-size: .85rem; line-height: 1.2; }
+.rental .rental-day i { font: bold .7rem/1 system-ui, sans-serif; min-height: .7rem; }
+.rental .rental-editor { display: grid; gap: .5rem; grid-template-columns: minmax(0, 1fr); }
+.rental .rental-input { border-block: 1px solid #ccd5df; padding-block: .6rem; }
