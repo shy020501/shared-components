@@ -1,9 +1,10 @@
 import { TreeView } from '@shared-components/tree-view'
 import type { CSSProperties } from 'react'
 
-type Shelf = { id: string; name: string; parent: string; path: string }
+type Shelf = { id: string; name: string; parent: string; level: number; path: string }
 type LibraryProps = {
   shelves: Shelf[]
+  depth: number
   query: string
   expanded: string[]
   selected: string[]
@@ -18,9 +19,9 @@ type LibraryProps = {
 }
 
 export function Library({
-  shelves, query, expanded, selected, multiple, disabled, custom, renderer, style, search, expand, select,
+  shelves, depth, query, expanded, selected, multiple, disabled, custom, renderer, style, search, expand, select,
 }: LibraryProps) {
-  const children = (parent: string) => shelves.filter(item => item.parent === parent)
+  const children = (parent: string) => shelves.filter(item => item.parent === parent && item.level <= depth)
   const locked = (item: Shelf) => disabled && item.id === 'storage'
   const detail = (item: Shelf) => renderer === 'count'
     ? '하위 항목 ' + children(item.id).length + '개'

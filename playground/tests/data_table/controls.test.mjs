@@ -1,6 +1,23 @@
 import assert from 'node:assert/strict'
 import { renderConsumer } from '../shared/consumer.mjs'
 
+// A consumer can set a dark color scheme without any Playground tokens.
+async function checkDark(consumer, card) {
+  await consumer.addStyleTag({ content: ':root { color-scheme: dark }' })
+  const color = locator => locator.evaluate(el => getComputedStyle(el).color)
+  const background = locator => locator.evaluate(el => getComputedStyle(el).backgroundColor)
+  assert.equal(await background(consumer.locator('.book-desk')), 'rgb(28, 34, 52)')
+  assert.equal(await color(consumer.locator('.book-stock').first()), 'rgb(131, 226, 198)')
+  if (card) {
+    assert.equal(await background(consumer.locator('li').first()), 'rgb(18, 22, 35)')
+    assert.equal(await color(consumer.getByRole('button', { name: '카드' })), 'rgb(28, 34, 52)')
+  } else {
+    assert.equal(await color(consumer.locator('.book-stock[data-low=true]').first()), 'rgb(255, 181, 147)')
+    assert.equal(await color(consumer.getByRole('button', { name: '재고' })), 'rgb(131, 226, 198)')
+    assert.equal(await color(consumer.getByRole('button', { name: '다음' })), 'rgb(131, 226, 198)')
+  }
+}
+
 export default async function controls({ page, baseURL, capture }) {
   await page.goto(baseURL + '?path=/story/data-table--default')
   const frame = page.frameLocator('#storybook-preview-iframe')
@@ -27,6 +44,7 @@ export default async function controls({ page, baseURL, capture }) {
   }
 
   await status('총 18건 · 1 / 2')
+  assert.equal(await desk.getByRole('navigation').evaluate(el => getComputedStyle(el).gap), '12px')
   await tab.click()
   await slider('rowCount', 'Home')
   await status('총 1건')
@@ -77,10 +95,14 @@ export default async function controls({ page, baseURL, capture }) {
   await page.getByText('맞춤 · 재입고 도서 확인', { exact: true }).click()
   await desk.locator('.book-cover').first().waitFor()
   assert.equal(await desk.getByRole('searchbox').evaluate(el => getComputedStyle(el).borderRadius), '8px')
+  await code('light-dark(#09614b', async consumer => {
+    await consumer.getByRole('table').waitFor()
+    await checkDark(consumer, false)
+  })
   await toggle('covers')
   await choose('인디고')
   await desk.locator('.book-cover').first().waitFor({ state: 'detached' })
-  await code('"--book-ink":"var(--pg-accent, #4148c6)', async consumer => {
+  await code('"--book-ink":"var(--book-accent)', async consumer => {
     await consumer.locator('tbody .book-stock').first().waitFor()
     assert.equal(await consumer.locator('.book-cover').count(), 0)
     assert.equal(await consumer.locator('.book-stock').first().evaluate(el => getComputedStyle(el).color), 'rgb(65, 72, 198)')
@@ -97,6 +119,10 @@ export default async function controls({ page, baseURL, capture }) {
   await choose('솔잎')
   const text = await code('light-dark(#09614b', async consumer => {
     await consumer.locator('[data-view=list]').waitFor()
+    await consumer.getByRole('button', { name: '카드' }).click()
+    await consumer.locator('[data-view=cards]').waitFor()
+    await checkDark(consumer, true)
+    await consumer.getByRole('button', { name: '목록' }).click()
     await consumer.getByRole('searchbox').fill('바다')
     await consumer.getByRole('button', { name: '재고 정렬' }).click()
     await consumer.getByRole('button', { name: '카드' }).click()

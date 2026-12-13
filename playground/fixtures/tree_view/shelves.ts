@@ -18,6 +18,13 @@ const catalog = [
   ['storage', '보존 서가', ''],
 ]
 
+const paths = new Map<string, string[]>()
+const shelves = catalog.map(([id, name, parent]) => {
+  const path = [...(paths.get(parent) ?? []), name]
+  paths.set(id, path)
+  return { id, name, parent, level: path.length, path: path.join(' / ') }
+})
+
 export const branches = ['fiction', 'novel', 'korean', 'trip', 'local', 'life']
 export const labels = Object.fromEntries(catalog.map(([id, name]) => [id, name]))
 export type Settings = {
@@ -49,18 +56,12 @@ function ids(value: string[], valid: string[], fallback: string[]) {
 export function settings(args: Settings) {
   const depth = integer(args.depth, 2, 4, defaults.depth)
   const multiple = args.multiple === true
-  const paths = new Map<string, string[]>()
-  const shelves = catalog.flatMap(([id, name, parent]) => {
-    const path = [...(paths.get(parent) ?? []), name]
-    paths.set(id, path)
-    return path.length <= depth ? [{ id, name, parent, path: path.join(' / ') }] : []
-  })
   const valid = shelves.map(item => item.id)
   const selected = ids(args.selected, valid, defaults.selected)
   return {
-    shelves, multiple,
+    shelves, depth, multiple,
     selected: multiple ? selected : selected.slice(0, 1),
-    expanded: ids(args.expanded, branches, defaults.expanded).filter(id => shelves.some(item => item.parent === id)),
+    expanded: ids(args.expanded, branches, defaults.expanded),
     disabled: args.disabled !== false,
     query: typeof args.query === 'string' ? Array.from(args.query).slice(0, 60).join('') : '',
     renderer: args.renderer === 'count' ? 'count' as const : 'path' as const,

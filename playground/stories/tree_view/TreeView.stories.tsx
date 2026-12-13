@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
+import { useLayoutEffect, useState } from 'react'
 import { useArgs } from 'storybook/preview-api'
 import { branches, defaults, labels, settings, styleFor, type Settings } from '../../fixtures/tree_view/shelves'
 import { example } from '../../shared/example'
@@ -10,6 +11,33 @@ const host = { category: '호스트 · 서가 구성' }
 const props = { category: '공개 Props' }
 const design = { category: '디자인 · 공개 CSS 변수' }
 
+type Changes = Partial<Pick<Settings, 'selected' | 'expanded' | 'query'>>
+
+function LiveLibrary({ args, custom, update }: {
+  args: Settings
+  custom: boolean
+  update: (changes: Changes) => void
+}) {
+  // Keep rapid input synchronous until Storybook has echoed the latest values.
+  const [pending, setPending] = useState<Changes>()
+  useLayoutEffect(() => {
+    setPending(current => {
+      if (!current) return current
+      const keys = Object.keys(current) as (keyof Changes)[]
+      return keys.every(key => JSON.stringify(current[key]) === JSON.stringify(args[key])) ? undefined : current
+    })
+  }, [args])
+  function change(next: Changes) {
+    setPending(current => ({ ...current, ...next }))
+    update(next)
+  }
+
+  const options = settings({ ...args, ...pending })
+  return <Library {...options} custom={custom} style={styleFor(options, custom)}
+    search={query => change({ query })} expand={expanded => change({ expanded })}
+    select={selected => change({ selected })} />
+}
+
 const meta = {
   id: 'tree-view',
   title: '탐색/Tree View',
@@ -17,7 +45,7 @@ const meta = {
   argTypes: {
     depth: {
       table: host, control: { type: 'range', min: 2, max: 4, step: 1 },
-      description: '서가 깊이. 4단계에서 한국 소설의 개별 도서까지 표시합니다.',
+      description: '4단계에서 개별 도서까지 표시합니다. 깊이를 줄여도 선택과 펼침은 유지됩니다.',
     },
     disabled: { table: host, control: 'boolean', description: '보존 서가 선택 제한(isDisabled). 기존 선택은 유지합니다.' },
     multiple: { table: props, control: 'boolean', description: '여러 항목을 각각 선택하거나 해제합니다. 단일 선택은 첫 선택만 표시합니다.' },
@@ -34,11 +62,7 @@ const meta = {
   },
   render(args, context) {
     const [, update] = useArgs<Settings>()
-    const custom = context.id === 'tree-view--custom'
-    const options = settings(args)
-    return <Library {...options} custom={custom} style={styleFor(options, custom)}
-      search={query => update({ query })} expand={expanded => update({ expanded })}
-      select={selected => update({ selected })} />
+    return <LiveLibrary args={args} custom={context.id === 'tree-view--custom'} update={update} />
   },
 } satisfies Meta<Settings>
 export default meta

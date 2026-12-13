@@ -1,10 +1,16 @@
 .book-desk {
+  --book-surface: var(--pg-surface, light-dark(white, #1c2234));
+  --book-bg: var(--pg-bg, light-dark(#f6f7fb, #121623));
+  --book-line: var(--pg-line, light-dark(#dde2ee, #39445d));
+  --book-text: var(--pg-text, light-dark(#1b243c, #f3f5ff));
+  --book-muted: var(--pg-muted, light-dark(#56617a, #bbc4dc));
+  --book-accent: var(--pg-accent, light-dark(#4148c6, #b6baff));
   max-width: 68rem;
   margin: auto;
   padding: clamp(.75rem, 2vw, 1.75rem);
-  background: var(--pg-surface, white);
-  color: var(--pg-text, #1b243c);
-  border: 1px solid var(--pg-line, #dde2ee);
+  background: var(--book-surface);
+  color: var(--book-text);
+  border: 1px solid var(--book-line);
   border-radius: var(--pg-radius, 12px);
   font: 1rem/1.5 system-ui, sans-serif;
   font-variant-numeric: tabular-nums;
@@ -15,17 +21,17 @@
   min-width: 0;
   flex: 1 1 10rem;
   font-size: .925rem;
-  color: var(--pg-muted, #56617a);
+  color: var(--book-muted);
 }
 .book-desk .book-orders label:first-child { flex-basis: 18rem; }
 .book-desk .book-orders label input {
   width: 100%;
   box-sizing: border-box;
   padding: .55rem .75rem;
-  background: var(--pg-bg, #f6f7fb);
-  border: 1px solid var(--pg-muted, #56617a);
+  background: var(--book-bg);
+  border: 1px solid var(--book-muted);
   border-radius: .5rem;
-  color: var(--pg-text, #1b243c);
+  color: var(--book-text);
   font-size: 1rem;
 }
 .book-desk .book-orders nav button {
@@ -36,8 +42,8 @@
   color: var(--book-ink);
 }
 .book-desk .book-orders nav button:disabled {
-  color: var(--pg-muted, #56617a);
-  border-color: var(--pg-line, #dde2ee);
+  color: var(--book-muted);
+  border-color: var(--book-line);
 }
 .book-desk .book-orders :is(button, input):focus-visible {
   outline: 3px solid var(--book-ink);
@@ -45,7 +51,7 @@
 }
 .book-desk .book-orders table { min-width: 30rem; }
 .book-desk .book-orders caption { font-size: 1.2rem; }
-.book-desk .book-orders thead { background: var(--pg-bg, #f6f7fb); }
+.book-desk .book-orders thead { background: var(--book-bg); }
 .book-desk .book-orders th, .book-desk .book-orders td { white-space: nowrap; }
 .book-desk .book-title, .book-desk .book-stock {
   display: inline-flex;
@@ -73,7 +79,7 @@
   background: linear-gradient(40deg, #873a48 40%, transparent 41%),
     linear-gradient(-50deg, #e67553 48%, #ffe1ac 49%);
 }
-.book-desk :is(header, [role=group], .book-tools, nav) {
+.book-desk :is(header, [role=group], .book-tools, .book-results + nav) {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -85,17 +91,17 @@
 .book-desk :where(.book-tools input, [role=group] button, .book-action, .book-results + nav button) {
   padding: .45rem .8rem;
   border-radius: .5rem;
-  border: 1px solid var(--pg-muted, #56617a);
-  background: var(--pg-surface, white);
+  border: 1px solid var(--book-muted);
+  background: var(--book-surface);
   color: inherit;
   font: inherit;
   min-width: 0;
 }
 .book-desk button:not(:disabled) { cursor: pointer; }
 .book-desk [role=group] button[aria-pressed=true], .book-desk .book-action {
-  border-color: var(--book-ink, var(--pg-accent, #4148c6));
-  background: var(--book-ink, var(--pg-accent, #4148c6));
-  color: var(--pg-surface, white);
+  border-color: var(--book-ink, var(--book-accent));
+  background: var(--book-ink, var(--book-accent));
+  color: var(--book-surface);
 }
 .book-desk .book-order, .book-desk .book-action { margin-top: 1rem; }
 .book-desk .book-results + nav { justify-content: flex-end; }
@@ -116,11 +122,11 @@
   align-items: center;
   gap: .5rem 1rem;
   padding: var(--book-space);
-  border-bottom: 1px solid var(--pg-line, #dde2ee);
+  border-bottom: 1px solid var(--book-line);
 }
 .book-desk [data-view=cards] li {
-  background: var(--pg-bg, #f6f7fb);
-  border: 1px solid var(--pg-line, #dde2ee);
+  background: var(--book-bg);
+  border: 1px solid var(--book-line);
   border-radius: .75rem;
 }
 .book-desk [data-view=cards] .book-title { width: 100%; font-size: 1.125rem; }
@@ -130,7 +136,7 @@
 .book-desk .book-results .book-stock { margin-left: auto; }
 .book-desk .book-results small { font-size: .875rem; }
 .book-desk :is(.book-tools input, [role=group] button, .book-action, .book-results + nav button):focus-visible {
-  outline: 3px solid var(--book-ink, var(--pg-accent, #4148c6));
+  outline: 3px solid var(--book-ink, var(--book-accent));
   outline-offset: 2px;
 }
 @container (max-width: 35rem) {

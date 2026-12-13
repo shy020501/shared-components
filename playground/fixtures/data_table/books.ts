@@ -61,12 +61,12 @@ export function settings(args: Settings, mode: Mode): Settings {
 }
 
 export function styleFor({ padding, tone }: Settings, mode: Mode) {
-  const accent = tone === 'pine' ? 'light-dark(#09614b, #83e2c6)' : 'var(--pg-accent, #4148c6)'
+  const accent = tone === 'pine' ? 'light-dark(#09614b, #83e2c6)' : 'var(--book-accent)'
   if (mode === 'headless') return { '--book-space': padding + 'px', '--book-ink': accent }
   return {
     ...(padding !== 10 && { '--sc-data-table-padding': padding + 'px' }),
     ...(mode === 'custom' && {
-      '--sc-data-table-border': 'var(--pg-line, #dde2ee)',
+      '--sc-data-table-border': 'var(--book-line)',
       '--sc-data-table-accent': accent,
       '--book-ink': accent,
     }),

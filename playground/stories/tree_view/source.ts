@@ -6,7 +6,7 @@ const files = import.meta.glob<string>(['./Library.tsx', './library.css'], {
 
 export function source(args: Settings, custom: boolean) {
   const options = settings(args)
-  const { shelves, query, selected, expanded, multiple, disabled, renderer } = options
+  const { shelves, depth, query, selected, expanded, multiple, disabled, renderer } = options
   const lines = files['./Library.tsx'].split(/\r?\n/)
   const imports = lines.filter(line => line.startsWith('import '))
   const body = lines.filter(line => !line.startsWith('import '))
@@ -18,7 +18,7 @@ export function ShelfExample() {
   const [expanded, expand] = useState<string[]>(${JSON.stringify(expanded)})
   const [selected, select] = useState<string[]>(${JSON.stringify(selected)})
   return <>
-    <Library shelves={shelves} query={query} expanded={expanded} selected={selected}
+    <Library shelves={shelves} depth={${depth}} query={query} expanded={expanded} selected={selected}
       multiple={${multiple}} disabled={${disabled}} custom={${custom}} renderer="${renderer}"
       style={${JSON.stringify(styleFor(options, custom))}}
       search={search} expand={expand} select={select} />
