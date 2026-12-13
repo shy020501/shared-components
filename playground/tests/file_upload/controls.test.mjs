@@ -39,7 +39,22 @@ export default async function controls({ page, baseURL, capture }) {
     await renderConsumer(page, baseURL, text + `
       import { createRoot } from 'react-dom/client'
       createRoot(document.getElementById('root')).render(<ManuscriptUpload />)
-    `, check)
+    `, async consumer => {
+      await check(consumer)
+      await consumer.setViewportSize({ width: 390, height: 880 })
+      await consumer.addStyleTag({ content: 'body { color-scheme: dark; background: #101522; color: #f7f8ff }' })
+      const colors = await consumer.locator('h1, header p, h2').evaluateAll(nodes =>
+        nodes.map(node => getComputedStyle(node).color))
+      assert.deepEqual([...new Set(colors)], ['rgb(247, 248, 255)'])
+      assert(await consumer.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+      for (const link of await consumer.locator('header a').all()) {
+        assert.equal(await link.evaluate(el => getComputedStyle(el).color), 'rgb(182, 186, 255)')
+      }
+      for (const button of await consumer.locator('.press-picker button').all()) {
+        const pair = await button.evaluate(el => [getComputedStyle(el).color, getComputedStyle(el).backgroundColor])
+        assert.deepEqual(pair, ['rgb(28, 34, 52)', 'rgb(182, 186, 255)'])
+      }
+    })
   }
   await input.waitFor()
   await controls.click()

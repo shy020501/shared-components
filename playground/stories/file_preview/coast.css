@@ -2,7 +2,7 @@
   margin: clamp(.75rem, 3vh, 2rem) auto;
   font: 1rem/1.55 system-ui, sans-serif;
   overflow-wrap: anywhere;
-  color: var(--pg-text, #1b243c);
+  color: var(--pg-text, inherit);
 }
 .coast-library h1 { margin: 0 0 1rem; font-size: clamp(1.4rem, 4vw, 1.9rem); letter-spacing: -.04em; }
 .coast-library .coast-choices { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: 1.25rem; }
@@ -23,7 +23,7 @@
 }
 .coast-choices button:focus-visible { outline: 3px solid var(--pg-accent, #4148c6); outline-offset: 3px; }
 .coast-library .coast-info { display: flex; justify-content: space-between; flex-wrap: wrap; gap: .25rem 1rem; margin-bottom: .65rem; }
-.coast-library .coast-info span { color: var(--pg-muted, #56617a); font-size: .925rem; }
+.coast-library .coast-info span { color: var(--pg-muted, inherit); font-size: .925rem; }
 .coast-library .coast-stage { min-width: 0; color-scheme: light; }
 .coast-library .coast-split { display: flex; flex-wrap: wrap; gap: 1rem; align-items: flex-start; }
 .coast-split .coast-choices { flex: 1 1 11rem; margin: 0; }
