@@ -1,3 +1,5 @@
+import { limitText } from '../../shared/text'
+
 export const books = [
   ['바다의 문장', '윤여름', '산문', '#205b82'],
   ['느린 정원', '한겨울', '소설', '#276452'],
@@ -42,7 +44,7 @@ function limit(input: number, min: number, max: number, fallback: number) {
 }
 
 export function options(args: Settings, field: string) {
-  const label = typeof args.label === 'string' ? Array.from(args.label.trim()).slice(0, 36).join('') : ''
+  const label = typeof args.label === 'string' ? limitText(args.label.trim(), 36) : ''
   return {
     label: label || defaults.label,
     initial: field === 'Headless' ? 2 : field === 'Custom' ? 1 : 0,

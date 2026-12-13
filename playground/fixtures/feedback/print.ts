@@ -1,3 +1,4 @@
+import { limitText } from '../../shared/text'
 import type { PrintSettings } from '../../stories/feedback/PrintDesk'
 
 export type Args = Omit<PrintSettings, 'custom'>
@@ -9,7 +10,7 @@ export const defaults: Args = {
 
 function line(value: string, limit: number, fallback = '') {
   return typeof value === 'string' && value.trim()
-    ? Array.from(value.trim()).slice(0, limit).join('') : fallback
+    ? limitText(value.trim(), limit) : fallback
 }
 
 function integer(value: number, min: number, max: number, fallback: number) {

@@ -1,3 +1,4 @@
+import { limitText } from '../../shared/text'
 import type { AppLayoutProps } from '@shared-components/app-layout'
 
 export const navigation = [
@@ -56,7 +57,7 @@ export function settings(args: Settings, custom: boolean): Settings {
     gap: range(args.gap, 0, 3, defaults.gap),
     header: args.header !== false,
     sidebar: args.sidebar !== false,
-    publication: Array.from(label).slice(0, 40).join('') || defaults.publication,
+    publication: limitText(label, 40) || defaults.publication,
     order: args.order === 'reverse' ? 'reverse' : 'workflow',
     tone: custom && args.tone === 'forest' ? 'forest' : 'indigo',
     renderer: custom && (args.renderer === 'count' || args.renderer === 'number') ? args.renderer : 'label',

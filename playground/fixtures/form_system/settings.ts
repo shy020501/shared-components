@@ -1,3 +1,4 @@
+import { limitText } from '../../shared/text'
 import type { Settings } from '../../stories/form_system/PrintOrder'
 
 export type Args = Omit<Settings, 'custom'>
@@ -13,7 +14,7 @@ function limit(value: number, min: number, max: number, fallback: number) {
 export function settings(args: Args, custom: boolean): Settings {
   return {
     custom,
-    title: typeof args.title === 'string' ? args.title.slice(0, 40) : '',
+    title: typeof args.title === 'string' ? limitText(args.title, 40) : '',
     stock: args.stock === true,
     columns: args.columns === true,
     minimum: limit(args.minimum, 1, 100, defaults.minimum),

@@ -1,3 +1,5 @@
+import { limitText } from '../../shared/text'
+
 const tasks = [
   ['봄호 표지 시안', '윤서', '디자인', '3.04'],
   ['동네 서점 지도', '이안', '취재', '3.05'],
@@ -54,7 +56,7 @@ export function settings(args: Settings, custom: boolean) {
   const violet = args.tone === 'violet'
   const title = typeof args.title === 'string' ? args.title.trim() : ''
   return {
-    initial, title: Array.from(title).slice(0, 40).join('') || fallback.title,
+    initial, title: limitText(title, 40) || fallback.title,
     crossGroup: count === 1 || args.crossGroup !== false,
     locked: args.lockCover === true ? tasks[0].title : null,
     style: {

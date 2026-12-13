@@ -1,3 +1,5 @@
+import { limitText } from '../../shared/text'
+
 export const stops = [
   { title: '해안 산책로', time: '09:30', note: '등대까지 걸어가며 바다가 보이는 지점을 기록하기.' },
   { title: '오래된 책방', time: '13:00', note: '창가에서 여행 에세이를 읽고 엽서 고르기.' },
@@ -41,7 +43,7 @@ function range(value: number, min: number, max: number, fallback: number) {
 }
 
 export function options(args: Settings, custom: boolean) {
-  const title = typeof args.title === 'string' ? Array.from(args.title.trim()).slice(0, 40).join('') : ''
+  const title = typeof args.title === 'string' ? limitText(args.title.trim(), 40) : ''
   const group = args.commands === 'move' ? '이동' : args.commands === 'view' ? '보기' : null
   const shortcut = args.shortcut === 'altJ' ? { alt: true, key: 'j' } : args.shortcut === 'off' ? false : undefined
   const run = runs.find(mode => mode === args.run) ?? 'instant'

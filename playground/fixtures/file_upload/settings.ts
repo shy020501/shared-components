@@ -1,3 +1,4 @@
+import { limitText } from '../../shared/text'
 import { simulate } from './transfer'
 
 export type Mode = 'default' | 'custom' | 'headless'
@@ -51,7 +52,7 @@ export function settings(args: Settings, mode: Mode) {
       ? 'data:text/plain;charset=utf-8,' + encodeURIComponent(manuscript) : undefined,
     options: { ...policy, upload: simulate(seconds, failFirst) },
     width: integer(args.width, 24, 68, defaults.width),
-    title: Array.from(title).slice(0, 40).join('') || defaults.title,
+    title: limitText(title, 40) || defaults.title,
     color: args.tone === 'plum' ? '#823960' : '#08655b',
     receipt: args.details !== 'format',
     columns: args.columns !== false,

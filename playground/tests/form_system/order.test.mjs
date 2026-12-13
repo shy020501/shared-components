@@ -91,12 +91,14 @@ export default async function order({ page, openStory, baseURL, capture }) {
   await frame.getByRole('combobox').waitFor()
   for (const name of ['columns', 'failFirst']) await page.getByRole('switch', { name }).press('Space')
   for (const name of ['minimum', 'gap', 'delay']) await page.getByRole('slider', { name }).press('End')
-  await page.getByRole('row', { name: /^title/ }).getByRole('textbox').fill('해안 산책')
+  const titleControl = page.getByRole('row', { name: /^title/ }).getByRole('textbox')
+  await titleControl.fill('해안 산책')
   await frame.locator('.print-columns select').waitFor()
   await frame.getByText('최소 100부 · 최대 500부').waitFor()
-  await page.waitForFunction(() =>
+  const waitForTitle = value => page.waitForFunction(expected =>
     document.querySelector('#storybook-preview-iframe').contentDocument
-      .querySelector('input[name=title]')?.value === '해안 산책')
+      .querySelector('input[name=title]')?.value === expected, value)
+  await waitForTitle('해안 산책')
   await copies(frame).fill('99')
   await submit(frame).click()
   await frame.getByRole('alert').filter({ hasText: '100부터' }).waitFor()
@@ -132,4 +134,30 @@ export default async function order({ page, openStory, baseURL, capture }) {
   await frame.getByText('최소 10부 · 최대 500부').waitFor()
   assert.equal(await title(frame).inputValue(), '')
   assert.equal(await frame.getByRole('combobox').count(), 0)
+
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(baseURL).origin })
+  const exact = '가'.repeat(39) + '😀'
+  const prefix = ' ' + '나'.repeat(38) + '😀'
+  const joined = '다'.repeat(39) + '👩‍💻'
+  const joinedPrefix = '라'.repeat(39) + '👩‍💻'
+  for (const [input, expected] of [
+    [exact, exact], [prefix + '초과', prefix],
+    [joined, joined], [joinedPrefix + '끝', joinedPrefix], [null, ''],
+  ]) {
+    if (input === null) await page.getByRole('button', { name: 'Reset controls' }).click()
+    else await titleControl.fill(input)
+    assert.equal(await titleControl.inputValue(), input ?? expected)
+    await waitForTitle(expected)
+    assert.equal(await title(frame).inputValue(), expected)
+    await frame.getByRole('heading', { name: '포스터 인쇄 신청', exact: true }).waitFor()
+    if (input === null) await capture('form-title-reset-controls')
+    await page.getByRole('tab', { name: 'Code' }).click()
+    await page.getByRole('tabpanel').getByRole('button', { name: /^Cop(y|ied!)/ }).click()
+    const copied = await page.evaluate(() => navigator.clipboard.readText())
+    assert(copied.includes(`"title": "${expected}"`))
+    assert.equal(copied.trim(), (await page.getByRole('tabpanel').locator('pre').first().innerText()).trim())
+    await page.getByRole('tab', { name: /Controls/ }).click()
+    assert.equal(await titleControl.inputValue(), input ?? '')
+  }
+  console.log('  Form 작업명 40자 경계·초과·Reset → 😀·👩‍💻 필드와 복사한 Code 일치')
 }
