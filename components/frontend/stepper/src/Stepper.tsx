@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type PointerEvent, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, type PointerEvent, type ReactNode } from "react";
 import { useController, type StepperOptions, type StepperStep } from "./useStepper";
 import "./stepper.css";
 
@@ -14,6 +14,19 @@ function keepFocus(event: PointerEvent<HTMLButtonElement>) {
   if (event.currentTarget.disabled) event.preventDefault();
 }
 
+// Active elements are local to each document and shadow root. A host can
+// focus its result either beside the wizard or outside the containing frame.
+function focusOutside(root: HTMLElement) {
+  let boundary: Element | null = root;
+  while (boundary) {
+    const scope: Document | ShadowRoot = boundary.getRootNode() as Document | ShadowRoot;
+    const active = scope.activeElement;
+    if (active && active !== boundary.ownerDocument.body && !boundary.contains(active)) return true;
+    boundary = "host" in scope ? scope.host : scope.defaultView?.frameElement ?? null;
+  }
+  return false;
+}
+
 export function Stepper(props: StepperProps) {
   const { steps, renderStep, renderLabel, orientation = "horizontal", className = "" } = props;
   if (typeof renderStep !== "function" || typeof className !== "string" ||
@@ -21,22 +34,27 @@ export function Stepper(props: StepperProps) {
       (orientation !== "horizontal" && orientation !== "vertical")) {
     throw new TypeError("Invalid Stepper display options");
   }
-  const { state, failure } = useController(props);
+  const { state, messages, failure } = useController(props);
   const { currentId, pending, finished, completedIds, progress, error } = state;
   const current = steps.findIndex(step => step.id === currentId);
+  const prefix = useId();
   const root = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const alert = useRef<HTMLParagraphElement>(null);
-  const previous = useRef({ currentId, finished, pending });
+  const previous = useRef({ currentId, finished, pending, failure });
 
   useLayoutEffect(() => {
     const before = previous.current;
-    previous.current = { currentId, finished, pending };
-    if (finished && document.activeElement !== document.body &&
-        !root.current?.contains(document.activeElement)) return;
+    previous.current = { currentId, finished, pending, failure };
+    const element = root.current;
+    if (!element) return;
+    const scope = element.getRootNode() as Document | ShadowRoot;
+    const active = scope.activeElement;
+    const unfocused = !active || active === element.ownerDocument.body;
+    if (finished && focusOutside(element)) return;
     if (failure) alert.current?.focus();
     else if (before.currentId !== currentId || before.finished !== finished ||
-             (before.pending && !pending && document.activeElement === document.body)) {
+             ((before.pending || before.failure) && !pending && unfocused && !focusOutside(element))) {
       heading.current?.focus();
     }
   }, [currentId, finished, pending, failure]);
@@ -44,43 +62,46 @@ export function Stepper(props: StepperProps) {
   const locked = pending || finished;
   const count = completedIds.length;
   return (
-    <section ref={root} className={`sc-stepper ${className}`.trim()} data-orientation={orientation} aria-label="단계 진행">
+    <section ref={root} className={`sc-stepper ${className}`.trim()} data-orientation={orientation} aria-label={messages.region}>
       <ol className="sc-stepper-list">
         {steps.map((step, i) => {
+          const name = `${prefix}-${i}`;
           const active = step.id === currentId;
           const passed = i < count;
           return (
             <li key={step.id}>
               <button type="button" disabled={locked || active}
                 onPointerDown={keepFocus}
+                aria-labelledby={`${name}-number ${name}-label${passed ? " " + name + "-status" : ""}`}
                 aria-current={active ? "step" : undefined}
-                aria-label={`${i + 1}. ${step.label}${passed ? " 완료" : ""}`}
                 onClick={() => void state.goTo(step.id)}>
-                {passed ? "✓ " : `${i + 1}. `}
-                {renderLabel ? renderLabel(step, active, passed) : step.label}
+                {passed && <span aria-hidden="true">✓ </span>}
+                <span id={name + "-number"} hidden={passed}>{i + 1}. </span>
+                <span id={name + "-label"}>{renderLabel?.(step, active, passed) ?? step.label}</span>
+                {passed && <span id={name + "-status"} hidden> {messages.completed}</span>}
               </button>
             </li>
           );
         })}
       </ol>
       <div className="sc-stepper-body">
-        <progress aria-label="진행률" max={100} value={progress} />
+        <progress aria-label={messages.progress} max={100} value={progress} />
         <div role="status">
-          {count}/{steps.length}단계 통과
-          {pending ? " · 검증 중" : finished ? " · 완료 통지됨" : ""}
+          {count}/{steps.length}{messages.passed}
+          {pending ? " · " + messages.pending : finished ? " · " + messages.finished : ""}
         </div>
         <h2 tabIndex={-1} ref={heading}>
-          {current < 0 ? "단계가 없습니다" : `${current + 1}. ${steps[current].label}`}
+          {current < 0 ? messages.empty : `${current + 1}. ${steps[current].label}`}
         </h2>
         {error && <p ref={alert} role="alert" tabIndex={-1}>{error}</p>}
         {currentId !== null && <div key={currentId}>{renderStep(currentId)}</div>}
         <div className="sc-stepper-actions">
           <button type="button" disabled={locked || current <= 0}
             onPointerDown={keepFocus}
-            onClick={() => void state.back()}>이전</button>
+            onClick={() => void state.back()}>{messages.back}</button>
           <button type="button" disabled={locked || current < 0}
             onPointerDown={keepFocus}
-            onClick={() => void state.next()}>{current >= 0 && current === steps.length - 1 ? "완료" : "다음"}</button>
+            onClick={() => void state.next()}>{current >= 0 && current === steps.length - 1 ? messages.finish : messages.next}</button>
         </div>
       </div>
     </section>

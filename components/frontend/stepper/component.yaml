@@ -26,9 +26,17 @@ public_api:
   - name: StepperStep
     signature: "interface StepperStep { id: string; label: string; revision?: string | number; validate?: (signal: AbortSignal) => boolean | Promise<boolean> }"
     description: 고유한 비공백 ID와 비공백 이름. 검증 생략은 통과이며 입력이나 검증 의미가 바뀌면 문자열 또는 유한수 revision(기본 0)을 바꾼다.
+  - name: StepperMessages
+    signature: >-
+      interface StepperMessages { region: string; progress: string; back: string; next: string;
+      finish: string; completed: string; passed: string; pending: string; finished: string;
+      empty: string; validationError: string; completionError: string }
+    description: >-
+      접근성 이름, 버튼, 통과·대기·완료 상태, 빈 화면과 안전한 오류 안내에 쓰는 비공백 문자열.
+      passed는 통과 수/총수에 바로 붙는 문구다. Hook의 error에도 오류 번역을 사용한다.
   - name: StepperOptions
-    signature: "interface StepperOptions { steps: readonly StepperStep[]; onComplete: () => void }"
-    description: 첫 단계에서 시작하고 빈 배열은 이동 불가다. 마지막 next 성공 시 한 번 통지한다.
+    signature: "interface StepperOptions { steps: readonly StepperStep[]; onComplete: () => void; messages?: Partial<StepperMessages> }"
+    description: 첫 단계에서 시작하고 빈 배열은 이동 불가다. 마지막 next 성공 시 한 번 통지한다. messages 생략 필드는 한국어 기본값이며 번역 교체는 검증에 영향을 주지 않는다.
   - name: StepperState
     signature: >-
       interface StepperState { currentId: string | null; completedIds: readonly string[];
@@ -42,7 +50,7 @@ public_api:
     signature: "useStepper(options: StepperOptions): StepperState"
     description: >-
       전진 시 목적지 전까지 차례로 검증하고 첫 실패를 안내한다. 순서·ID·세대 변경 시 진행 중 검증을 중단하고
-      동일한 접두사의 통과만 유지한다. 해제 시 취소한다. 직접 그리는 호스트는 상태 안내·조작·초점을 맡는다.
+      동일한 접두사의 통과만 유지한다. 하위 layout effect와 이전에 보관한 메서드도 반영된 최신 구성을 사용한다. 해제 시 취소한다. 직접 그리는 호스트는 상태 안내·조작·초점을 맡는다.
   - name: StepperProps
     signature: >-
       interface StepperProps extends StepperOptions { renderStep: (id: string) => ReactNode;
@@ -50,7 +58,7 @@ public_api:
       renderLabel?: (step: StepperStep, current: boolean, completed: boolean) => ReactNode }
     description: >-
       현재 단계 본문과 선택적 비대화형 버튼 장식, 배치(기본 horizontal), 루트 추가 클래스(기본 없음).
-      버튼 이름은 label과 단계 번호·통과 상태로 제공한다.
+      버튼 이름은 화면 문구(기본 label)와 단계 번호·통과 상태로 제공한다. 슬롯에는 읽을 수 있는 레이블을 포함한다.
   - name: Stepper
     signature: "Stepper(props: StepperProps): ReactElement"
     description: 순서 목록과 진행률, 현재 제목·본문 및 이전·다음/완료 버튼을 표시하고 이동 시 제목, 실패 시 오류에 초점을 둔다.

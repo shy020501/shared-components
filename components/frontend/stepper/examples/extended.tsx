@@ -1,17 +1,25 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { Stepper, useStepper, type StepperProps } from "@shared-components/stepper";
+
+function keepFocus(event: PointerEvent<HTMLButtonElement>) {
+  if (event.currentTarget.disabled) event.preventDefault();
+}
 
 function DirectView(props: StepperProps) {
   const w = useStepper(props);
   const title = useRef<HTMLHeadingElement>(null);
   const error = useRef<HTMLParagraphElement>(null);
-  const previous = useRef(w.currentId);
+  const previous = useRef({ id: w.currentId, error: w.error });
   useLayoutEffect(() => {
+    const doc = title.current?.ownerDocument;
     if (w.error) error.current?.focus();
-    else if (previous.current !== w.currentId || w.finished) title.current?.focus();
-    previous.current = w.currentId;
+    else if (previous.current.id !== w.currentId || w.finished ||
+             (previous.current.error && !w.pending && doc && doc.activeElement === doc.body)) {
+      title.current?.focus();
+    }
+    previous.current = { id: w.currentId, error: w.error };
   }, [w.currentId, w.error, w.pending, w.finished]);
 
   const index = props.steps.findIndex(step => step.id === w.currentId);
@@ -27,6 +35,7 @@ function DirectView(props: StepperProps) {
       <nav aria-label="단계 이동" style={{ display: "grid", gap: 8 }}>
         {props.steps.map(({ id, label }, i) => (
           <button type="button" key={id} disabled={locked || i === index}
+            onPointerDown={keepFocus}
             aria-current={i === index ? "step" : undefined} onClick={() => void w.goTo(id)}>
             {i + 1}. {label}{w.completedIds.includes(id) && " 완료"}
           </button>
@@ -35,9 +44,10 @@ function DirectView(props: StepperProps) {
       <h2 tabIndex={-1} ref={title}>{index + 1}. {props.steps[index].label}</h2>
       {w.error && <p role="alert" ref={error} tabIndex={-1}>{w.error}</p>}
       <div key={w.currentId}>{w.currentId && props.renderStep(w.currentId)}</div>
-      <button type="button" disabled={locked || index === 0} onClick={() => void w.back()}>이전</button>
+      <button type="button" disabled={locked || index === 0}
+        onPointerDown={keepFocus} onClick={() => void w.back()}>이전</button>
       <button type="button" disabled={locked}
-        onPointerDown={event => { if (event.currentTarget.disabled) event.preventDefault(); }}
+        onPointerDown={keepFocus}
         onClick={() => void w.next()}>
         {index === props.steps.length - 1 ? "완료" : "다음"}
       </button>
@@ -70,7 +80,9 @@ export function Application({ direct = false }) {
       {direct ? <DirectView {...options} /> :
         <Stepper {...options} className="application" orientation="vertical"
           renderLabel={(step, current, passed) =>
-            <strong>{current ? "현재 " : passed ? "완료 " : ""}{step.label}</strong>} />}
+            <strong style={{ textDecoration: current ? "underline" : "none", fontWeight: passed ? 500 : 700 }}>
+              {step.label}
+            </strong>} />}
       <p>완료 횟수 {completed}</p>
     </main>
   );

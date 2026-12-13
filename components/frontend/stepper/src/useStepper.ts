@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useInsertionEffect, useLayoutEffect, useRef, useState } from "react";
+import { resolveMessages, type StepperMessages } from "./messages";
 
 export interface StepperStep {
   id: string;
@@ -10,6 +11,7 @@ export interface StepperStep {
 export interface StepperOptions {
   steps: readonly StepperStep[];
   onComplete: () => void;
+  messages?: Partial<StepperMessages>;
 }
 
 export interface StepperState {
@@ -30,7 +32,7 @@ interface Position {
   order: Identity[];
   passed: number;
   request: AbortController | null;
-  failure: { message: string } | null;
+  failure: { key: "validationError" | "completionError" } | null;
   finished: boolean;
 }
 
@@ -96,6 +98,7 @@ export function useStepper(options: StepperOptions): StepperState {
 }
 
 export function useController(options: StepperOptions) {
+  const messages = resolveMessages(options.messages);
   const order = identities(options);
   const [snapshot, setSnapshot] = useState(() => initial(order));
   const position = reconcile(snapshot, order);
@@ -108,6 +111,18 @@ export function useController(options: StepperOptions) {
     setSnapshot(next);
   }
 
+  // Child layout effects run before their parent's. Commit only refs here:
+  // never notify React or signal host code during the insertion phase.
+  const superseded = useRef<AbortController | null>(null);
+  useInsertionEffect(() => {
+    const session = live.current;
+    const previous = session.position;
+    session.options = options;
+    session.mounted = true;
+    session.position = reconcile(previous, order);
+    if (session.position !== previous) superseded.current = previous.request;
+  });
+
   useLayoutEffect(() => {
     const session = live.current;
     session.mounted = true;
@@ -118,15 +133,18 @@ export function useController(options: StepperOptions) {
         session.position = { ...session.position, request: null };
         request.abort();
       }
+      superseded.current?.abort();
+      superseded.current = null;
     };
   }, []);
 
   useLayoutEffect(() => {
-    const previous = live.current.position;
-    live.current.options = options;
-    const next = reconcile(previous, order);
-    if (next !== snapshot) publish(next);
-    if (next !== previous) previous.request?.abort();
+    // A child may already have reset or started another request this commit.
+    const current = live.current.position;
+    if (current !== snapshot) setSnapshot(current);
+    const obsolete = superseded.current;
+    superseded.current = null;
+    obsolete?.abort();
   });
 
   function reset() {
@@ -155,7 +173,7 @@ export function useController(options: StepperOptions) {
       const valid = await check(session.options.steps[i].validate, request.signal);
       if (session.position.request !== request) return false;
       if (!valid) {
-        publish({ ...start, passed: i, failure: { message: "입력 내용을 확인한 뒤 다시 시도하세요." } });
+        publish({ ...start, passed: i, failure: { key: "validationError" } });
         return false;
       }
       if (i + 1 < target) publish({ ...session.position, passed: i + 1 });
@@ -168,7 +186,7 @@ export function useController(options: StepperOptions) {
         session.options.onComplete();
       } catch {
         if (session.mounted && session.position === done) {
-          publish({ ...done, failure: { message: "완료 처리 중 오류가 발생했습니다." } });
+          publish({ ...done, failure: { key: "completionError" } });
         }
       }
     }
@@ -180,12 +198,12 @@ export function useController(options: StepperOptions) {
     completedIds: order.slice(0, position.passed).map(step => step.id),
     progress: order.length ? position.passed / order.length * 100 : 0,
     pending: position.request !== null,
-    error: position.failure?.message ?? null,
+    error: position.failure ? messages[position.failure.key] : null,
     finished: position.finished,
     next: () => move(index(live.current.position) + 1, true),
     back: () => move(index(live.current.position) - 1),
     goTo: id => move(live.current.position.order.findIndex(step => step.id === id)),
     reset,
   };
-  return { state, failure: position.failure };
+  return { state, messages, failure: position.failure };
 }

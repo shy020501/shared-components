@@ -1,6 +1,7 @@
+import { useLayoutEffect } from "react";
 import { afterEach, expect, test, vi } from "vitest";
-import { act, cleanup, renderHook } from "@testing-library/react";
-import { useStepper, type StepperOptions, type StepperStep } from "@shared-components/stepper";
+import { act, cleanup, render, renderHook } from "@testing-library/react";
+import { useStepper, type StepperOptions, type StepperState, type StepperStep } from "@shared-components/stepper";
 
 afterEach(cleanup);
 
@@ -19,7 +20,7 @@ const b = step("b");
 const c = step("c");
 function setup(steps: readonly StepperStep[], onComplete = vi.fn<() => void>()) {
   const hook = renderHook((props: StepperOptions) => useStepper(props), {
-    initialProps: { steps, onComplete }, reactStrictMode: true,
+    initialProps: { steps, onComplete } as StepperOptions, reactStrictMode: true,
   });
   return { ...hook, onComplete };
 }
@@ -247,4 +248,92 @@ test("repeated resets and unmount release each active validator", async () => {
   expect(new Set(signals).size).toBe(20);
   expect(signals.every(signal => signal.aborted)).toBe(true);
   expect(onComplete).not.toHaveBeenCalled();
+});
+
+test.each(["current", "retained", "reset", "insert"])("child layout uses the newly committed revision with %s methods", async mode => {
+  const old = vi.fn(() => true);
+  const validate = vi.fn(() => false);
+  const onComplete = vi.fn();
+  let state!: StepperState;
+  let retained!: StepperState;
+  let results!: Promise<boolean[]>;
+  function Child({ ready, wizard }: { ready: boolean; wizard: StepperState }) {
+    useLayoutEffect(() => {
+      if (!ready) return;
+      const api = mode === "retained" ? retained : wizard;
+      const first = api.next();
+      const duplicate = wizard.next();
+      if (mode === "reset") retained.reset();
+      results = Promise.all([first, duplicate]);
+    }, [ready]);
+    return null;
+  }
+  function Host({ phase }: { phase: number }) {
+    const first = phase === 2 ? { ...a, revision: 1, validate } : { ...a, validate: old };
+    const steps = phase === 0 ? [first, b] : phase === 2 && mode === "insert"
+      ? [step("before", validate), { ...a, validate: old }] : [first];
+    state = useStepper({ steps, onComplete });
+    return <Child ready={phase === 2} wizard={state} />;
+  }
+  const { rerender } = render(<Host phase={0} />);
+  retained = state;
+  await run(state.next);
+  rerender(<Host phase={1} />);
+  expect(state).toMatchObject({ progress: 100, finished: false });
+  await act(async () => { rerender(<Host phase={2} />); });
+  expect(old).toHaveBeenCalledTimes(1);
+  expect(onComplete).not.toHaveBeenCalled();
+  expect(validate).toHaveBeenCalledTimes(1);
+  expect(await results).toEqual([false, false]);
+  expect(state).toMatchObject({ progress: 0, finished: false, pending: false });
+  expect(!!state.error).toBe(mode !== "reset");
+});
+
+test("the old signal alone is aborted when child layout starts a replacement", async () => {
+  const old = deferred();
+  const fresh = deferred();
+  const validate = vi.fn((_signal: AbortSignal) => fresh.promise).mockReturnValueOnce(old.promise);
+  const onComplete = vi.fn();
+  let first!: Promise<boolean>;
+  let second!: Promise<boolean>;
+  function Child({ revision, wizard }: { revision: number; wizard: StepperState }) {
+    useLayoutEffect(() => {
+      if (revision === 0) first = wizard.next();
+      else second = wizard.next();
+    }, [revision]);
+    return null;
+  }
+  function Host({ revision }: { revision: number }) {
+    const wizard = useStepper({ steps: [{ ...a, revision, validate }], onComplete });
+    return <Child wizard={wizard} revision={revision} />;
+  }
+  const { rerender } = render(<Host revision={0} />);
+  rerender(<Host revision={1} />);
+  expect(validate).toHaveBeenCalledTimes(2);
+  expect(validate.mock.calls[0][0].aborted).toBe(true);
+  expect(validate.mock.calls[1][0].aborted).toBe(false);
+  expect(await first).toBe(false);
+  old.resolve(true);
+  expect(onComplete).not.toHaveBeenCalled();
+  await run(() => { fresh.resolve(true); return second; });
+  expect(onComplete).toHaveBeenCalledTimes(1);
+});
+
+test("partial messages translate a pending and existing error without reset", async () => {
+  const wait = deferred();
+  const validate = vi.fn((_signal: AbortSignal) => wait.promise);
+  const steps = [a, step("b", validate)];
+  const { result, rerender, onComplete } = setup(steps);
+  await run(result.current.next);
+  let moving!: Promise<boolean>;
+  act(() => { moving = result.current.next(); });
+  rerender({ steps, onComplete, messages: { validationError: "Please check." } });
+  expect(result.current.pending).toBe(true);
+  expect(validate.mock.calls[0][0].aborted).toBe(false);
+  await run(() => { wait.resolve(false); return moving; }, false);
+  expect(result.current.error).toBe("Please check.");
+  rerender({ steps, onComplete, messages: { back: "Back" } });
+  expect(result.current.error).toBe("입력 내용을 확인한 뒤 다시 시도하세요.");
+  expect(result.current.completedIds).toEqual(["a"]);
+  expect(validate).toHaveBeenCalledTimes(1);
 });

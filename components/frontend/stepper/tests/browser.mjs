@@ -1,11 +1,11 @@
-// Run in the external consumer with both example bundles under dist/.
+// Run in the external consumer with example and test bundles under dist/.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { chromium } from "playwright-core";
 
 const files = new Map();
-for (const entry of ["basic", "extended"]) {
+for (const entry of ["basic", "extended", "commit"]) {
   for (const type of ["css", "js"]) {
     files.set(`/${entry}.${type}`, [type === "css" ? "text/css" : "text/javascript",
       readFileSync(`dist/${entry}.${type}`)]);
@@ -64,6 +64,13 @@ async function exercise(browser, width, mode) {
     assert(has("heading", label));
     assert(has("button", label + (passed === total ? " 완료" : "")));
     assert(has("progressbar", "진행률"));
+    if (mode === "extended") {
+      const labels = await page.locator(".application ol strong").allInnerTexts();
+      assert.equal(labels.length, total);
+      for (const [i, visible] of labels.entries()) {
+        assert(has("button", `${i + 1}. ${visible}${i < passed ? " 완료" : ""}`));
+      }
+    }
     assert(nodes.some(n => n.role.value === "status" &&
       n.properties.some(p => p.name === "live" && p.value.value === "polite")));
     assert.equal(nodes.filter(n => n.role.value === "button" && /^\d+\. .* 완료$/.test(n.name.value)).length, passed);
@@ -82,7 +89,9 @@ async function exercise(browser, width, mode) {
     if (basic) assert(one.x < two.x && one.y === two.y);
     else assert(one.y < two.y && one.x === two.x);
     if (mode === "extended") {
-      assert.equal(await page.locator(".application strong").first().textContent(), "현재 신청인");
+      const label = page.locator(".application strong").first();
+      assert.equal(await label.textContent(), "신청인");
+      assert.equal(await label.evaluate(el => getComputedStyle(el).textDecorationLine), "underline");
       const root = page.locator(".application");
       assert.equal(await root.evaluate(el => getComputedStyle(el).gap), "16px");
       assert.equal(await first.evaluate(el => getComputedStyle(el).backgroundColor), "rgb(22, 78, 120)");
@@ -102,6 +111,12 @@ async function exercise(browser, width, mode) {
     await focus(alert);
     assert((await tree()).some(n => n.role.value === "alert"));
     await inspect(1, start, 2, 0, false);
+    // Change the host configuration without focusing the checkbox.
+    await option.evaluate(el => el.click());
+    await alert.waitFor({ state: "detached" });
+    await focus(page.getByRole("heading", { name: `1. ${start}` }));
+    await option.evaluate(el => el.click());
+    await button("2. 확인").waitFor();
     await key("Tab");
     assert(await input.evaluate(el => document.activeElement === el));
     await page.keyboard.insertText("하늘");
@@ -113,7 +128,7 @@ async function exercise(browser, width, mode) {
     await inspect(2, extra, 3, 1);
     await option.uncheck();
     await inspect(2, "확인", 2, 1);
-    await button("이전").click();
+    await button("이전").dblclick();
     await inspect(1, start, 2, 0);
     assert.equal(await input.inputValue(), "하늘");
     await option.check();
@@ -131,9 +146,38 @@ async function exercise(browser, width, mode) {
   }
 }
 
+async function checkCommitAndFrame(browser) {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(10000);
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  page.on("console", msg => { if (msg.type() === "error") errors.push(msg.text()); });
+  try {
+    await page.goto(`http://127.0.0.1:${server.address().port}/commit`);
+    await page.waitForFunction(() => document.title === "Passed");
+    const frame = page.frameLocator("iframe");
+    await frame.getByRole("region", { name: "Wizard" }).waitFor();
+    await frame.getByRole("progressbar", { name: "Progress" }).waitFor();
+    const finish = frame.getByRole("button", { name: "Finish" });
+    assert.equal(await finish.textContent(), "Finish");
+    await finish.press("Enter");
+    const error = frame.getByRole("alert");
+    await error.waitFor();
+    assert.equal(await error.textContent(), "Cannot finish");
+    assert(await error.evaluate(el => el === el.ownerDocument.activeElement &&
+      getComputedStyle(el).outlineStyle !== "none"));
+    assert.equal(await frame.getByRole("status").textContent(), "1/1 steps passed · Completed");
+    assert.deepEqual(errors, []);
+    console.log("revision / insertion / unchanged completion / translated iframe focus passed");
+  } finally {
+    await page.close();
+  }
+}
+
 let browser;
 try {
   browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+  await checkCommitAndFrame(browser);
   for (const width of [320, 1280]) {
     const trace = await exercise(browser, width, "basic");
     assert.deepEqual(await exercise(browser, width, "extended"), trace);
