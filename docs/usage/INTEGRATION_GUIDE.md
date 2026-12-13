@@ -13,7 +13,7 @@
 
 ### 기본 UI와 맞춤 화면
 
-[React Web 반입 절차](#6-react-web-소스와-npm-패키지)에 따라 같은 공개 이름으로 가져온다. 기본 UI에서 시작해 스타일은 공개 CSS 변수와 `className`으로, 일부 내용은 슬롯이나 렌더러로 바꾼다. Headless로 직접 그리는 경우 조작 요소와 키보드 동작, 상태 안내와 포커스 이동을 호스트가 구현한다.
+[React Web 반입 절차](#6-react-web-소스와-npm-패키지)에 따라 같은 공개 이름으로 가져온다. 화면을 제공하는 항목은 기본 UI에서 시작해 각 명세에 공개된 스타일과 슬롯·렌더러로 바꾼다. [URL State](../../components/frontend/url_state/README.md)는 화면 없이 쿼리와 상태를 연결한다. 호스트가 [위젯과 탐색 UI](../../components/frontend/url_state/examples/basic.tsx)를 그리고 공유해도 되는 값만 URL에 넣는다. Headless로 직접 그리는 경우 조작 요소와 키보드 동작, 상태 안내와 포커스 이동을 호스트가 구현한다.
 
 | 바꿀 부분 | 공개 계약 | 실행 예제 |
 | --- | --- | --- |
@@ -30,6 +30,8 @@
 | 연결을 재사용할지 | [Database](../../components/core/database/README.md#연결-풀-설정)의 파일 SQLite·PostgreSQL 풀을 조정하고 종료 시 `await db.close()`를 호출한다 | [기본 연결](../../components/core/database/examples/basic.py) · [파일 풀](../../components/core/database/examples/file_pool.py) |
 | 로그인 시도 제한 | [Authentication](../../components/services/authentication/README.md#제한기-계약)의 `create_auth`에 제한기를 주입하고 창과 식별자·IP별 한도를 정한다 | [기본 정책과 세션](../../components/services/authentication/examples/basic.py) |
 | 완료 결과 보관 | [Local Task Manager](../../components/services/task_manager/README.md#공개-인터페이스)는 종료 후에도 결과를 보관한다. `forget`의 반환값으로 해제 여부를 확인한다 | [종료 후 조회와 해제](../../components/services/task_manager/examples/basic.py) |
+
+[Authorization](../../components/services/authorization/README.md)을 연결할 때는 호스트가 인증된 사용자와 신뢰할 수 있는 역할·리소스 정보를 제공하고, 판정이 허용일 때만 작업을 실행한다. [Notification Email](../../components/services/notification_email/README.md)의 SMTP 접수는 최종 배달을 보장하지 않는다. 호스트가 DB 변경과 발송 순서를 정하고 접수 여부가 불분명하면 중복 가능성을 확인한 뒤 재시도를 결정한다.
 
 Database와 Authentication은 서로를 설치하지 않는다. [Database 설치](../../components/core/database/README.md#설치와-실행)와 [Authentication 설치](../../components/services/authentication/README.md#설치와-실행)에서 각 드라이버 요구사항을 확인한다. Authentication 0.1.0을 사용 중이면 [SQLite 이전 절차](#authentication-100으로-이전)를 먼저 확인한다.
 
@@ -191,7 +193,17 @@ echo '{"compilerOptions":{"paths":{"@shared-components/sample":["./counter/index
 (cd "$consumer" && tar -tzf ./*.tgz && sha256sum ./*.tgz > SHA256SUMS && sha256sum -c SHA256SUMS)
 ```
 
-어느 방식이든 호스트가 peer 범위를 만족하는 React와 React DOM 한 쌍을 설치한다. 복사 방식에서는 Metadata와 package.json에 명시된 추가 런타임 의존성도 직접 설치한다. 예를 들어 [Form System](../../components/frontend/form_system/README.md)은 `react-hook-form@^7.93.0`을 요구한다. 호환성 검사에서는 7.93.0을 사용했다. 스타일과 같은 이름의 `.css.d.ts` 파일을 함께 반입한다. 아래 Counter 예제는 호스트 잠금을 처음 만들고 깨끗하게 재설치한다.
+어느 방식이든 호스트가 peer 범위를 만족하는 React와 React DOM 한 쌍을 설치한다. 복사 방식에서는 Metadata와 package.json에 명시된 추가 런타임 의존성도 직접 설치한다. 예를 들어 [Form System](../../components/frontend/form_system/README.md)은 `react-hook-form@^7.93.0`을 요구한다. 호환성 검사에서는 7.93.0을 사용했다. 스타일과 같은 이름의 `.css.d.ts` 파일을 함께 반입한다.
+
+다음 항목을 소스로 복사하면 호스트에 해당 버전의 런타임 패키지를 직접 설치한다. npm 패키지로 가져오면 각 패키지의 `dependencies`로 설치된다. 호스트 잠금에는 전이 의존성까지 고정하고 배포 시 각 라이선스와 고지 의무를 확인한다.
+
+| 소스 복사 대상 | 추가 설치 패키지 |
+| --- | --- |
+| [Date & Time Picker](../../components/frontend/date_time_picker/README.md) | `react-aria-components@1.23.0`, `@internationalized/date@3.12.4` |
+| [Drag & Drop](../../components/frontend/drag_drop/README.md) | `@dnd-kit/react@0.5.4` |
+| [Resizable Panel](../../components/frontend/resizable_panel/README.md) | `react-resizable-panels@4.27.3` |
+
+아래 Counter 예제는 호스트 잠금을 처음 만들고 깨끗하게 재설치한다.
 
 ```sh
 (
