@@ -1,16 +1,39 @@
 # Shared Components
 
-Shared Components는 여러 독립 프로젝트에서 재사용할 수 있는 Component를 지속적으로 개발하고 관리하는 라이브러리다. 개발자와 AI Coding Agent는 필요한 항목을 찾아 개별적으로 가져오고, 원본 저장소 없이 동작하는지 확인할 수 있다.
+여러 독립 프로젝트에서 재사용할 수 있는 Component를 지속적으로 개발하고 관리하는 라이브러리입니다. Coding Agent는 필요한 항목을 찾아 개별적으로 가져오고, 프로젝트 개발의 레퍼런스로 사용할 수 있게 설계하였습니다.
 
-## Usage · 외부 프로젝트에서 사용하기
+## Usage
 
-[Registry](registry.yaml)에서 제공 중인 Component와 버전을 찾는다. 예를 들어 Configuration Manager를 사용할 때는 [component.yaml](components/core/configuration/component.yaml) → [Component README](components/core/configuration/README.md) → [실행 예제](components/core/configuration/examples/basic.py) 순으로 지원 환경, 설치 방법과 동작을 확인한다.
+1. [`registry.yaml`](registry.yaml)에서 기능이나 태그로 필요한 Component를 찾고, 버전과 디렉터리 경로를 확인합니다.
+2. 해당 디렉터리의 `component.yaml`에서 지원 환경, 의존성, 공개 API와 통합 방식(패키지 설치 또는 소스 복사)을 확인합니다.
+3. 같은 디렉터리의 `README.md`를 따라 설치하고 예제를 실행해 기본 동작과 설정 방법을 확인합니다.
 
-[외부 프로젝트 통합 가이드](docs/usage/INTEGRATION_GUIDE.md)에서 설치, 검증, 이전 버전 복원과 업데이트 절차를 확인할 수 있다. [소비자 예제](examples/configuration_consumer/main.py)는 호스트가 설정 모델을 정의하는 작은 프로그램이다.
+**Configuration Manager 예시** · [명세](components/core/configuration/component.yaml) → [사용법](components/core/configuration/README.md) → [실행 예제](components/core/configuration/examples/basic.py) → [프로젝트 연동 예제](examples/configuration_consumer/main.py)
 
-- [기본 UI와 맞춤 화면](docs/usage/INTEGRATION_GUIDE.md#기본-ui와-맞춤-화면)에서 React Web 슬롯·렌더러와 Headless 표 예제를 비교한다.
-- [운영 정책과 자원 수명](docs/usage/INTEGRATION_GUIDE.md#운영-정책과-자원-수명)에서 HTTP 스트림, DB 연결 풀, 로그인 제한과 작업 기록 관리 예제를 찾는다.
-- **Authentication 1.0.0**부터 SQLite는 선택 설치다. 기존 SQLite 사용자는 [0.1.0에서 이전하는 절차](components/services/authentication/MIGRATION.md)에 따라 드라이버를 명시하고 호스트 잠금을 갱신한다.
+## Components
+
+| 분류 | Component | 주요 기능 |
+| --- | --- | --- |
+| Core | [Configuration Manager](components/core/configuration/README.md) | TOML 설정과 환경변수를 병합하고 Pydantic 모델로 검증합니다. |
+| Core | [Logging](components/core/logging/README.md) | 중첩된 데이터에서 민감한 필드의 값을 가리고 JSON 로그를 콘솔이나 파일에 기록합니다. |
+| Core | [Error Handler](components/core/error_handling/README.md) | 예외를 일관된 JSON 오류 응답으로 변환하고 내부 오류 정보를 숨깁니다. |
+| Core | [HTTP Client](components/core/http_client/README.md) | 동기·비동기 HTTP 요청에 스트리밍, 응답 크기 제한과 재시도 정책을 제공합니다. |
+| Core | [Database Manager](components/core/database/README.md) | SQLite와 PostgreSQL의 비동기 세션, 연결 풀과 트랜잭션을 관리합니다. |
+| Core | [Storage Manager](components/core/storage/README.md) | 로컬 저장소에 바이트와 파일을 원자적으로 저장하고 조회·삭제합니다. |
+| Services | [Authentication](components/services/authentication/README.md) | FastAPI에 회원가입, 세션 쿠키 기반 로그인·로그아웃과 CSRF 방어를 제공합니다. |
+| Services | [Local Task Manager](components/services/task_manager/README.md) | 단일 asyncio 루프에서 작업의 동시 실행 수, 진행률, 취소와 재시도를 관리합니다. |
+| Frontend | [Application Layout](components/frontend/app_layout/README.md) | 헤더, 사이드바, 탐색 메뉴와 본문을 화면 폭에 맞춰 배치합니다. |
+| Frontend | [Data Table](components/frontend/data_table/README.md) | 검색·필터·정렬·페이지 이동 기능을 기본 표나 직접 만든 카드 목록에 적용합니다. |
+| Frontend | [Form System](components/frontend/form_system/README.md) | 폼 입력을 검증하고 오류를 표시하며 비동기 제출 중 중복 요청을 막습니다. |
+| Frontend | [Feedback System](components/frontend/feedback/README.md) | 알림, 모달, 확인 대화상자와 로딩·빈 상태를 표시합니다. |
+
+### 통합 가이드
+
+[외부 프로젝트 통합 가이드](docs/usage/INTEGRATION_GUIDE.md)에서 설치, 검증, 업데이트와 이전 버전 복원 절차를 확인할 수 있습니다.
+
+- [기본 UI와 맞춤 화면](docs/usage/INTEGRATION_GUIDE.md#기본-ui와-맞춤-화면)에서 React Web 슬롯·렌더러와 Headless 표 예제를 비교할 수 있습니다.
+- [운영 정책과 자원 수명](docs/usage/INTEGRATION_GUIDE.md#운영-정책과-자원-수명)에서 HTTP 스트림, DB 연결 풀, 로그인 제한과 작업 기록 관리 예제를 확인할 수 있습니다.
+- **Authentication 1.0.0**부터 SQLite 드라이버는 선택 설치입니다. 기존 SQLite 사용자는 [0.1.0에서 이전하는 절차](components/services/authentication/MIGRATION.md)에 따라 드라이버를 명시하고 호스트 잠금을 갱신하세요.
 
 ## Development · 저장소 개발하기
 
