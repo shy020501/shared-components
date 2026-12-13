@@ -1,0 +1,46 @@
+import { TreeView } from "@shared-components/tree-view";
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
+import { Explorer, verify as files } from "./examples/basic";
+import { Categories, verify as categories } from "./examples/categories";
+
+const category = location.search.includes("category");
+if (location.search.includes("probe")) {
+  const host = document.getElementById("root")!;
+  const shadow = location.search.includes("shadow");
+  const mount = shadow ? host.attachShadow({ mode: "open" }) : host;
+  if (shadow) {
+    const sheet = document.querySelector('link[rel="stylesheet"]')!;
+    mount.append(sheet.cloneNode());
+  }
+  const root = createRoot(mount.appendChild(document.createElement("div")));
+  const clipped = location.search.includes("clip");
+  function probe(state: string) {
+    const leaves = Array.from({ length: state === "remove" ? 79 : 80 }, (_, i) => "Leaf " + i);
+    if (state === "reverse") leaves.reverse();
+    const roots = state === "empty" ? [] : state === "late" ? ["Branch", "Last"] : ["Branch"];
+    flushSync(() => root.render(<>
+      <input aria-label="Outside" />
+      <div id="viewport" style={clipped ? { height: 200, overflow: "auto" } : undefined}>
+        <TreeView label="Branch list" nodes={roots}
+          getId={x => x} getLabel={x => x} getChildren={x => x === "Branch" ? leaves : []}
+          expanded={state === "close" ? [] : ["Branch"]}
+          selected={state === "empty" || state === "late" ? ["Last"] : []}
+          multiple={state === "empty"} onExpandedChange={() => {}} onSelectionChange={() => {}}
+          renderNode={category ? ({ node }) => <strong>◇ {node}</strong> : undefined} />
+      </div>
+    </>));
+  }
+  Object.assign(window, { probe });
+  probe("open");
+} else if (location.search.includes("verify")) {
+  (category ? categories() : files()).then(() => document.title = "Passed");
+} else {
+  const root = createRoot(document.getElementById("root")!);
+  const Screen = category ? Categories : Explorer;
+  function show(custom: boolean) {
+    flushSync(() => root.render(<Screen custom={custom} />));
+  }
+  Object.assign(window, { show, dispose: () => root.unmount() });
+  show(category);
+}

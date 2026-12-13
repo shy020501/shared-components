@@ -1,0 +1,99 @@
+.sc-stepper {
+  display: grid;
+  gap: var(--sc-stepper-gap, 1rem);
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+  color: #192939;
+  background: white;
+  padding: var(--sc-stepper-gap, 1rem);
+  border: 1px solid #ccd5df;
+  border-radius: .75rem;
+}
+
+.sc-stepper[data-orientation="vertical"] {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 3fr);
+}
+
+.sc-stepper > .sc-stepper-list,
+.sc-stepper > .sc-stepper-body > .sc-stepper-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: .5rem;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.sc-stepper[data-orientation="vertical"] > .sc-stepper-list {
+  flex-direction: column;
+  flex-wrap: nowrap;
+}
+
+.sc-stepper > .sc-stepper-list > li {
+  min-width: 0;
+  flex: 1 1 7rem;
+}
+
+.sc-stepper[data-orientation="vertical"] > .sc-stepper-list > li {
+  flex: none;
+}
+
+.sc-stepper > .sc-stepper-list > li > button,
+.sc-stepper > .sc-stepper-body > .sc-stepper-actions > button {
+  font: inherit;
+  overflow-wrap: anywhere;
+  min-height: 2.75rem;
+  max-width: 100%;
+  color: inherit;
+  background: #f1f5f9;
+  border: 1px solid #8191a3;
+  border-radius: .5rem;
+  padding: .5rem;
+  cursor: pointer;
+}
+
+.sc-stepper > .sc-stepper-list > li > button {
+  width: 100%;
+}
+
+.sc-stepper > .sc-stepper-list > li > button[aria-current],
+.sc-stepper > .sc-stepper-body > .sc-stepper-actions > button:last-child {
+  background: var(--sc-stepper-accent, #164e78);
+  color: white;
+  font-weight: bold;
+}
+
+.sc-stepper > .sc-stepper-list > li > button:disabled,
+.sc-stepper > .sc-stepper-body > .sc-stepper-actions > button:disabled {
+  cursor: default;
+  border-style: dashed;
+}
+
+.sc-stepper > .sc-stepper-body > progress {
+  accent-color: var(--sc-stepper-accent, #164e78);
+  width: 100%;
+}
+
+.sc-stepper > .sc-stepper-body > .sc-stepper-actions {
+  margin-top: var(--sc-stepper-gap, 1rem);
+  justify-content: space-between;
+}
+
+.sc-stepper > .sc-stepper-body > [role="alert"] {
+  color: #a12124;
+}
+
+.sc-stepper > .sc-stepper-list > li > button:focus-visible,
+.sc-stepper > .sc-stepper-body > .sc-stepper-actions > button:focus-visible,
+.sc-stepper > .sc-stepper-body > h2:focus,
+.sc-stepper > .sc-stepper-body > [role="alert"]:focus {
+  outline: 3px solid var(--sc-stepper-accent, #164e78);
+  outline-offset: 2px;
+}
+
+@media (max-width: 36rem) {
+  .sc-stepper[data-orientation="vertical"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

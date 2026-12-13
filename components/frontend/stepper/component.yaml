@@ -1,0 +1,91 @@
+schema_version: 1
+id: stepper
+name: Stepper
+version: "0.1.0"
+category: frontend
+summary: 조건부 단계를 순서대로 검증하고 현재 위치와 진행률을 표시한다.
+tags: [stepper, wizard, validation, react]
+languages: [TypeScript]
+frameworks: [React]
+features:
+  - 이전·다음·지정 이동과 첫 실패에서 정지하는 동기 및 비동기 검증
+  - ID와 검증 세대가 유지된 완료 접두사 보존 및 지연 응답 무효화
+  - 수평·수직 기본 UI와 같은 전환 규칙을 쓰는 Headless Hook
+runtime:
+  node: ">=24"
+requirements:
+  - 브라우저 DOM과 AbortController, CSS, ESM 및 TSX를 처리하는 호스트 번들러
+  - 호스트가 React와 React DOM 한 쌍, 단계 순서와 입력 저장소, 완료 동작을 제공한다.
+  - 외부 서비스나 별도 OS 권한이 필요 없다.
+dependencies:
+  external:
+    - {ecosystem: npm, name: react, version: "^19.0.0"}
+    - {ecosystem: npm, name: react-dom, version: "^19.0.0"}
+  components: []
+public_api:
+  - name: StepperStep
+    signature: "interface StepperStep { id: string; label: string; revision?: string | number; validate?: (signal: AbortSignal) => boolean | Promise<boolean> }"
+    description: 고유한 비공백 ID와 비공백 이름. 검증 생략은 통과이며 입력이나 검증 의미가 바뀌면 문자열 또는 유한수 revision(기본 0)을 바꾼다.
+  - name: StepperMessages
+    signature: >-
+      interface StepperMessages { region: string; progress: string; back: string; next: string;
+      finish: string; completed: string; passed: string; pending: string; finished: string;
+      empty: string; validationError: string; completionError: string }
+    description: >-
+      접근성 이름, 버튼, 통과·대기·완료 상태, 빈 화면과 안전한 오류 안내에 쓰는 비공백 문자열.
+      passed는 통과 수/총수에 바로 붙는 문구다. Hook의 error에도 오류 번역을 사용한다.
+  - name: StepperOptions
+    signature: "interface StepperOptions { steps: readonly StepperStep[]; onComplete: () => void; messages?: Partial<StepperMessages> }"
+    description: 첫 단계에서 시작하고 빈 배열은 이동 불가다. 마지막 next 성공 시 한 번 통지한다. messages 생략 필드는 한국어 기본값이며 번역 교체는 검증에 영향을 주지 않는다.
+  - name: StepperState
+    signature: >-
+      interface StepperState { currentId: string | null; completedIds: readonly string[];
+      progress: number; pending: boolean; error: string | null; finished: boolean;
+      next(): Promise<boolean>; back(): Promise<boolean>; goTo(id: string): Promise<boolean>; reset(): void }
+    description: >-
+      현재 ID(없으면 null), 통과 ID와 비율(0~100, 빈 배열 0), 대기·오류·완료 통지 여부.
+      이동 또는 완료 시만 true다. 뒤로 가면 해당 단계부터 무효다. 대기·완료 중 이동을 거부한다.
+      reset은 대기를 취소하고 처음으로 돌아간다.
+  - name: useStepper
+    signature: "useStepper(options: StepperOptions): StepperState"
+    description: >-
+      전진 시 목적지 전까지 차례로 검증하고 첫 실패를 안내한다. 순서·ID·세대 변경 시 진행 중 검증을 중단하고
+      동일한 접두사의 통과만 유지한다. 소유자의 layout effect 연결 후에는 보관한 메서드도 최신 구성을 사용한다.
+      연결이 끊기면 대기를 취소한다. 연결 전과 해제 중에는 이동은 false, reset은 무효이며 재연결 때 실행하지 않는다.
+      직접 그리는 호스트는 상태 안내·조작·초점을 맡는다.
+  - name: StepperProps
+    signature: >-
+      interface StepperProps extends StepperOptions { renderStep: (id: string) => ReactNode;
+      orientation?: "horizontal" | "vertical"; className?: string;
+      renderLabel?: (step: StepperStep, current: boolean, completed: boolean) => ReactNode }
+    description: >-
+      현재 단계 본문과 선택적 비대화형 버튼 장식, 배치(기본 horizontal), 루트 추가 클래스(기본 없음).
+      버튼 이름은 화면 문구(기본 label)와 단계 번호·통과 상태로 제공한다. 슬롯에는 읽을 수 있는 레이블을 포함한다.
+  - name: Stepper
+    signature: "Stepper(props: StepperProps): ReactElement"
+    description: 순서 목록과 진행률, 현재 제목·본문 및 이전·다음/완료 버튼을 표시하고 이동 시 제목, 실패 시 오류에 초점을 둔다.
+integration:
+  default: source_copy
+  source_copy:
+    include: [src]
+    install: src 전체를 복사해 index.ts에 공개 이름을 매핑하고 호스트에 react@^19.0.0과 react-dom@^19.0.0을 설치한다.
+  package:
+    name: "@shared-components/stepper"
+    manifest: package.json
+    install: npm pack --offline --ignore-scripts 후 호스트에서 npm install --ignore-scripts ./shared-components-stepper-0.1.0.tgz
+usage: |
+  import { Stepper } from "@shared-components/stepper";
+  <Stepper steps={[{ id: "start", label: "시작" }]} renderStep={() => "준비되었습니다."} onComplete={() => {}} />
+verification: |
+  python ../../../scripts/validate_registry.py --component stepper
+  python ../../../scripts/verify_components.py --component stepper
+  python ../../../scripts/verify_portability.py --component stepper
+paths:
+  readme: README.md
+  source: src
+  example: examples/basic.tsx
+  tests: tests
+limitations:
+  - 브라우저용이다. 입력 보관, 조건부 배열과 revision 갱신, 서버 검증과 완료 후 처리는 호스트 책임이다.
+  - 한 번에 한 전환만 처리한다. 중단을 무시하는 외부 작업은 종료할 수 없고 자동 재시도나 영속 실행은 없다.
+  - 100%여도 마지막 명시적 완료가 필요하다. 통지 직전에도 연결과 요청이 유효해야 한다. 통지 후에는 단계 변경에도 reset 또는 새 마운트 전까지 잠긴다.

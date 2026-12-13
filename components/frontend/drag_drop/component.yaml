@@ -1,0 +1,86 @@
+schema_version: 1
+id: drag_drop
+name: Drag & Drop
+version: "0.1.0"
+category: frontend
+summary: 목록 정렬과 빈 그룹을 포함한 그룹 간 이동을 호스트에 제안한다.
+tags: [drag-drop, sortable, kanban, keyboard]
+languages: [TypeScript]
+frameworks: [React]
+features:
+  - 마우스·터치·키보드 핸들, 위치와 금지 안내, 오버레이, 종료 후 초점 복귀
+  - 원본을 유지하며 후보와 최종 위치를 검사하고 이동 요청과 취소를 구분
+  - 기본 목록, 카드와 핸들 및 미리보기 내용 교체
+runtime:
+  node: ">=24"
+requirements:
+  - React Web DOM, Pointer Events와 캡처, CSS, TSX와 ES2022를 처리하는 번들러, 호스트 React와 DOM 한 쌍
+  - 추가 OS나 CPU 제약, 서버, 저장소와 외부 서비스 요구 없음
+dependencies:
+  external:
+    - {ecosystem: npm, name: react, version: "^19.0.0"}
+    - {ecosystem: npm, name: react-dom, version: "^19.0.0"}
+    - {ecosystem: npm, name: "@dnd-kit/react", version: "0.5.4"}
+  components: []
+public_api:
+  - name: DragDrop
+    signature: "DragDrop(props: DragDropProps): React.JSX.Element"
+    description: 그룹별 ID와 전체 항목 ID는 각 범위에서 고유한 비공백 문자열이다. 잘못된 구성은 TypeError를 던진다.
+  - name: DragDropProps
+    signature: >-
+      type DragDropProps = Readonly<{
+      groups: readonly Readonly<{ id: string; items: readonly string[] }>[];
+      onDrop: (move: Move) => void; canMove?: (move: Move) => boolean;
+      onStart?: (start: Readonly<{ itemId: string; from: Position }>) => void;
+      onMove?: (candidate: { move: Move; allowed: boolean }) => void;
+      onCancel?: (cancel: { readonly itemId: string; readonly from: Position;
+      reason: "denied" | "outside" | "unchanged" | "changed" | "cancelled" }) => void;
+      renderItem?: (item: { readonly itemId: string; readonly position: Position; dragging: boolean }) => ReactNode;
+      renderHandle?: (item: Readonly<{ itemId: string; position: Position }>) => ReactNode;
+      renderOverlay?: (start: Readonly<{ itemId: string; from: Position }>) => ReactNode;
+      messages?: { instructions?: string; button?: string; empty?: string; end?: string; outside?: string;
+      handle?: (id: string) => string;
+      start?: (start: Readonly<{ itemId: string; from: Position }>) => string;
+      move?: (move: Move, allowed: boolean) => string;
+      cancel?: (start: Readonly<{ itemId: string; from: Position }>,
+      reason: "denied" | "outside" | "unchanged" | "changed" | "cancelled") => string;
+      drop?: (move: Move) => string };
+      className?: string }>
+    description: >-
+      기본 ID 목록과 이동 버튼을 표시한다. 세 슬롯은 비대화형 내용만, className은 루트 스타일을 교체한다.
+      messages로 한국어 기본 설명과 버튼명·상태 안내를 부분 교체한다. 키보드 시작 전에 핸들 초점이 떠나면 시작하지 않는다.
+      시작 후 핸들 초점 이탈과 창 크기 변경은 취소다.
+      시작 후 후보·허용 변경을 알린다. 기본 허용이며 정책이 있으면 마지막 후보 통지 후 최신 값이 true일 때만 제안한다.
+      예외는 금지로 처리한다. 취소나 해제 시 제안하지 않으며 해제 시에는 취소 통지도 없다.
+  - name: Position
+    signature: "type Position = Readonly<{ groupId: string; index: number }>"
+    description: 그룹 ID와 0부터 세는 정수 위치다. 빈 대상의 삽입 위치는 0이다.
+  - name: Move
+    signature: "type Move = Readonly<{ itemId: string; from: Position; to: Position }>"
+    description: 원본의 시작 위치와 원본에서 항목을 제거한 뒤의 삽입 위치다. 호스트가 검사하고 groups로 반영한다.
+integration:
+  default: source_copy
+  source_copy:
+    include: [src]
+    install: src 전체를 복사하고 공개 이름을 index.ts에 연결한다. npm install --save-exact --ignore-scripts @dnd-kit/react@0.5.4 및 React와 DOM 19 한 쌍이 필요하다.
+  package:
+    name: "@shared-components/drag-drop"
+    manifest: package.json
+    install: npm pack --ignore-scripts 후 호스트에서 npm install --ignore-scripts ./shared-components-drag-drop-0.1.0.tgz
+usage: |
+  import { DragDrop, type Move } from "@shared-components/drag-drop";
+  const view = (request: (move: Move) => void) =>
+    <DragDrop groups={[{ id: "todo", items: ["a", "b"] }, { id: "done", items: [] }]} onDrop={request} />;
+verification: |
+  python ../../../scripts/validate_registry.py --component drag_drop
+  python ../../../scripts/verify_components.py --component drag_drop
+  python ../../../scripts/verify_portability.py --component drag_drop
+paths:
+  readme: README.md
+  source: src
+  example: examples/basic.tsx
+  tests: tests
+limitations:
+  - React Web에서 전체 항목을 마운트한 목록을 사용한다. 외부 파일, Canvas, 그래프, 공동 편집, 가상화와 React Native는 지원하지 않는다.
+  - 제안은 동기 통지다. 호스트가 권한, 저장, 거부와 응답 순서, 주입 내용, 번역 및 화면 전환 초점을 담당한다.
+  - 이동 중 그룹 또는 항목의 식별·순서가 바뀌면 취소한다. 자동 스크롤과 자동 재시도는 제공하지 않는다.

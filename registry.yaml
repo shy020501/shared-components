@@ -18,6 +18,24 @@ components:
     languages: [Python]
     frameworks: [FastAPI, SQLAlchemy]
     path: components/services/authentication
+  - id: authorization
+    name: Authorization
+    version: "0.1.0"
+    category: services
+    summary: 역할별 허용 목록과 작업별 리소스 조건을 함께 검사하고 명시적 허용이 없으면 거부한다.
+    tags: [authorization, roles, permissions, policy]
+    languages: [Python]
+    frameworks: []
+    path: components/services/authorization
+  - id: command_palette
+    name: Command Palette
+    version: "0.1.0"
+    category: frontend
+    summary: 단축키로 명령을 검색하고 중복 실행을 막으며 호스트에 실행을 요청한다.
+    tags: [command, search, shortcut, dialog]
+    languages: [TypeScript]
+    frameworks: [React]
+    path: components/frontend/command_palette
   - id: configuration
     name: Configuration Manager
     version: "0.1.0"
@@ -45,6 +63,24 @@ components:
     languages: [Python]
     frameworks: [SQLAlchemy]
     path: components/core/database
+  - id: date_time_picker
+    name: Date & Time Picker
+    version: "0.1.0"
+    category: frontend
+    summary: 달력 날짜와 양 끝을 포함한 범위 또는 분 단위 시각을 검증하고 적용할 때만 알린다.
+    tags: [date, time, range, calendar, react, accessibility]
+    languages: [TypeScript]
+    frameworks: [React]
+    path: components/frontend/date_time_picker
+  - id: drag_drop
+    name: Drag & Drop
+    version: "0.1.0"
+    category: frontend
+    summary: 목록 정렬과 빈 그룹을 포함한 그룹 간 이동을 호스트에 제안한다.
+    tags: [drag-drop, sortable, kanban, keyboard]
+    languages: [TypeScript]
+    frameworks: [React]
+    path: components/frontend/drag_drop
   - id: error_handling
     name: Error Handler
     version: "0.1.0"
@@ -63,6 +99,24 @@ components:
     languages: [TypeScript]
     frameworks: [React]
     path: components/frontend/feedback
+  - id: file_preview
+    name: File Preview
+    version: "0.1.0"
+    category: frontend
+    summary: 로컬 파일과 승인한 미디어 주소를 유형별로 표시하고 교체·오류·해제 시 재생과 객체 URL을 정리한다.
+    tags: [file, preview, image, media, pdf]
+    languages: [TypeScript]
+    frameworks: [React]
+    path: components/frontend/file_preview
+  - id: file_upload
+    name: File Upload
+    version: "0.1.0"
+    category: frontend
+    summary: 선택하거나 놓은 파일을 검증하고 동시 전송 수와 파일별 진행·취소·재시도를 관리한다.
+    tags: [file-upload, queue, dropzone]
+    languages: [TypeScript]
+    frameworks: [React]
+    path: components/frontend/file_upload
   - id: form_system
     name: Form System
     version: "0.1.0"
@@ -90,6 +144,42 @@ components:
     languages: [Python]
     frameworks: []
     path: components/core/logging
+  - id: notification_email
+    name: Notification Email
+    version: "0.1.0"
+    category: services
+    summary: TLS로 이메일 한 건을 제출하고 수신자별 SMTP 접수·거부·실패·미확정 결과를 반환한다.
+    tags: [notification, email, smtp, tls]
+    languages: [Python]
+    frameworks: []
+    path: components/services/notification_email
+  - id: resizable_panel
+    name: Resizable Panel
+    version: "0.1.0"
+    category: frontend
+    summary: 패널을 수평·수직으로 분할하고 제약 안에서 크기를 조절하며 ID별 비율을 복원한다.
+    tags: [layout, split, resize, accessibility]
+    languages: [TypeScript]
+    frameworks: [React]
+    path: components/frontend/resizable_panel
+  - id: search_selection
+    name: Search & Selection
+    version: "0.1.0"
+    category: frontend
+    summary: 로컬 또는 비동기 검색으로 항목을 찾아 하나 또는 여러 개를 선택하고 태그로 제거한다.
+    tags: [search, selection, combobox, autocomplete, tags]
+    languages: [TypeScript]
+    frameworks: [React]
+    path: components/frontend/search_selection
+  - id: stepper
+    name: Stepper
+    version: "0.1.0"
+    category: frontend
+    summary: 조건부 단계를 순서대로 검증하고 현재 위치와 진행률을 표시한다.
+    tags: [stepper, wizard, validation, react]
+    languages: [TypeScript]
+    frameworks: [React]
+    path: components/frontend/stepper
   - id: storage
     name: Storage Manager
     version: "0.1.0"
@@ -108,3 +198,21 @@ components:
     languages: [Python]
     frameworks: []
     path: components/services/task_manager
+  - id: tree_view
+    name: Tree View
+    version: "0.1.0"
+    category: frontend
+    summary: 호스트의 계층 데이터를 검색하고 펼침과 단일·다중 선택을 외부에서 제어한다.
+    tags: [tree, navigation, selection, filter]
+    languages: [TypeScript]
+    frameworks: [React]
+    path: components/frontend/tree_view
+  - id: url_state
+    name: URL State
+    version: "0.1.0"
+    category: frontend
+    summary: React에서 쿼리 키별 상태를 복원하고 여러 위젯의 변경과 브라우저 이력 이동을 동기화한다.
+    tags: [url, query, history, hook]
+    languages: [TypeScript]
+    frameworks: [React]
+    path: components/frontend/url_state

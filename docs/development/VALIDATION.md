@@ -7,9 +7,9 @@
 | 범위 | 명령 | 성공 조건 |
 | --- | --- | --- |
 | Registry | `python scripts/validate_registry.py` | YAML과 스키마, 실제 파일, 버전, 의존성 그래프와 중앙 인덱스를 양방향 대조 |
-| Component | `python scripts/verify_components.py` | 각 항목을 별도 환경에 기본 방식으로 반입하고 개별 테스트와 실행 예제를 모두 통과 |
+| Component | [격리 준비](#smtp-시험-준비) 후 `verify_components_offline` | 각 항목을 별도 환경에 기본 방식으로 반입하고 개별 테스트와 실행 예제를 모두 통과 |
 | Portability | `python scripts/verify_portability.py` | 항목별로 선언한 모든 방식을 별도 환경에서 설치·실행하고 원본 접근 차단 확인 |
-| Repository | `python scripts/verify_components.py --repository` | 전체 Registry, 저장소 계약 테스트와 각 Component의 독립 검증 통과 |
+| Repository | [격리 준비](#smtp-시험-준비) 후 `verify_components_offline --repository` | 전체 Registry, 저장소 계약 테스트와 각 Component의 독립 검증 통과 |
 | 공통 의존성 호환성 | `python scripts/verify_portability.py --compatibility` | 등록된 전체 항목을 기본 방식으로 한 환경에 반입한 뒤 공통 버전 제약, 실제 설치 버전과 예제 확인. React 패키지 전체의 동시 설치도 별도 검증 |
 | Integration | `python scripts/verify_portability.py --integration <host>` | 둘 이상의 지정 항목을 하나의 호스트에 설치하고 해당 소비자의 조합 동작 검증 |
 
@@ -19,24 +19,108 @@
 
 기본 `python -m pytest -q`는 저장소의 `tests/`만 수집한다. `--repository`도 이 경로를 명시하고 이어서 각 항목을 별도로 한 번씩 시험한다. 개별 항목의 설치를 생략하고 루트 테스트만 통과한 상태는 전체 검증으로 인정하지 않는다.
 
+### SMTP 시험 준비
+
+[Notification Email](../../components/services/notification_email/README.md)의 시험은 `openssl req -addext`를 지원하는 OpenSSL CLI로 임시 인증서를 만들고 루프백의 동적 포트와 가상 주소를 사용한다. 실제 계정이나 공급자에 연결하지 않는다. **전체 개별 검사, 저장소 전체 검사와 메일 단독 검사 모두 외부망을 차단한다.** 기본 예제는 SMTP에 연결하지 않는다.
+
+저장소 루트의 Bash에서 아래 함수를 한 번 정의한다. [루트의 전체 검증](../../README.md#검증)과 [하한 검사](#python-버전별-검증)는 같은 셸에서 이 함수를 사용한다. 준비 단계에는 신뢰하는 PyPI 또는 로컬 wheel 공급원을 사용한다. [기존 준비 함수](../../scripts/verify_components.py)가 각 항목의 런타임과 시험 의존성을 독립적으로 해석하고 [wheel 검증](#python-wheel-준비와-설치)을 적용한다. 공통 도구 잠금은 개별 시험에 강제하지 않는다.
+
+```bash
+verify_components_offline() (
+  set -eu
+  supply=$(mktemp -d) || exit 1
+  trap 'rm -r -- "$supply"' EXIT
+  trap 'exit 1' HUP INT TERM
+  export TMPDIR="$supply" SC_NPM_CACHE="$supply/npm"
+  python - "$@" <<'PY' || exit 1
+import os
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from packaging.utils import canonicalize_name, parse_wheel_filename
+from scripts.verify_components import ROOT, checked_catalog, prepare, react_web, registry_entry
+from scripts.verify_frontend import stage_inputs
+
+root = Path(os.environ["TMPDIR"]).resolve()
+selected = sys.argv[2] if sys.argv[1:2] == ["--component"] else None
+catalog = checked_catalog(ROOT, selected)
+local = {canonicalize_name(item["integration"]["package"]["name"])
+         for item in catalog.values() if "package" in item["integration"]}
+web = []
+for name, item in catalog.items():
+    if react_web(item):
+        web.append(ROOT / registry_entry(item)["path"])
+        continue
+    work = root / "components" / name
+    work.mkdir(parents=True)
+    prepare(ROOT, catalog, {name: item["integration"]["default"]}, work, tests=True)
+    for wheel in (work / "build/wheels").glob("*.whl"):
+        dist = parse_wheel_filename(wheel.name)[0]
+        if dist in local:
+            continue
+        folder = root / "index" / dist
+        folder.mkdir(parents=True, exist_ok=True)
+        with (folder / "index.html").open("a") as page:
+            print(f'<a href="{wheel.as_uri()}">{wheel.name}</a>', file=page)
+
+if web:
+    for base in [ROOT, ROOT / "templates/component/react", *web]:
+        with TemporaryDirectory() as temp:
+            env = {"PATH": os.environ["PATH"], "HOME": temp,
+                   "npm_config_cache": os.environ["SC_NPM_CACHE"]}
+            stage_inputs(base, Path(temp) / "input", env)
+PY
+  index=$(python -c 'import os; from pathlib import Path; print(Path(os.environ["TMPDIR"], "index").resolve().as_uri())') || exit 1
+  bwrap --die-with-parent --unshare-net --unshare-pid --bind / / --dev /dev --proc /proc \
+    env -i PATH="$PATH" HOME="$supply" TMPDIR="$supply" CI=true \
+    SC_NPM_CACHE="$SC_NPM_CACHE" CHROMIUM_PATH="${CHROMIUM_PATH:-}" \
+    PIP_CONFIG_FILE=/dev/null PIP_INDEX_URL="$index" \
+    python scripts/verify_components.py "$@"
+)
+```
+
+저장소 시험 일부는 자체 `PIP_FIND_LINKS`를 지정한다. 격리 실행에는 준비한 파일 인덱스를 전달하고, 호출한 셸의 `PIP_NO_INDEX`와 추가 공급원 및 pip 설정은 상속하지 않는다. 검증 결과는 원본 명령의 종료 코드로 확인한다. 다음 중 필요한 명령 하나를 포그라운드에서 실행한다.
+
+```bash
+verify_components_offline --repository
+```
+
+```bash
+verify_components_offline
+```
+
+```bash
+verify_components_offline --component notification_email
+```
+
+메일 단독 검사에는 Node와 브라우저가 필요 없다. 각 실행은 저장소 밖의 새 임시 경로를 사용한다. npm 준비용 설치본은 캐시를 채운 직후, 나머지 공급원과 가상환경은 정상 종료·실패·취소 시 해당 서브셸에서 정리한다. 강제 종료 등으로 정리 명령을 실행하지 못했다면 자식 프로세스가 종료됐는지 확인하고 그 실행이 만든 임시 디렉터리만 삭제한다.
+
 ### Python 버전별 검증
 
 [전체 명령](../../README.md#검증)은 CPython 3.13에서 실행한다. [Authentication의 지원 하한](../../components/services/authentication/SECURITY.md)은 FastAPI 수정판에 맞춘 3.11이다. [Storage](../../components/core/storage/component.yaml)는 Python 3.10 이상과 디렉터리 FD 등 지정된 POSIX 기능을 요구한다. 잠금 파일의 조건은 패키지 해석에만 적용한다. 선택한 항목이 실행 중인 Python을 지원하지 않으면 검증이 오류로 종료된다.
 
-3.10에서는 별도 환경으로 도구와 지원 항목 7종을 확인한다. 3.10에서 전체 `--compatibility`는 Authentication의 `unsupported Python` 오류로 끝난다. 인증 하한은 아래와 같은 순서로 새 `python3.11` 가상환경을 만들고 반복문의 ID 목록을 `authentication` 하나로 바꿔 확인한다.
+[격리 함수](#smtp-시험-준비)를 먼저 정의한다. 3.10에서는 별도 환경으로 도구와 지원 항목 9종을 확인한다. 3.10에서 전체 `--compatibility`는 Authentication의 `unsupported Python` 오류로 끝난다. 인증 하한은 아래와 같은 순서로 새 `python3.11` 가상환경을 만들고 반복문의 ID 목록을 `authentication` 하나로 바꿔 확인한다.
 
-```sh
+```bash
 (
   set -eu
-  tools=$(mktemp -d)
-  python3.10 -m venv "$tools/venv"
+  tools=$(mktemp -d) || exit 1
+  trap 'rm -r -- "$tools"' EXIT
+  trap 'exit 1' HUP INT TERM
+  export TMPDIR="$tools" SC_NPM_CACHE="$tools/npm"
+  "$(readlink -f "$(command -v python3.10)")" -m venv "$tools/venv"
   . "$tools/venv/bin/activate"
   python -m pip install -r requirements-dev.txt
   python -m pip check
   python scripts/validate_registry.py
   python -m pytest -q tests/test_reference_contract.py tests/test_validation.py
-  for id in configuration database error_handling http_client logging storage task_manager; do
-    python scripts/verify_components.py --component "$id"
+  for id in authorization configuration database error_handling http_client logging notification_email storage task_manager; do
+    if [ "$id" = notification_email ]; then
+      verify_components_offline --component "$id"
+    else
+      python scripts/verify_components.py --component "$id"
+    fi
     python scripts/verify_portability.py --component "$id"
   done
 )
@@ -44,7 +128,7 @@
 
 ## Component 담당자
 
-중앙 Registry를 편집하지 않고 다음 명령을 실행한다. `configuration`을 담당 ID로 바꾼다.
+중앙 Registry를 편집하지 않고 다음 명령을 실행한다. 메일 항목은 [SMTP 시험 준비](#smtp-시험-준비)의 격리 명령을 사용한다. `configuration`을 담당 ID로 바꾼다.
 
 ```sh
 python scripts/validate_registry.py --component configuration
@@ -132,6 +216,8 @@ git diff -- requirements-dev.in requirements-dev.txt package.json package-lock.j
 ### 원본 차단과 조합
 
 이식성, 공통 호환성과 조합 검사는 Linux의 `bwrap`과 사용자·네트워크 네임스페이스가 필요하다. 임시 디렉터리는 저장소 밖이어야 한다. Python 준비 단계에는 빌드 도구와 런타임 의존성의 wheel 공급원이 필요하다. 설치부터 원본 저장소를 가리고 별도 네트워크 네임스페이스에서 로컬 wheel만 사용한다. 실행 시 빌드 디렉터리까지 가린 뒤 `pip check`, import 위치, 실제 예제와 소비자 결과를 검사한다.
+
+[독립 Web 빌드와 이전 고정본 복원](../../examples/web/README.md#독립-빌드와-이전-고정본-복원)에서는 `bwrap`이 Python 설치 경로(`sys.base_prefix`)와 가상환경을 별도로 마운트한다. 별칭이 그 밖에 있으면 가상환경의 실행 파일 링크가 끊길 수 있다. 해당 블록의 두 `python3.13 -m venv` 명령 모두에서 `python3.13` 대신 `"$(readlink -f "$(command -v python3.13)")"`을 사용한다.
 
 조합 호스트는 `examples/<host>/components.txt`에 서로 다른 등록 ID를 한 줄에 하나씩 적고 같은 디렉터리에 `verify.py`를 둔다. Python 항목이 없는 경우에는 `verify.py`가 필요 없다. 웹 항목이 있으면 같은 경로의 `verify.tsx`에서 선택한 모든 웹 항목을 공개 이름으로 가져와 위 브라우저 계약을 수행한다. 진입점과 같은 디렉터리의 보조 모듈과 `web/build/`, `web/dist/` 등 하위 경로의 자산은 상대 import로 사용할 수 있다. 웹 검증기는 이 입력을 번들 출력과 별도 경로에 복사한다. `web/dist/host/`는 조합 번들 출력에 사용한다. 혼합 호스트에서는 웹 검사 뒤 같은 소비자에서 `verify.py`를 실행하므로 `web/dist/host/index.html`과 정적 파일을 함께 검사할 수 있다. 실제 서버와 브라우저 사이의 통신은 별도 서비스 통합 시험에서 검증한다. 필요한 항목만 함께 설치하고 공개 인터페이스를 통한 성공·실패 흐름을 확인한다. 검증 실패 시 0이 아닌 코드로 종료한다. 단독 설치, 전체 호환성, 선택한 조합의 결과를 구분하고 의존성이 충돌하면 충돌한 제약과 해결 근거를 기록한다.
 

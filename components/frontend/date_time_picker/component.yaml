@@ -1,0 +1,77 @@
+schema_version: 1
+id: date_time_picker
+name: Date & Time Picker
+version: "0.1.0"
+category: frontend
+summary: 달력 날짜와 양 끝을 포함한 범위 또는 분 단위 시각을 검증하고 적용할 때만 알린다.
+tags: [date, time, range, calendar, react, accessibility]
+languages: [TypeScript]
+frameworks: [React]
+features:
+  - 그레고리력 날짜·기간과 오프셋 없는 시각의 제어형 선택, 초기화와 취소
+  - 포함 경계와 중간 비활성 날짜, 역순, 잘못된 초기값 검사
+  - ko-KR·en-US, 달력 키보드 탐색, 셀·버튼 내용과 표시 형식·배치 교체
+runtime:
+  node: ">=24"
+requirements:
+  - 호스트가 React와 React DOM 19 한 쌍, TSX와 CSS를 처리하는 번들러, 브라우저 DOM, Intl과 time 입력을 제공한다.
+  - 호스트는 label과 value, onChange를 주입하고 적용 결과를 다음 value에 반영한다.
+  - 환경변수, 외부 서비스, 영속 저장소, 쓰기 권한이나 별도 OS·CPU 요구가 없다.
+dependencies:
+  external:
+    - {ecosystem: npm, name: react, version: "^19.0.0"}
+    - {ecosystem: npm, name: react-dom, version: "^19.0.0"}
+    - {ecosystem: npm, name: "@internationalized/date", version: "3.12.4"}
+    - {ecosystem: npm, name: react-aria-components, version: "1.23.0"}
+  components: []
+public_api:
+  - name: DateTimePicker
+    signature: "DateTimePicker(props: DateTimePickerProps): React.JSX.Element"
+    description: 기본 date와 ko-KR로 열고 초안을 편집한다. 적용할 때 유효한 값 또는 null을 한 번 통지하며 취소·외부 교체 시 초안을 버린다.
+  - name: DateTimePickerProps
+    signature: >-
+      type DateTimePickerProps = {
+      label: string; className?: string; min?: string; max?: string;
+      locale?: "ko-KR" | "en-US"; isDisabled?: (value: string) => boolean;
+      renderDay?: (day: { date: string; selected: boolean; disabled: boolean; today: boolean }) => ReactNode;
+      renderButton?: (button: { action: "open" | "apply" | "clear" | "cancel" | "previous" | "next" }) => ReactNode;
+      renderLayout?: (layout: { picker: ReactNode; actions: ReactNode }) => ReactNode
+      } & ({ mode?: "date" | "time"; value: string | null; onChange: (value: string | null) => void;
+      format?: (value: string, locale: "ko-KR" | "en-US") => string } |
+      { mode: "range"; value: { start: string; end: string } | null;
+      onChange: (value: { start: string; end: string } | null) => void;
+      format?: (value: { start: string; end: string }, locale: "ko-KR" | "en-US") => string })
+    description: 날짜 YYYY-MM-DD, 범위 양 끝 날짜, 시각 HH:mm. min·max 포함, isDisabled가 참이면 거부한다. 슬롯은 내용과 배치만 맡는다.
+integration:
+  default: source_copy
+  source_copy:
+    include: [src]
+    install: |
+      src 전체를 복사하고 공개 이름을 그 안의 index.ts에 매핑한다.
+      npm install --ignore-scripts --save-exact react@19.3.1 react-dom@19.3.1 @internationalized/date@3.12.4 react-aria-components@1.23.0
+  package:
+    name: "@shared-components/date-time-picker"
+    manifest: package.json
+    install: |
+      npm pack --offline --ignore-scripts
+      React와 React DOM 19 한 쌍이 있는 호스트에서 npm install --ignore-scripts ./shared-components-date-time-picker-0.1.0.tgz
+usage: |
+  import { useState } from "react";
+  import { DateTimePicker } from "@shared-components/date-time-picker";
+  function Day() {
+    const [value, set] = useState<string | null>(null);
+    return <DateTimePicker label="출발일" value={value} onChange={set} />;
+  }
+verification: |
+  python ../../../scripts/validate_registry.py --component date_time_picker
+  python ../../../scripts/verify_components.py --component date_time_picker
+  python ../../../scripts/verify_portability.py --component date_time_picker
+paths:
+  readme: README.md
+  source: src
+  example: examples/basic.tsx
+  tests: tests
+limitations:
+  - 그레고리력 0001~9999년과 00:00~23:59만 지원한다. 특정 순간·시간대 변환, 반복 일정과 예약은 호스트가 맡는다.
+  - 비활성 조건이 있는 범위 검사는 날짜 수에 비례한다. 호스트는 순수한 동기 콜백과 업무 경계를 제공한다.
+  - 웹 DOM용이다. 네이티브 시각 편집 UI는 브라우저와 운영체제에 따른다.

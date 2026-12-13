@@ -1,0 +1,74 @@
+schema_version: 1
+id: tree_view
+name: Tree View
+version: "0.1.0"
+category: frontend
+summary: 호스트의 계층 데이터를 검색하고 펼침과 단일·다중 선택을 외부에서 제어한다.
+tags: [tree, navigation, selection, filter]
+languages: [TypeScript]
+frameworks: [React]
+features:
+  - 호스트 추출기로 모든 노드의 고유 ID와 이름을 확인하고 순환·중복·추출 실패 시 전체 조작을 막는다.
+  - 검색 중 일치 항목과 조상을 원래 순서로 표시하고 필요한 경로만 임시로 연다.
+  - 키보드와 포인터 탐색, 삭제·접기 후 초점 복귀, 행 내용과 스타일 교체를 지원한다.
+runtime:
+  node: ">=24"
+requirements:
+  - 웹 DOM과 CSS, npm 11과 TSX·CSS를 처리하는 번들러, 호스트의 React 및 React DOM 한 쌍이 필요하다.
+  - 유한한 자식 배열과 안정적인 고유 문자열 ID를 제공한다. 추가 서비스나 쓰기 권한은 필요 없다.
+dependencies:
+  external:
+    - {ecosystem: npm, name: react, version: "^19.0.0"}
+    - {ecosystem: npm, name: react-dom, version: "^19.0.0"}
+  components: []
+public_api:
+  - name: TreeView
+    signature: "TreeView<T>(props: TreeViewProps<T>): React.JSX.Element"
+    description: 외부 펼침·선택 값을 표시한다. 빈 결과를 안내하고 잘못된 데이터는 경고한 뒤 다음 입력에서 복구한다.
+  - name: TreeViewProps
+    signature: >-
+      interface TreeViewProps<T> {
+      label: string; nodes: readonly T[]; getId(node: T): string; getLabel(node: T): string;
+      getChildren(node: T): readonly T[]; expanded: readonly string[]; selected: readonly string[];
+      onExpandedChange(next: string[]): void; onSelectionChange(next: string[]): void;
+      multiple?: boolean; isDisabled?(node: T): boolean; query?: string;
+      filter?(node: T, query: string): boolean; className?: string;
+      messages?: { empty?: string; noResults?: string; invalid?: string };
+      renderNode?(state: { node: T; level: number; expanded: boolean; selected: boolean; disabled: boolean }): React.ReactNode }
+    description: >-
+      label은 트리 이름이다. 기본 단일 선택이며 multiple이면 독립 토글한다. 변경 요청마다 다음 전체 ID 배열을 전달한다.
+      기본은 모두 활성, 검색 없음, 이름 부분 검색과 이름 표시다. 비활성 노드는 선택·펼침 변경을 요청하지 않는다.
+      renderNode는 1부터 시작하는 깊이와 표시 상태를 받아 비대화형 내용만 교체한다. className은 트리에 추가한다.
+      messages는 빈 트리·검색 결과 없음·잘못된 데이터 안내를 개별 교체한다. 생략한 값은 기본 한국어 문구를 사용한다.
+integration:
+  default: source_copy
+  source_copy:
+    include: [src]
+    install: src 전체를 복사하고 index.ts를 공개 이름에 매핑한다. 호스트가 react와 react-dom 각각 ^19.0.0을 설치한다.
+  package:
+    name: "@shared-components/tree-view"
+    manifest: package.json
+    install: npm pack --offline --ignore-scripts 후 호스트에서 React 19 한 쌍과 함께 생성된 tgz를 npm install --ignore-scripts --strict-peer-deps로 설치한다.
+usage: |
+  import { useState } from "react";
+  import { TreeView } from "@shared-components/tree-view";
+  function Browse() {
+    const [open, expand] = useState<string[]>([]);
+    const [sel, select] = useState<string[]>([]);
+    return <TreeView label="폴더" nodes={["문서", "사진"]} getId={x => x}
+      getLabel={x => x} getChildren={() => []} expanded={open} selected={sel}
+      onExpandedChange={expand} onSelectionChange={select} />;
+  }
+verification: |
+  python ../../../scripts/validate_registry.py --component tree_view
+  python ../../../scripts/verify_components.py --component tree_view
+  python ../../../scripts/verify_portability.py --component tree_view
+paths:
+  readme: README.md
+  source: src
+  example: examples/basic.tsx
+  tests: tests
+limitations:
+  - 브라우저용으로 렌더마다 전체 데이터를 검사한다. 가상화나 지연 로딩을 제공하지 않는다.
+  - 검색 중 펼침은 고정한다. 누락 ID의 정리, 데이터 교체와 이동은 호스트가 맡는다.
+  - 잘못된 정적 구성은 TypeError다. 주입 콘텐츠의 안전성과 페이지 전환은 호스트 책임이다.

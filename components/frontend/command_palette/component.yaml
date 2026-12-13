@@ -1,0 +1,79 @@
+schema_version: 1
+id: command_palette
+name: Command Palette
+version: "0.1.0"
+category: frontend
+summary: 단축키로 명령을 검색하고 중복 실행을 막으며 호스트에 실행을 요청한다.
+tags: [command, search, shortcut, dialog]
+languages: [TypeScript]
+frameworks: [React]
+features:
+  - 기본 이름·키워드 검색과 호스트 필터, 그룹 제목과 항목 내용 교체
+  - 편집 및 조합 입력을 제외하는 단축키와 키보드로 탐색하는 모달
+  - 실행 중 잠금, 실패 안내, 실행 무효화와 초점 복귀
+runtime:
+  node: ">=24"
+requirements:
+  - 호스트가 React와 React DOM 한 쌍, TSX와 CSS를 처리하는 번들러를 제공한다.
+  - HTMLDialogElement.showModal, :modal 선택자, AbortController와 DOM을 지원하는 웹 브라우저가 필요하다.
+  - 호스트가 명령 목록, 실행 시 권한 재검사와 중단 처리를 제공한다. 별도 서비스와 저장소는 필요 없다.
+dependencies:
+  external:
+    - {ecosystem: npm, name: react, version: "^19.0.0"}
+    - {ecosystem: npm, name: react-dom, version: "^19.0.0"}
+  components: []
+public_api:
+  - name: CommandPalette
+    signature: "CommandPalette(props: CommandPaletteProps): React.JSX.Element"
+    description: 닫힌 상태의 열기 버튼을 제공한다. 모달에서 활성 명령 하나를 실행하고 성공 시 닫으며 실패 시 직접 다시 실행할 수 있다.
+  - name: CommandPaletteProps
+    signature: |-
+      interface CommandPaletteProps {
+        commands: readonly Command[];
+        shortcut?: false | { key: string; ctrl?: boolean; meta?: boolean; alt?: boolean; shift?: boolean };
+        search?: (command: Command, query: string) => boolean;
+        renderGroup?: (state: { group: string; count: number }) => ReactNode;
+        renderCommand?: (state: { command: Command; active: boolean; disabled: boolean; pending: boolean }) => ReactNode;
+        className?: string;
+      }
+    description: |-
+      기본 Ctrl 또는 Meta와 K, 지정 시 생략한 보조 키는 false, false는 단축키 해제다.
+      비어 있지 않은 질의만 필터링한다. 기본은 이름과 키워드의 대소문자 무시 부분 일치다.
+      search의 예외나 잘못된 반환은 후보 전체를 비우고 질의 수정을 안내한다.
+      연속 그룹 제목과 항목의 비대화형 내용, 루트 클래스를 바꾼다. pending은 실행 중인 항목에만 참이다.
+  - name: Command
+    signature: |-
+      interface Command {
+        id: string; label: string; keywords?: readonly string[]; group?: string;
+        disabled?: boolean; revision?: string | number;
+        run: (signal: AbortSignal) => void | Promise<void>;
+      }
+    description: |-
+      고유하고 안정적인 id와 표시 이름을 지정한다. 기본은 활성, 키워드와 그룹 없음, revision 0이다.
+      삭제, 비활성화 또는 revision 변경 시 진행 요청을 중단한다. run 참조만 바꾸면 잠금을 유지한다.
+integration:
+  default: source_copy
+  source_copy:
+    include: [src]
+    install: src 전체를 호스트에 복사하고 React와 React DOM 19 한 쌍을 설치해 index.ts에서 가져온다.
+  package:
+    name: "@shared-components/command-palette"
+    manifest: package.json
+    install: npm pack --offline --ignore-scripts 후 호스트에서 npm install --ignore-scripts --strict-peer-deps ./shared-components-command-palette-0.1.0.tgz
+usage: |-
+  import { CommandPalette } from "@shared-components/command-palette";
+  <CommandPalette commands={[{ id: "top", label: "맨 위", keywords: ["시작"], run: () => window.scrollTo(0, 0) }]} />
+verification: |-
+  python ../../../scripts/validate_registry.py --component command_palette
+  python ../../../scripts/verify_components.py --component command_palette
+  python ../../../scripts/verify_portability.py --component command_palette
+paths:
+  readme: README.md
+  source: src
+  example: examples/basic.tsx
+  tests: tests
+limitations:
+  - 브라우저 전용으로 단일 모달에서 메모리의 목록을 검색한다. 전역 단축키 관리나 가상화를 제공하지 않는다.
+  - search는 동기 boolean 필터다. 잘못 반환한 Promise의 비표준 생성 동작으로 거부 처리를 연결할 수 없으면 호스트가 거부를 처리해야 한다.
+  - 닫힌 Shadow DOM의 편집기는 호스트가 키 전파를 막거나 외부에 실제 편집 역할을 노출해야 한다.
+  - 중단 신호를 무시한 외부 작업의 정리와 보상, 실행 의미 변경 시 revision 갱신은 호스트가 맡는다.

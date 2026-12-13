@@ -1,0 +1,35 @@
+{
+  "revision": "2064d1ace329fae01431e2d8b7433b420e2f155f",
+  "components": {
+    "command_palette": {
+      "version": "0.1.0",
+      "tree": "0ddda72557461adb4bd78e9dccfd18f6babdfa18",
+      "sha256": "b2e8a88bd750bf4e8b9bc1e37c6f025dc74664aef9ab16cc1111851d5eed447e"
+    },
+    "drag_drop": {
+      "version": "0.1.0",
+      "tree": "3b152c02aa7cf35d0a284fd5cd58228729184928",
+      "sha256": "244b5344732ba24a3ebdd69df043b124107440568f1deb14d99a2e04bcaa6018"
+    },
+    "file_preview": {
+      "version": "0.1.0",
+      "tree": "7faa312b739dc66fda8fe120796278adf627e2f4",
+      "sha256": "c05daf1edd77c93000d13223b29e36e44ccdea4be4f4c580964be1d2efe10366"
+    },
+    "resizable_panel": {
+      "version": "0.1.0",
+      "tree": "890675018509e7cf412123f966332198977edcdc",
+      "sha256": "5255bb0fc31bfd71632edd9c624cb7541cc1dc64818632899660fe055931f784"
+    },
+    "tree_view": {
+      "version": "0.1.0",
+      "tree": "30a2e1cd7f2a6d04792522e408ddeb4465011cad",
+      "sha256": "0235f025951ded2756d845d3d6ea746eab01e17d4620121a4848921cba3a4d99"
+    },
+    "url_state": {
+      "version": "0.1.0",
+      "tree": "3be47d9b4a62962846ec0a13c87e6c4da7f8119a",
+      "sha256": "02bf7532314e28f529eb9ca97733581f52fd8d6e0754569287b2b17f4fb408db"
+    }
+  }
+}

@@ -1,0 +1,45 @@
+.intake {
+  max-width: 52rem;
+  margin: 2rem auto;
+  padding: .5rem;
+  font: 1rem/1.55 system-ui, sans-serif;
+  color: #1f2c38;
+  overflow-wrap: anywhere;
+  --sc-stepper-accent: #18564e;
+  --sc-dtp-accent: #18564e;
+  --sc-selection-focus: #18564e;
+}
+.intake header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+}
+.intake h1 { margin: 0; font-size: 1.65rem; }
+.intake small, .intake dt { font-weight: bold; color: #18564e; }
+.intake dd { margin: .2rem 0 1rem; }
+.intake :where(button, input, progress) {
+  max-width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+}
+.intake > button, .intake header button, .intake ul[aria-live] button, .intake input[type=text] {
+  border: 1px solid #647d86;
+  border-radius: .4rem;
+  padding: .55rem .75rem;
+  background: white;
+  color: inherit;
+  cursor: pointer;
+  margin-block: .5rem;
+}
+.intake input[type=text] { display: block; cursor: text; }
+.intake :focus-visible, .intake h2:focus { outline: 3px solid #973b04; outline-offset: 2px; }
+.intake .schedule { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+.intake .schedule p { margin: 0; }
+.intake .drop { border: 2px dashed #597e79; border-radius: .5rem; padding: .8rem; }
+.intake .drop p { margin-top: 0; }
+.intake ul[aria-live] { list-style: none; padding: 0; }
+.intake ul[aria-live] li { background: #edf6f3; border-radius: .5rem; padding: .8rem; }
+.intake li code, .intake li progress { display: block; }
+.intake li button + button { margin-inline-start: .4rem; }
+.intake [role=alert] { color: #992220; }

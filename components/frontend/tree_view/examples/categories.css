@@ -1,0 +1,15 @@
+.categories {
+  --sc-tree-accent: #00634f;
+  --sc-tree-selected: #d8f7ec;
+  --sc-tree-padding: .5rem;
+  --sc-tree-indent: 1rem;
+}
+.categories .category-title {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: .5rem;
+}
+.categories small {
+  color: #136250;
+}
