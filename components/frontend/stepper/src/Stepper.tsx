@@ -76,9 +76,9 @@ export function Stepper(props: StepperProps) {
                 aria-current={active ? "step" : undefined}
                 onClick={() => void state.goTo(step.id)}>
                 {passed && <span aria-hidden="true">✓ </span>}
-                <span id={name + "-number"} hidden={passed}>{i + 1}. </span>
+                <span id={name + "-number"} hidden={passed}>{`${i + 1}.`}</span>{" "}
                 <span id={name + "-label"}>{renderLabel?.(step, active, passed) ?? step.label}</span>
-                {passed && <span id={name + "-status"} hidden> {messages.completed}</span>}
+                {passed && <span id={name + "-status"} hidden>{messages.completed}</span>}
               </button>
             </li>
           );
