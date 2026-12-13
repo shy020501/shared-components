@@ -2,13 +2,13 @@
 
 ## file_upload 0.1.0 · 2026-12-13
 
-첫 배포 기준은 `8997ed1f43acd4eb54fc5df939110e001c5fdbba`의 `components/frontend/file_upload/`다. 저장소의 Git 이력에서 복원한다. 외부 Registry에 발행하지 않았다.
+첫 배포 기준은 `1b4c5342bda95774b53d3c7aa9fcf8fdccd5fe7b`의 `components/frontend/file_upload/`다. 저장소의 Git 이력에서 복원한다. 외부 Registry에 발행하지 않았다.
 
 - 기본 `FileUpload`와 `useFileUpload`가 선택·Drop, 단일 교체와 다중 대기열, 파일별 신호·진행·종료 이벤트를 제공한다. 기본 단일 1개, 다중 10개, 동시성 2개다. 크기·형식은 기본 제한이 없다. 등록 전 거부와 전송 실패·취소를 구분한다. [명세](component.yaml)와 [사용 및 운영 한계](README.md)를 참조한다.
-- 파일 Drop은 가장 가까운 영역에서 처리한다. 거부 목록의 id와 source로 반복 거부 및 업무 코드 충돌을 구분한다. React가 레이아웃 효과를 분리하면 새 전송과 통지를 보류하고 일반 효과까지 정리하면 진행 중인 시도만 중단한다. 미종료 슬롯은 실제 종료까지 유지한다.
+- 파일 Drop은 가장 가까운 영역에서 처리한다. 거부 목록의 id와 source로 반복 거부 및 업무 코드 충돌을 구분한다. React가 레이아웃 효과를 분리하면 새 전송과 통지를 보류하고 일반 효과까지 정리하면 진행 중인 시도만 중단한다. 최초 표시·복귀 시 자식과 부모가 추가한 파일을 호출 순으로 처리한다. 미종료 슬롯은 실제 종료까지 유지한다. 중단 신호를 보관해도 제거한 화면의 파일을 붙잡지 않는다.
 - React와 React DOM 각각 `^19.0.0`을 호스트가 제공한다. 추가 런타임과 다른 Component 의존은 없다. 기존 버전에서의 이행은 필요 없다. 롤백 시 업로드 화면을 해제하고 도입 전 호스트의 코드와 잠금을 복원한다. 서버에 반영된 작업의 정리는 별도다.
-- 소스 복사는 `src/` 전체다. Git tree는 `eaed339686e94533ffc0e06cfede970be450b1c6`다.
-- `@shared-components/file-upload`의 `shared-components-file-upload-0.1.0.tgz`는 13,492바이트, SHA-256은 `0a0c8f0562e67e6d5c4d44c836dd8c57e54c0445df50c8b8a0466ba779605199`이다. 별도 두 사본에서 재빌드하고 실제 설치한 파일과 대조했다. 장기 보관 시 소비자가 tarball과 체크섬을 함께 보존한다.
+- 소스 복사는 `src/` 전체다. Git tree는 `cc0c0cc9aa8373ee5149a4b1ed44101a017ac959`다.
+- `@shared-components/file-upload`의 `shared-components-file-upload-0.1.0.tgz`는 14,004바이트, SHA-256은 `ac488ab51e5e233d1e1d8cd16f11aa0258bfdc7115b4f01eeb145d26652b48a0`이다. 별도 두 사본에서 재빌드하고 실제 설치한 파일과 대조했다. 장기 보관 시 소비자가 tarball과 체크섬을 함께 보존한다.
 
 ### 복원과 확인
 
@@ -19,12 +19,12 @@ Ubuntu 22.04.5 x86-64, Node 24.23.0, npm 11.21.3, React·DOM 19.3.1, TypeScript 
 ```sh
 set -eu
 umask 022
-rev=8997ed1f43acd4eb54fc5df939110e001c5fdbba
+rev=1b4c5342bda95774b53d3c7aa9fcf8fdccd5fe7b
 path=components/frontend/file_upload
 out=$(mktemp -d)
-test "$(git rev-parse "$rev:$path/src")" = eaed339686e94533ffc0e06cfede970be450b1c6
+test "$(git rev-parse "$rev:$path/src")" = cc0c0cc9aa8373ee5149a4b1ed44101a017ac959
 git -c tar.umask=0022 archive "$rev" "$path" | tar -xf - -C "$out"
 cd "$out/$path"
 npm pack --offline --ignore-scripts
-echo '0a0c8f0562e67e6d5c4d44c836dd8c57e54c0445df50c8b8a0466ba779605199  shared-components-file-upload-0.1.0.tgz' | sha256sum -c -
+echo 'ac488ab51e5e233d1e1d8cd16f11aa0258bfdc7115b4f01eeb145d26652b48a0  shared-components-file-upload-0.1.0.tgz' | sha256sum -c -
 ```
