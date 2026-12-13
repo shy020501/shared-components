@@ -40,9 +40,14 @@ async function exercise(timezoneId, locale, extended) {
   const root = page.locator("#root");
   const opener = root.getByRole("button").first();
   const action = name => root.getByRole("button", { name, exact: true });
-  const apply = action(english ? "Apply" : "적용");
+  function named(slot, label) {
+    return action(extended ? slot + " " + label : label);
+  }
+  const apply = named("Confirm trip", english ? "Apply" : "적용");
   const clear = action(english ? "Clear" : "초기화");
   const status = root.getByRole("status");
+  const previous = named("PREVIOUS", english ? "Previous month" : "이전 달");
+  const next = named("NEXT", english ? "Next month" : "다음 달");
   const full = new Intl.DateTimeFormat(locale, { dateStyle: "full", timeZone: "UTC" });
   const day = date => action(full.format(Date.UTC(...date)));
   const focused = locator => locator.evaluate(el => document.activeElement === el);
@@ -78,6 +83,13 @@ async function exercise(timezoneId, locale, extended) {
     const range = mode === "range";
     await open(mode, range ? period : start);
     const ax = await root.ariaSnapshot();
+    const cancel = named("CANCEL", english ? "Cancel" : "취소");
+    for (const control of [opener, previous, next, apply, cancel, clear]) {
+      const visible = (await control.innerText()).trim();
+      const accessible = await control.ariaSnapshot();
+      if (visible) assert(accessible.includes('button "' + visible), accessible);
+      else assert.equal(await control.locator("svg").count(), 1);
+    }
     for (const n of [29, 30, 31]) {
       const label = full.format(Date.UTC(2011, 11, n));
       assert.equal(ax.split('button "' + label + '"').length, 2);
@@ -117,9 +129,9 @@ async function exercise(timezoneId, locale, extended) {
   assert.deepEqual(await calls(), []);
   await press("Enter");
   assert(await focused(day([2024, 1, 29])));
-  await action(english ? "Next month" : "다음 달").click();
+  await next.click();
   assert(await day([2024, 2, 1]).isVisible());
-  await action(english ? "Previous month" : "이전 달").click();
+  await previous.click();
   await day([2024, 1, 29]).focus();
   await press("PageDown");
   assert(await focused(day([2024, 2, 29])));
@@ -182,11 +194,62 @@ async function exercise(timezoneId, locale, extended) {
     await input.fill(time);
     await commit(time);
   }
+  await open("time", null);
+  const clock = root.locator("input[type=time]");
+  assert(await apply.isEnabled());
+  await press("1");
+  assert(await clock.evaluate(el => el.validity.badInput));
+  assert.equal(await clock.getAttribute("aria-invalid"), "true");
+  assert.match(await status.textContent(), /valid value|유효한 값/);
+  assert(await apply.isDisabled());
+  await clear.click();
+  assert(!await clock.evaluate(el => el.validity.badInput));
+  assert.equal(await clock.getAttribute("aria-invalid"), "false");
+  assert(await apply.isEnabled());
+  await clock.focus();
+  await press("1");
+  assert(await apply.isDisabled());
+  await clock.fill("12:34");
+  assert.equal(await clock.getAttribute("aria-invalid"), "false");
+  await commit("12:34");
+
   await open("time", "01:30");
   await clear.click();
   await apply.click();
   assert.deepEqual(await calls(), [null]);
   assert(await focused(opener));
+
+  async function update(end) {
+    await page.evaluate(args => window.host(...args), [end, locale, extended]);
+  }
+  await update("2024-02-29");
+  const dates = root.getByRole("button", { name: /^Dates ·/ });
+  await dates.click();
+  const submit = action("Submit");
+  const external = root.getByRole("textbox");
+  await external.focus();
+  await page.keyboard.type("abc");
+  await update("2024-03-01");
+  await page.keyboard.type("def");
+  assert.equal(await external.inputValue(), "abcdef");
+  assert.equal(await dates.getAttribute("aria-expanded"), "false");
+  await dates.click();
+  await update("2024-02-30");
+  assert(await focused(dates));
+  assert(await root.getByRole("alert").isVisible());
+  await dates.click();
+  assert(await apply.isDisabled());
+  await root.getByRole("button", { name: /^Time ·/ }).click();
+  assert(await focused(clock));
+  await update("2024-02-29");
+  assert(await focused(clock));
+  assert.equal(await root.getByRole("alert").count(), 0);
+  await clock.fill("11:30");
+  assert(await apply.isDisabled());
+  assert(await clock.evaluate(el => el.validity.rangeUnderflow && el.form === null));
+  await submit.click();
+  assert(await focused(submit));
+  assert.equal(await root.locator("form").getAttribute("data-submitted"), "true");
 
   const cdp = await page.context().newCDPSession(page);
   async function resources() {
@@ -199,8 +262,8 @@ async function exercise(timezoneId, locale, extended) {
     return [counts, await page.locator("style").count(), await page.locator("[data-live-announcer]").count()];
   }
   await page.evaluate(() => window.pair(true));
-  await root.getByRole("button", { name: /^A 열기/ }).click();
-  await root.getByRole("button", { name: /^B 열기/ }).click();
+  await root.getByRole("button", { name: /^A ·/ }).click();
+  await root.getByRole("button", { name: /^B ·/ }).click();
   await page.evaluate(() => window.pair(false));
   await press("ArrowRight");
   await press("Enter");

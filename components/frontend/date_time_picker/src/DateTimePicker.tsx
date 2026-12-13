@@ -21,9 +21,13 @@ const messages = {
   },
 };
 
-function snapshot({ mode = "date", min, max, value, isDisabled }: DateTimePickerProps) {
-  return { mode, min, max, isDisabled,
-    value: isRange(value) ? { start: value.start, end: value.end } : value };
+// Compare and validate the same fields, including when a host reuses its object.
+function useValue(input: Value) {
+  const pair = input !== null && typeof input === "object" && !Array.isArray(input);
+  const start = pair ? input.start : "";
+  const end = pair ? input.end : "";
+  const scalar = pair ? null : input;
+  return useMemo(() => pair ? { start, end } : scalar, [pair, start, end, scalar]);
 }
 
 function sameValue(a: Value, b: Value) {
@@ -31,7 +35,7 @@ function sameValue(a: Value, b: Value) {
 }
 
 type Edit = {
-  original: ReturnType<typeof snapshot>;
+  original: Pick<DateTimePickerProps, "mode" | "min" | "max" | "isDisabled"> & { value: Value };
   draft: Value;
   start?: string;
   rejected?: "reversed" | "unavailable";
@@ -39,7 +43,8 @@ type Edit = {
 
 export function DateTimePicker(props: DateTimePickerProps) {
   checkOptions(props);
-  const { label, className, locale = "ko-KR", value, mode = "date" } = props;
+  const { label, className, locale = "ko-KR", mode = "date", min, max, isDisabled } = props;
+  const value = useValue(props.value);
   const text = messages[locale];
   const panel = useId();
   const status = useId();
@@ -55,21 +60,40 @@ export function DateTimePicker(props: DateTimePickerProps) {
 
   useLayoutEffect(() => {
     if (replaced) setEdit(null);
-    if (!open && wasOpen.current) opener.current?.focus();
+    const trigger = opener.current;
+    // Removing a focused panel leaves focus on the document body. An outside
+    // control may already have focus when the host replaces a value.
+    if (!open && wasOpen.current && trigger) {
+      const doc = trigger.ownerDocument;
+      if (!replaced || doc.activeElement === doc.body) trigger.focus();
+    }
     wasOpen.current = open;
   }, [open, replaced]);
 
-  const { min, max, isDisabled } = props;
   const committedError = useMemo(
     () => problem({ mode, min, max, isDisabled }, value),
     [mode, min, max, isDisabled, value],
   );
   const committed = committedError ? text.invalid : value === null ? text.empty : display(props, value, locale);
-  const button = (action: Action) => props.renderButton ? props.renderButton({ action }) : text[action];
+  function button(action: Action) {
+    const content = props.renderButton ? props.renderButton({ action }) : text[action];
+    const caption = action === "open"
+      ? <>{label} · {committed} <span>{content}</span></>
+      : content;
+    if (!props.renderButton) return { children: caption };
+    // Read the visible label first. Also name the action for icon-only slots.
+    const id = panel + "-" + action;
+    return {
+      "aria-labelledby": id + " " + id + "-action",
+      children: <>
+        <span id={id}>{caption}</span>
+        <span id={id + "-action"} hidden>{text[action]}</span>
+      </>,
+    };
+  }
 
   function begin() {
-    const original = snapshot(props);
-    setEdit({ original, draft: original.value });
+    setEdit({ original: { mode, min, max, isDisabled, value }, draft: value });
   }
 
   function content(session: Edit) {
@@ -83,6 +107,10 @@ export function DateTimePicker(props: DateTimePickerProps) {
       : text.selection + " " + display(props, draft, locale);
     function change(next: Value) {
       setEdit({ original: session.original, draft: next });
+    }
+    function checkPartial(input: HTMLInputElement) {
+      // A native time field can be partially edited without an input event.
+      if (input.validity.badInput && draft !== "") change("");
     }
     function choose(day: string) {
       if (mode !== "range") return change(day);
@@ -107,7 +135,7 @@ export function DateTimePicker(props: DateTimePickerProps) {
       }
       setEdit(null);
       if (props.mode === "range") {
-        if (draft === null || isRange(draft)) props.onChange(draft);
+        if (draft === null || isRange(draft)) props.onChange(draft && { ...draft });
       } else if (draft === null || typeof draft === "string") {
         props.onChange(draft);
       }
@@ -117,10 +145,13 @@ export function DateTimePicker(props: DateTimePickerProps) {
       <div className="sc-dtp-picker">
         {time ? (
           <label>{label}
-            <input ref={clock} autoFocus type="time" step={60} min={props.min} max={props.max}
+            {/* The panel id belongs to a div, keeping this draft out of any enclosing form. */}
+            <input ref={clock} form={panel} autoFocus type="time" step={60} min={props.min} max={props.max}
               value={typeof draft === "string" && error !== "invalid" ? draft : ""}
               aria-invalid={!!error} aria-describedby={status}
               onInput={event => change(event.currentTarget.value)}
+              onKeyUp={event => checkPartial(event.currentTarget)}
+              onBlur={event => checkPartial(event.currentTarget)}
               onKeyDown={event => { if (event.key === "Enter") event.preventDefault(); }} />
           </label>
         ) : (
@@ -139,11 +170,10 @@ export function DateTimePicker(props: DateTimePickerProps) {
         <button type="button" aria-label={text.clear} onClick={() => {
           if (clock.current) clock.current.value = "";
           change(null);
-        }}>{button("clear")}</button>
-        <button type="button" aria-label={text.cancel} onClick={() => setEdit(null)}>{button("cancel")}</button>
-        <button type="button" aria-label={text.apply} disabled={!!error || !!start} onClick={apply}>
-          {button("apply")}
-        </button>
+        }} {...button("clear")} />
+        <button type="button" aria-label={text.cancel} onClick={() => setEdit(null)} {...button("cancel")} />
+        <button type="button" aria-label={text.apply} disabled={!!error || !!start} onClick={apply}
+          {...button("apply")} />
       </div>
     );
     return props.renderLayout ? props.renderLayout({ picker, actions }) : <>{picker}{actions}</>;
@@ -162,10 +192,7 @@ export function DateTimePicker(props: DateTimePickerProps) {
         }
       }}>
       <button type="button" ref={opener} aria-expanded={open} aria-controls={open ? panel : undefined}
-        aria-label={label + " " + text.open + ", " + committed}
-        onClick={() => open ? setEdit(null) : begin()}>
-        {label} · {committed} <span>{button("open")}</span>
-      </button>
+        onClick={() => open ? setEdit(null) : begin()} {...button("open")} />
       {!open && committedError && <div role="alert" className="sc-dtp-error">{text[committedError]}</div>}
       {open && <div id={panel} role="group" aria-label={label} aria-describedby={status}>
         {content(edit)}

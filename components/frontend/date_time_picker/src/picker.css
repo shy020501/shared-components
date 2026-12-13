@@ -17,7 +17,7 @@
   cursor: pointer;
 }
 .sc-dtp > button { inline-size: 100%; }
-.sc-dtp > button span { color: var(--sc-dtp-accent, #115698); }
+.sc-dtp > button span:last-child { color: var(--sc-dtp-accent, #115698); }
 .sc-dtp > [role="group"] {
   margin-top: .35rem;
   border: 1px solid #b5c1ce;

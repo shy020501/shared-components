@@ -9,7 +9,7 @@ type Props = {
   selection: Value;
   initial: string | undefined;
   choose: (day: string) => void;
-  button: (action: "previous" | "next") => ReactNode;
+  button: (action: "previous" | "next") => { children: ReactNode; "aria-labelledby"?: string };
 };
 
 export function CalendarView({ options, locale, selection, initial, choose, button }: Props) {
@@ -32,9 +32,11 @@ export function CalendarView({ options, locale, selection, initial, choose, butt
         onChange={day => choose(toCalendarDate(day).toString())}
       >
         <div className="sc-dtp-month">
-          <Button slot="previous" aria-label={locale === "ko-KR" ? "이전 달" : "Previous month"}>{button("previous")}</Button>
+          <Button slot="previous" aria-label={locale === "ko-KR" ? "이전 달" : "Previous month"}
+            {...button("previous")} />
           <Heading />
-          <Button slot="next" aria-label={locale === "ko-KR" ? "다음 달" : "Next month"}>{button("next")}</Button>
+          <Button slot="next" aria-label={locale === "ko-KR" ? "다음 달" : "Next month"}
+            {...button("next")} />
         </div>
         <CalendarGrid>
           {day => {

@@ -6,7 +6,8 @@ import { DateTimePicker, type DateTimePickerProps } from "@shared-components/dat
 export const custom = {
   className: "trip",
   renderDay: ({ date, selected }) => <strong>{date.slice(-2)}{selected && "·"}</strong>,
-  renderButton: ({ action }) => <b>{action.toUpperCase()}</b>,
+  renderButton: ({ action }) => action === "apply" ? <b>Confirm trip</b> :
+    <span aria-hidden="true">{{ open: "▾", clear: "×", cancel: "↩", previous: "‹", next: "›" }[action]}</span>,
   renderLayout: ({ picker, actions }) => <section>{actions}<hr />{picker}</section>,
 } satisfies Partial<DateTimePickerProps>;
 

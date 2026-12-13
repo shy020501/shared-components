@@ -23,3 +23,22 @@ function pair(both: boolean) {
   </>));
 }
 Object.assign(window, { pair });
+
+const sameRange = { start: "2024-02-28", end: "2024-02-29" };
+function host(end: string, locale: "en-US" | "ko-KR", extended: boolean) {
+  sameRange.end = end;
+  const slots = extended ? custom : {};
+  const save = (value: unknown) => { throw Error("Unexpected commit " + typeof value); };
+  flushSync(() => root.render(
+    <form onSubmit={event => {
+      event.preventDefault();
+      event.currentTarget.dataset.submitted = "true";
+    }}>
+      <DateTimePicker {...slots} mode="range" label="Dates" value={sameRange} onChange={save} locale={locale} />
+      <DateTimePicker {...slots} mode="time" label="Time" value="12:34" min="12:00" onChange={save} locale={locale} />
+      <input aria-label="Notes" />
+      <button type="submit">Submit</button>
+    </form>
+  ));
+}
+Object.assign(window, { host });

@@ -12,8 +12,8 @@ const leap = "2024-02-29";
 const range = { start: first, end: last };
 const props = { label, value: first, locale: "en-US", onChange: vi.fn() } as const;
 const button = (name: string | RegExp) => screen.getByRole("button", { name }) as HTMLButtonElement;
-const open = () => button(/^Trip Open/);
-const apply = () => button("Apply");
+const open = () => button(/^Trip · .*Open$/);
+const apply = () => button(/Apply$/);
 
 test.each([null, "", "2023-02-29", "2024-02-30", "2024-04-31", "2024-02-01T00:00:00Z",
   "0000-01-01", "24:00", "9:30", "09:60", "09:00:00", "12:00Z", 0, {}, []])(
@@ -68,11 +68,11 @@ test.each([true, false])("date is a controlled field, keyboard and slots %s", as
   expect(open().textContent).toContain("28");
   expect(document.activeElement).toBe(open());
   await user.click(open());
-  await user.click(button("Next month"));
+  await user.click(button(/Next month$/));
   expect(button(/March 1,/)).toBeTruthy();
-  await user.click(button("Previous month"));
+  await user.click(button(/Previous month$/));
   expect(button(/February 29,/)).toBeTruthy();
-  await user.click(button("Cancel"));
+  await user.click(button(/Cancel$/));
   expect(document.activeElement).toBe(open());
   expect(save).toHaveBeenCalledTimes(1);
 });
@@ -148,7 +148,7 @@ test("time constraints, clear, cancel, IME and unmount", async () => {
   }
   fireEvent.keyDown(input, { key: "Escape", isComposing: true });
   await user.click(button("Clear"));
-  await user.click(button("Cancel"));
+  await user.click(button(/Cancel$/));
   expect(open().textContent).toContain("12:00");
   await user.click(open());
   unmount();
@@ -164,7 +164,7 @@ test("defaults and escaped label, button and day text", async () => {
   await user.click(button(/열기/));
   expect(button(/2월 29일/).textContent).toBe(html);
   expect(document.querySelector("img")).toBeNull();
-  expect(button("적용")).toBeTruthy();
+  expect(button(/적용$/)).toBeTruthy();
   await user.keyboard("{Escape}");
   expect(document.activeElement).toBe(button(/열기/));
 });
@@ -181,3 +181,65 @@ test.each(["0001-01-01", "0099-12-31", "1900-02-28", "2000-02-29", "9999-12-31"]
     expect(save.mock.calls).toEqual([[date]]);
   }
 );
+
+test.each(["start", "end"] as const)("revalidates a reused range when %s changes", async field => {
+  const user = userEvent.setup();
+  const value = { ...range };
+  const save = vi.fn();
+  const view = () => <DateTimePicker {...props} mode="range" value={value} onChange={save} />;
+  const { rerender } = render(view());
+  await user.click(open());
+  await user.click(button("Clear"));
+  value[field] = "2024-02-30";
+  rerender(view());
+  expect(document.activeElement).toBe(open());
+  expect(screen.getByRole("alert").textContent).toContain("valid");
+  await user.click(open());
+  expect(apply().disabled).toBe(true);
+  value[field] = leap;
+  rerender(view());
+  expect(screen.queryByRole("alert")).toBeNull();
+  await user.click(open());
+  await user.click(apply());
+  expect(save.mock.calls).toEqual([[value]]);
+});
+
+test("an external edit keeps focus through host replacements", async () => {
+  const user = userEvent.setup();
+  const view = (max: string) => <>
+    <DateTimePicker {...props} max={max} />
+    <input aria-label="Notes" />
+  </>;
+  const { rerender } = render(view(last));
+  await user.click(open());
+  const notes = screen.getByRole("textbox") as HTMLInputElement;
+  await user.type(notes, "abc");
+  rerender(view(leap));
+  expect(screen.queryByRole("grid")).toBeNull();
+  await user.keyboard("def");
+  expect(notes.value).toBe("abcdef");
+});
+
+test("a rejected time draft does not participate in form validation", async () => {
+  const user = userEvent.setup();
+  render(<form aria-label="Host">
+    <DateTimePicker {...props} mode="time" value="12:34" min="12:00" />
+  </form>);
+  await user.click(open());
+  const input = screen.getByLabelText(label, { selector: "input" }) as HTMLInputElement;
+  fireEvent.input(input, { target: { value: "11:30" } });
+  expect(apply().disabled).toBe(true);
+  expect(input.form).toBeNull();
+  expect((screen.getByRole("form") as HTMLFormElement).checkValidity()).toBe(true);
+});
+
+test("visible labels lead button names and decorative slots keep an action", async () => {
+  const user = userEvent.setup();
+  render(<DateTimePicker {...props} {...custom} />);
+  await user.click(button("Trip · Feb 28, 2024 OPEN Open"));
+  expect(button("Confirm trip Apply")).toBeTruthy();
+  expect(button("Clear")).toBeTruthy();
+  expect(button("PREVIOUS Previous month")).toBeTruthy();
+  expect(button("NEXT Next month")).toBeTruthy();
+  expect(button("CANCEL Cancel")).toBeTruthy();
+});
