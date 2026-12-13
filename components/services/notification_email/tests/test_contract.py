@@ -134,6 +134,10 @@ def test_boundaries():
             "=??q?=09",
             "=??B?CQ==?=",
             "=?utf-8?Q?=0A",
+            "=?문자셋?Q?secret?=",
+            "=?utf-8?Q?안내?= =??q?A=09B?=",
+            "=?utf-8?Q?=0A?= =?utf-8?B?café?=",
+            "=?utf-8?Q?=0A?=한글",
         ]
     ]
     + [{"text": None}, {"html": 123}, {"html": "\udfff"}, {"text": "\ud800"}],

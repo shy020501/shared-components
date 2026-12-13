@@ -393,6 +393,10 @@ def test_repeated_submissions(certificates, check_cleanup_and_secrets):
         "  Hello  알림 " * 12,
         "literal =?xyz?B? syntax",
         "상태 =?utf-8?Q?",
+        "literal =?utf-8?Q?안내?=",
+        "literal =?utf-8?B?café?=",
+        "혼합 =?utf-8?Q?=41안내?= and =?iso-8859-1?b?été?=",
+        "literal =?utf-8?Q?=41안내",
     ],
 )
 @pytest.mark.parametrize("security", ["tls", "starttls"])

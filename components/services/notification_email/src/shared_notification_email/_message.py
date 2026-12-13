@@ -5,9 +5,11 @@ from typing import Literal, Protocol
 _ATOM = re.compile(r"[a-zA-Z0-9!#$%&'*+/=?^_`{|}~-]+")
 _LABEL = re.compile(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
-# The email parser accepts empty/invalid charset names. An initial =XX
-# escape can also trigger decoding even without a closing ?=.
-_ENCODED_WORD = re.compile(r"=\?[^?]*\?[bBqQ]\?(?:=[0-9a-fA-F]{2}|[^?]*\?=)")
+# email accepts even invalid charset names, but the encoded payload must
+# be ASCII. Exclude "?" (0x3f), the delimiter. An initial =XX escape may
+# trigger decoding without a closing ?= if the remaining payload is ASCII.
+_PAYLOAD = r"[\x20-\x3e\x40-\x7e]*"
+_ENCODED_WORD = re.compile(rf"=\?[^?]*\?[bBqQ]\?(?:{_PAYLOAD}\?=|=[0-9a-fA-F]{{2}}{_PAYLOAD}\Z)")
 
 _Outcome = Literal["accepted", "rejected", "failed", "unknown"]
 
