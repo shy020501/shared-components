@@ -1,0 +1,51 @@
+.print-order {
+  word-break: keep-all;
+  max-width: 36rem;
+  margin: 1rem auto;
+  padding: var(--pg-space, 1.5rem);
+  border: 1px solid var(--pg-line, #dde2ee);
+  border-radius: var(--pg-radius, 12px);
+  background: var(--pg-surface, white);
+  color: var(--pg-text, #1b243c);
+  font: 1rem/1.5 system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+.print-order:has(.print-columns) { max-width: 50rem; }
+.print-order :is(header, footer, .print-actions) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .65rem;
+}
+.print-order header { margin-bottom: 1.4rem; }
+.print-order h1 { margin: 0; font-size: 1.45rem; }
+.print-order :is(header span, footer, small) { color: var(--pg-muted, #56617a); font-size: .875rem; }
+.print-order footer { border-top: 1px solid var(--pg-line, #dde2ee); margin-top: 1rem; padding-top: 1rem; }
+.print-order label { display: grid; gap: .35rem; font-weight: 600; min-width: 0; }
+.print-order :is(input, select, button) {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  font: inherit;
+  font-weight: 400;
+  padding: .65rem .85rem;
+  border-radius: .5rem;
+  border: 1px solid #81899e;
+  background: inherit;
+  color: inherit;
+}
+.print-order :is(input, select) { width: 100%; background: var(--pg-surface, white); }
+.print-order input::placeholder { color: var(--pg-muted, #56617a); }
+.print-order button { cursor: pointer; font-weight: 600; }
+.print-order button:enabled:hover { text-decoration: underline; }
+.print-order button[type=submit] { background: #4148c6; color: white; border-color: transparent; }
+.print-order :focus-visible { outline: 3px solid var(--pg-accent, #4148c6); outline-offset: 2px; }
+.print-order [aria-invalid] { border-color: var(--print-error, #a12835); }
+.print-order .print-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr));
+  align-items: start;
+  gap: var(--sc-form-gap, .75rem);
+}
+[data-pg-theme=dark] .print-order { --print-error: #ffacb8; }
