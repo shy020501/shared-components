@@ -1,0 +1,20 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "noEmit": true,
+    "strict": true,
+    "noUncheckedSideEffectImports": true,
+    "paths": {
+      "@shared-components/command-palette": ["./copies/command_palette/index.ts"],
+      "@shared-components/drag-drop": ["./copies/drag_drop/index.ts"],
+      "@shared-components/file-preview": ["./copies/file_preview/index.ts"],
+      "@shared-components/resizable-panel": ["./copies/resizable_panel/index.ts"],
+      "@shared-components/tree-view": ["./copies/tree_view/index.ts"],
+      "@shared-components/url-state": ["./copies/url_state/index.ts"]
+    }
+  },
+  "include": ["*.ts", "*.tsx"]
+}

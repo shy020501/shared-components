@@ -1,0 +1,16 @@
+**
+!Dockerfile
+!*.ts
+!*.tsx
+!workspace.css
+!index.html
+!package*.json
+!check.json
+!components.txt
+!sources.json
+!sources.mjs
+!build.mjs
+!model.test.mjs
+!serve.mjs
+!copies/**
+!npm-cache/**
