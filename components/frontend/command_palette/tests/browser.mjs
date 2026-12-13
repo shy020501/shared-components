@@ -269,6 +269,7 @@ async function check(width, custom) {
     }
     await focus(svgLink);
   }
+  await show();
   await key("Control+k");
   await focus(box);
   await key("Enter");
