@@ -9,6 +9,7 @@ languages: [TypeScript]
 frameworks: [React]
 features:
   - PNG·JPEG·GIF·WebP의 기본 100% 배율과 25~400% 확대·축소, MP4·WebM·MP3·WAV 기본 제어
+  - 이미지·미디어는 MIME 매개변수를 제외하고 판별한다. WAV는 audio/wav·audio/x-wav·audio/wave·audio/vnd.wave, MP3는 audio/mpeg·audio/mp3를 지원한다.
   - 동일 객체의 검증 증명이 있는 PDF의 내장 표시 시도와 대체 안내
   - 로딩·오류·차단·미지원 안내와 로컬 다운로드 선택, 맞춤 배치와 대체 렌더러
 runtime:
@@ -27,17 +28,21 @@ public_api:
     signature: "FilePreview(options: FilePreviewProps): React.JSX.Element | null"
     description: >-
       이름 있는 영역에 파일 하나를 표시한다. 자동 재생 없이 미디어를 열고 교체·오류·해제 시 정지와
-      소스 분리 후 자체 객체 URL을 회수한다. 잘못된 이름·className·download·콜백 설정은 TypeError다.
+      소스 분리 후 자체 객체 URL을 회수한다. 잘못된 이름·className·download·labels·콜백 설정은 TypeError다.
   - name: FilePreviewProps
     signature: >-
       type FilePreviewProps = { source: File | Blob | { url: string; type: string }; name: string;
       className?: string; allowUrl?: (url: URL) => boolean; trustedPdf?: { blob: Blob; verified: true };
-      download?: boolean; renderPreview?: (preview: { kind: "image" | "audio" | "video" | "pdf";
+      download?: boolean; labels?: Partial<Record<"zoomIn" | "zoomOut" | "zoom" | "scroll" | "download" |
+      "loading" | "ready" | "pdfSent" | "pdfHelp" | "pdfUnavailable" | "blocked" | "unsupported" | "error", string>>;
+      renderPreview?: (preview: { kind: "image" | "audio" | "video" | "pdf";
       name: string; content: ReactNode }) => ReactNode;
       renderFallback?: (fallback: { name: string; reason: "blocked" | "unsupported" | "error" }) => ReactNode }
     description: >-
       name은 공백 아닌 이름, className은 루트 추가 클래스다. URL은 정규화 후 명시적 true만 허용한다.
       PDF는 같은 로컬 Blob의 증명만 허용하며 download 기본값은 false이고 로컬에 한정한다.
+      labels는 기본 문구와 접근 이름을 부분 교체한다. 생략한 문구는 한국어, 지정한 문자열은 호스트 언어로 표시한다.
+      PDF 뷰어 미지원 시 unsupported로 안내하고 허용한 다운로드만 남긴다.
       기본 배치 대신 content를 한 번 배치하거나 주소 없이 상태별 안내를 바꿀 수 있다.
 integration:
   default: source_copy
@@ -54,9 +59,9 @@ usage: |
     return <FilePreview source={file} name={file.name} />;
   }
 verification: |
-  python scripts/validate_registry.py --component file_preview
-  python scripts/verify_components.py --component file_preview
-  python scripts/verify_portability.py --component file_preview
+  python ../../../scripts/validate_registry.py --component file_preview
+  python ../../../scripts/verify_components.py --component file_preview
+  python ../../../scripts/verify_portability.py --component file_preview
 paths:
   readme: README.md
   source: src

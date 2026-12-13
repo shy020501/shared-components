@@ -37,11 +37,18 @@ export async function verify() {
     canvas.toBlob(value => value ? resolve(value) : reject(Error("PNG"))));
   const file = new File([blob], "달.png", { type: blob.type });
   for (const custom of [false, true]) {
-    const options = { source: custom ? blob : file, name: file.name, download: custom };
+    const options = {
+      source: custom ? blob : file, name: file.name, download: custom,
+      labels: custom ? { zoomIn: "크게 보기", zoom: "이미지 배율" } : undefined,
+    };
     flushSync(() => root.render(<Gallery custom={custom} options={options} />));
     const image = host.querySelector("img")!;
     await image.decode();
     const [out, zoom] = host.querySelectorAll("button");
+    if (zoom.textContent !== (custom ? "크게 보기" : "확대") || out.lang !== "ko" ||
+        host.querySelector("output")?.getAttribute("aria-label") !== (custom ? "이미지 배율" : "배율")) {
+      throw Error("Preview labels");
+    }
     flushSync(() => zoom.click());
     if (image.naturalWidth !== 300 || image.style.width !== "125%" ||
         Boolean(host.querySelector("a[download]")) !== custom ||

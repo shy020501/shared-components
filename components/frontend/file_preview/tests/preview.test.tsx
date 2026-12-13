@@ -255,3 +255,101 @@ test("reselect after an error without fetching the same URL on unrelated rerende
   rerender(<FilePreview {...props} key="reselect" />);
   expect(screen.getByRole("img")).toBeTruthy();
 });
+
+test("removing a focused link restores the region without reloading the asset", async () => {
+  const source = blob();
+  const user = userEvent.setup();
+  const view = (download: boolean) => <FilePreview source={source} name={name} download={download} />;
+  const { rerender } = render(view(true));
+  await user.click(screen.getByRole("button", { name: "확대" }));
+  await user.tab();
+  await user.tab();
+  expect(document.activeElement).toBe(screen.getByRole("link"));
+  rerender(view(false));
+  expect(document.activeElement).toBe(screen.getByRole("region"));
+  expect(screen.getByText("125%")).toBeTruthy();
+  rerender(view(true));
+  const smaller = screen.getByRole("button", { name: "축소" });
+  smaller.focus();
+  rerender(view(false));
+  expect(document.activeElement).toBe(smaller);
+  expect(created).toHaveLength(1);
+  expect(released).toHaveLength(0);
+});
+
+test("disabled PDF viewer invokes only fallback and allocates solely for download", () => {
+  vi.stubGlobal("navigator", { pdfViewerEnabled: false });
+  const source = blob("application/pdf");
+  const renderFallback = vi.fn(() => "Reader");
+  const renderPreview = vi.fn(() => "Frame");
+  const view = (download: boolean) => <FilePreview name={name} source={source}
+    trustedPdf={{ blob: source, verified: true }} download={download}
+    renderFallback={renderFallback} renderPreview={renderPreview} />;
+  const { rerender } = render(view(false));
+  expect(renderFallback.mock.calls).toEqual([[{ name, reason: "unsupported" }]]);
+  expect(created).toHaveLength(0);
+  rerender(view(true));
+  expect(screen.getByRole("link").getAttribute("href")).toBe(created[0]);
+  expect(screen.getByText("Reader")).toBeTruthy();
+  rerender(view(false));
+  expect(renderPreview).not.toHaveBeenCalled();
+  expect(released).toHaveLength(1);
+});
+
+test.each(["application/pdf; charset=utf-8", " application/pdf ", "application/pdf;"])(
+  "media parameter handling cannot widen PDF trust for %s", type => {
+    const source = blob(type);
+    const { container } = render(<FilePreview name={name} source={source} download
+      trustedPdf={{ blob: source, verified: true }} />);
+    expect(container.querySelector("iframe,a")).toBeNull();
+    expect(created).toHaveLength(0);
+  });
+
+test.each(["audio/x-wav", "audio/vnd.wave", "audio/wave", "audio/wav; codecs=1", "audio/mp3"])(
+  "approved audio variant %s remains an audio element", type => {
+    const { container } = render(<FilePreview name={name} source={blob(type)} />);
+    expect(container.querySelector("audio")?.controls).toBe(true);
+  });
+
+test.each([null, "labels", [], { zoomIn: " " }, { ready: 12 }, { scroll: null }, { error: "" }])(
+  "rejects invalid labels %j before allocation", labels => {
+    expect(() => render(<FilePreview name={name} source={blob()} labels={labels as never} />)).toThrow(TypeError);
+    expect(created).toHaveLength(0);
+  });
+
+test("labels cover default and custom controls and every fallback without replacing the file", () => {
+  const labels = { zoomIn: "Larger", zoomOut: "Smaller", zoom: "Scale", scroll: "pan",
+    ready: "Ready", loading: "Loading", error: "Failed", blocked: "Denied", unsupported: "Unsupported",
+    pdfSent: "Sent", pdfHelp: "Reader", pdfUnavailable: "No viewer", download: "Save" };
+  const source = blob();
+  const { rerender } = render(<FilePreview source={source} name={name} labels={{ zoomIn: labels.zoomIn }} />);
+  expect(screen.getByRole("button", { name: "Larger" }).lang).toBe("");
+  expect(screen.getByRole("button", { name: "축소" }).lang).toBe("ko");
+  rerender(<FilePreview source={source} name={name} labels={labels} download />);
+  expect(created).toHaveLength(1);
+  expect(screen.getByRole("button", { name: "Smaller" })).toBeTruthy();
+  expect(screen.getByRole("group", { name: name + " pan" })).toBeTruthy();
+  expect(screen.getByRole("status", { name: "Scale" })).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Save" })).toBeTruthy();
+  expect(screen.getByText("Loading")).toBeTruthy();
+  fireEvent.load(screen.getByRole("img"));
+  expect(screen.getByText("Ready")).toBeTruthy();
+  fireEvent.error(screen.getByRole("img"));
+  expect(screen.getByText("Failed")).toBeTruthy();
+  rerender(<FilePreview source={blob("application/pdf")} name={name} labels={labels} />);
+  expect(screen.getByText("Denied")).toBeTruthy();
+  rerender(<FilePreview source={blob("text/html")} name={name} labels={labels} />);
+  expect(screen.getByText("Unsupported")).toBeTruthy();
+  const pdf = blob("application/pdf");
+  const props: FilePreviewProps = {
+    source: pdf, name, labels, trustedPdf: { blob: pdf, verified: true },
+    renderPreview: ({ content }) => <figure>{content}</figure>,
+  };
+  rerender(<FilePreview {...props} />);
+  fireEvent.load(screen.getByTitle(name));
+  expect(screen.getByText("Sent")).toBeTruthy();
+  expect(screen.getByText("Reader")).toBeTruthy();
+  vi.stubGlobal("navigator", { pdfViewerEnabled: false });
+  rerender(<FilePreview {...props} />);
+  expect(screen.getByText("No viewer")).toBeTruthy();
+});

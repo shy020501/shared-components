@@ -1,38 +1,43 @@
 import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { resolve, type Approved, type FilePreviewProps } from "./source";
+import { label, type Labels } from "./labels";
 import "./preview.css";
 
-const messages = {
-  blocked: "미리보기가 허용되지 않았습니다.",
-  unsupported: "이 형식의 미리보기를 지원하지 않습니다.",
-  error: "파일을 불러오지 못했습니다.",
-};
-
-function Fallback({ options, reason }: {
+function Fallback({ options, reason, pdfUnavailable }: {
   options: FilePreviewProps;
-  reason: keyof typeof messages;
+  reason: "blocked" | "unsupported" | "error";
+  pdfUnavailable?: boolean;
 }) {
-  const { name, renderFallback } = options;
+  const { name, renderFallback, labels } = options;
+  const message = label(labels, pdfUnavailable ? "pdfUnavailable" : reason);
   return (
     <div role={reason === "error" ? "alert" : "status"}>
-      {renderFallback ? renderFallback({ name, reason }) :
-        <p>{messages[reason]} 파일을 다시 선택하세요.</p>}
+      {renderFallback ? renderFallback({ name, reason }) : <p lang={message.lang}>{message.text}</p>}
     </div>
   );
 }
 
-function ImageView({ name, target }: { name: string; target: RefObject<HTMLImageElement | null> }) {
+function ImageView({ name, target, labels }: {
+  name: string;
+  target: RefObject<HTMLImageElement | null>;
+  labels?: Labels;
+}) {
   const [zoom, setZoom] = useState(100);
+  const smaller = label(labels, "zoomOut");
+  const larger = label(labels, "zoomIn");
+  const scale = label(labels, "zoom");
+  const scroll = label(labels, "scroll");
   return (
     <>
       <div className="sc-file-preview-tools">
-        <button type="button" aria-disabled={zoom === 25}
-          onClick={() => setZoom(value => Math.max(25, value - 25))}>축소</button>
-        <output aria-label="배율">{zoom}%</output>
-        <button type="button" aria-disabled={zoom === 400}
-          onClick={() => setZoom(value => Math.min(400, value + 25))}>확대</button>
+        <button type="button" lang={smaller.lang} aria-disabled={zoom === 25}
+          onClick={() => setZoom(value => Math.max(25, value - 25))}>{smaller.text}</button>
+        <output lang={scale.lang} aria-label={scale.text}>{zoom}%</output>
+        <button type="button" lang={larger.lang} aria-disabled={zoom === 400}
+          onClick={() => setZoom(value => Math.min(400, value + 25))}>{larger.text}</button>
       </div>
-      <div className="sc-file-preview-scroll" role="group" tabIndex={0} aria-label={name + " 스크롤"}>
+      <div className="sc-file-preview-scroll" role="group" tabIndex={0} lang={scroll.lang}
+        aria-label={name + " " + scroll.text}>
         <img ref={target} alt={name} style={{ width: zoom + "%" }} />
       </div>
     </>
@@ -43,9 +48,26 @@ type Element = HTMLImageElement | HTMLMediaElement | HTMLIFrameElement;
 
 type Region = RefObject<HTMLElement | null>;
 
-function Asset({ kind, resource, name, download, fail, region }: Approved & {
+function Download({ region, url, name, labels }: {
+  region: Region;
+  url: string;
   name: string;
-  download?: boolean;
+  labels?: Labels;
+}) {
+  const link = useRef<HTMLAnchorElement>(null);
+  useLayoutEffect(() => {
+    const node = link.current;
+    return () => {
+      if (node && node.ownerDocument.activeElement === node) region.current?.focus();
+    };
+  }, [region]);
+  const message = label(labels, "download");
+  return <a ref={link} href={url} download={name} lang={message.lang}>{message.text}</a>;
+}
+
+function Asset({ kind, resource, options, fail, region, downloadOnly }: Approved & {
+  options: Pick<FilePreviewProps, "name" | "download" | "labels">;
+  downloadOnly?: boolean;
   fail: () => void;
   region: Region;
 }) {
@@ -56,18 +78,23 @@ function Asset({ kind, resource, name, download, fail, region }: Approved & {
   const frame = useRef<HTMLIFrameElement>(null);
   const [localUrl, setLocalUrl] = useState<string>();
   const [ready, setReady] = useState(false);
-  const viewerUnavailable = kind === "pdf" && navigator.pdfViewerEnabled === false;
+  const { name, labels, download } = options;
 
   useLayoutEffect(() => {
     const area = container.current;
     const player = video.current ?? audio.current;
     const node: Element | null = image.current ?? player ?? frame.current;
     const event = player ? "loadedmetadata" : "load";
-    const loaded = () => setReady(true);
+    // An Activity can reconnect effects on the same DOM with preserved state.
+    setReady(false);
+    let active = true;
+    const loaded = () => { if (active) setReady(true); };
+    const failed = () => { if (active) fail(); };
     let owned: string | undefined;
     function release() {
+      active = false;
       node?.removeEventListener(event, loaded);
-      node?.removeEventListener("error", fail);
+      node?.removeEventListener("error", failed);
       try {
         player?.pause();
       } finally {
@@ -89,7 +116,7 @@ function Asset({ kind, resource, name, download, fail, region }: Approved & {
         setLocalUrl(url);
       }
       node?.addEventListener(event, loaded);
-      node?.addEventListener("error", fail);
+      node?.addEventListener("error", failed);
       if (node) node.src = url;
     } catch {
       release();
@@ -101,21 +128,20 @@ function Asset({ kind, resource, name, download, fail, region }: Approved & {
       if (area?.contains(area.ownerDocument.activeElement)) region.current?.focus();
       release();
     };
-  }, [resource, fail, viewerUnavailable, region]);
+  }, [resource, fail, downloadOnly, region]);
 
+  const status = label(labels, !ready ? "loading" : kind === "pdf" ? "pdfSent" : "ready");
+  const help = label(labels, "pdfHelp");
   return (
     <div ref={container} className="sc-file-preview-asset">
-      <div role="status">
-        {viewerUnavailable ? "이 브라우저에서 PDF를 표시할 수 없습니다." :
-          !ready ? "불러오는 중…" : kind === "pdf" ? "PDF 뷰어에 전달했습니다." : "미리보기 준비 완료"}
-      </div>
-      {kind === "image" && <ImageView name={name} target={image} />}
+      {!downloadOnly && <div role="status" lang={status.lang}>{status.text}</div>}
+      {kind === "image" && <ImageView name={name} target={image} labels={labels} />}
       {kind === "audio" && <audio ref={audio} aria-label={name} controls controlsList="nodownload" preload="metadata" />}
       {kind === "video" && <video ref={video} aria-label={name} controls controlsList="nodownload" preload="metadata" />}
-      {download && localUrl && <a href={localUrl} download={name}>다운로드</a>}
-      {kind === "pdf" && <>
-        <p>문서가 보이지 않으면 원본을 PDF 리더에서 열거나 다른 파일을 선택하세요.</p>
-        {!viewerUnavailable && <iframe ref={frame} title={name} />}
+      {download && localUrl && <Download url={localUrl} name={name} labels={labels} region={region} />}
+      {kind === "pdf" && !downloadOnly && <>
+        <p lang={help.lang}>{help.text}</p>
+        <iframe ref={frame} title={name} />
       </>}
     </div>
   );
@@ -124,9 +150,16 @@ function Asset({ kind, resource, name, download, fail, region }: Approved & {
 function Session({ file, options, region }: { file: Approved; options: FilePreviewProps; region: Region }) {
   const [failed, setFailed] = useState(false);
   const fail = useCallback(() => setFailed(true), []);
-  const { name, download, renderPreview } = options;
+  const { name, download, labels, renderPreview } = options;
   if (failed) return <Fallback options={options} reason="error" />;
-  const content = <Asset {...file} region={region} name={name} download={download} fail={fail} />;
+  const asset = { ...file, region, options: { name, download, labels }, fail };
+  if (file.kind === "pdf" && navigator.pdfViewerEnabled === false) {
+    return <>
+      <Fallback options={options} reason="unsupported" pdfUnavailable />
+      {download && <Asset {...asset} downloadOnly />}
+    </>;
+  }
+  const content = <Asset {...asset} />;
   return renderPreview ? renderPreview({ kind: file.kind, name, content }) : content;
 }
 

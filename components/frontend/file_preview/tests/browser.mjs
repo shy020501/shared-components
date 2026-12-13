@@ -88,6 +88,119 @@ async function redPage(page) {
   assert.fail("PDF page was not painted");
 }
 
+async function checkReconnections(page, custom) {
+  // Use a fresh page so the original lifetime and request assertions remain exact.
+  await page.reload();
+  await page.waitForFunction(() => window.show);
+  await page.evaluate(([custom, png, pdf]) => {
+    document.documentElement.lang = "en";
+    const frame = document.createElement("iframe");
+    document.body.append(frame);
+    const bytes = base64 => Uint8Array.from(atob(base64), ch => ch.charCodeAt(0));
+    window.photo = new frame.contentWindow.File([bytes(png)], "image", { type: "image/png" });
+    window.paper = new frame.contentWindow.Blob([bytes(pdf)], { type: "application/pdf" });
+    frame.remove();
+    window.labels = {
+      zoomIn: "Enlarge", zoom: "Scale", scroll: "scroll", loading: "Loading", ready: "Ready",
+      download: "Save", pdfSent: "Sent", pdfHelp: "Open in a reader", pdfUnavailable: "Use a reader",
+    };
+    window.present = (source, props = {}, hidden = false) => show({
+      source, labels, name: "Report", ...props,
+    }, custom, hidden);
+    present(photo, { download: true });
+  }, [custom, png.toString("base64"), files["/page"][1].toString("base64")]);
+  const region = page.getByRole("region");
+  const image = page.locator("img");
+  const link = page.getByRole("link", { name: "Save" });
+  await image.evaluate(el => el.decode());
+  await page.getByText("Ready", { exact: true }).waitFor();
+  const initial = await image.getAttribute("src");
+  assert(await page.getByRole("button", { name: "축소" }).evaluate(el => el.lang === "ko"));
+  const enlarge = page.getByRole("button", { name: "Enlarge" });
+  assert(await enlarge.evaluate(el => el.closest("[lang]").lang === "en"));
+  await enlarge.focus();
+  await page.keyboard.press("Space");
+  await page.keyboard.press("Tab");
+  assert(await page.getByRole("group", { name: "Report scroll" }).evaluate(el => el === document.activeElement));
+  await page.keyboard.press("Tab");
+  assert(await link.evaluate(el => el === document.activeElement));
+  await page.evaluate(() => present(photo));
+  assert(await region.evaluate(el => el === document.activeElement && el.matches(":focus-visible")));
+  assert.equal(await page.getByRole("status", { name: "Scale" }).innerText(), "125%");
+  assert.equal(await image.getAttribute("src"), initial);
+  await page.evaluate(() => {
+    present(photo, { download: true });
+    const outside = document.createElement("button");
+    document.body.append(outside);
+    outside.focus();
+    present(photo);
+    if (document.activeElement !== outside) throw Error("focus stolen");
+    outside.remove();
+    present(photo, { download: true }, true);
+  });
+  assert.equal(await image.getAttribute("src"), null);
+  await page.evaluate(() => present(photo, { download: true }));
+  await image.evaluate(el => el.decode());
+  const resumed = await image.getAttribute("src");
+  assert.notEqual(resumed, initial);
+  assert.equal(await link.getAttribute("href"), resumed);
+
+  const pending = [];
+  await page.route("**/resume", route => { pending.push(route); });
+  await page.evaluate(() => {
+    window.remoteImage = { url: location.origin + "/resume", type: "image/png" };
+    present(remoteImage);
+  });
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt) {
+      await page.evaluate(() => present(remoteImage, {}, true));
+      assert.equal(await image.getAttribute("src"), null);
+      await page.evaluate(() => present(remoteImage));
+    }
+    await page.getByText("Loading", { exact: true }).waitFor();
+    assert(await image.evaluate(el => !el.complete && !el.naturalWidth));
+    for (let i = 0; !pending.length && i < 100; i++) await page.waitForTimeout(10);
+    assert.equal(pending.length, 1);
+    await pending.shift().fulfill({ headers: { "Cache-Control": "no-store" }, contentType: "image/png", body: attempt === 2 ? Buffer.from("bad") : png });
+    if (attempt < 2) await page.getByText("Ready", { exact: true }).waitFor();
+    else await page.getByRole("alert").waitFor();
+  }
+  await page.evaluate(() => present(paper, { trustedPdf: { blob: paper.slice(), verified: true } }));
+  assert.equal(await page.locator("iframe,a").count(), 0);
+  await page.evaluate(() => present(paper, { trustedPdf: { blob: paper, verified: true } }));
+  await page.getByText("Open in a reader").waitFor();
+  await redPage(page);
+  await page.getByText("Sent", { exact: true }).waitFor();
+  await page.evaluate(() => {
+    window.viewerUrl = document.querySelector("iframe").src;
+    Object.defineProperty(navigator, "pdfViewerEnabled", { value: false, configurable: true });
+    const create = URL.createObjectURL.bind(URL);
+    const revoke = URL.revokeObjectURL.bind(URL);
+    window.owned = [];
+    window.freed = [];
+    URL.createObjectURL = blob => {
+      const url = create(blob);
+      owned.push(url);
+      return url;
+    };
+    URL.revokeObjectURL = url => { freed.push(url); revoke(url); };
+    window.fallback = download => present(paper, { download, trustedPdf: { blob: paper, verified: true } });
+    fallback(false);
+    if (freed.length !== 1 || freed[0] !== viewerUrl) throw Error("viewer URL not released");
+  });
+  assert.equal(await page.locator("iframe,a").count(), 0);
+  assert.match(await page.getByRole("status").innerText(), custom ? /unsupported/ : /Use a reader/);
+  assert.equal(await page.evaluate(() => owned.length), 0);
+  await page.evaluate(() => fallback(true));
+  await link.focus();
+  await page.evaluate(() => fallback(false));
+  assert(await region.evaluate(el => document.activeElement === el));
+  await page.evaluate(() => { fallback(true); window.unmount(); });
+  const [created, released] = await page.evaluate(() => [[viewerUrl, ...owned], freed]);
+  assert.equal(created.length, 3);
+  assert.deepEqual(created, released);
+}
+
 async function check(browser, origin, width, custom) {
   const page = await browser.newPage({ viewport: { width, height: 760 } });
   const errors = [];
@@ -199,7 +312,15 @@ async function check(browser, origin, width, custom) {
     assert(await player.evaluate(el => el.controls && el.paused && !el.autoplay && el.currentTime === 0 && el.played.length === 0));
     assert.equal(await page.locator("a").count(), Number(!fromUrl));
     assert(await fits());
-    await player.evaluate(el => el.play());
+    await page.getByRole("region").focus();
+    await page.keyboard.press("Tab");
+    assert(await player.evaluate(el => el === document.activeElement), path + " focus");
+    await page.keyboard.press("Space");
+    await page.waitForFunction(el => el.currentTime > 0 && !el.paused, player);
+    await page.keyboard.press("Space");
+    await page.waitForFunction(el => el.paused && !el.ended, player);
+    assert(await player.evaluate(el => el === document.activeElement));
+    await page.keyboard.press("Space");
     await page.waitForFunction(el => el.currentTime > 0 && !el.paused, player);
     await remote("/image");
     assert(await player.evaluate(el => el.paused && !el.hasAttribute("src")));
@@ -252,6 +373,24 @@ async function check(browser, origin, width, custom) {
   assert.deepEqual(errors, []);
   console.log({ width, custom, red, stopped: stopped + 1, urls: totals.created.length,
     layouts: totals.counts.cleaned, requests: requests.length });
+  await checkReconnections(page, custom);
+  for (const type of ["audio/x-wav", "audio/wave", "audio/vnd.wave", "audio/wav; codecs=1", "audio/mp3"]) {
+    await page.reload();
+    await page.waitForFunction(() => window.show);
+    const body = files[type === "audio/mp3" ? "/song" : "/sound"][1];
+    await page.evaluate(([bytes, type, custom]) => {
+      const source = new File([Uint8Array.from(atob(bytes), ch => ch.charCodeAt(0))], "test", { type });
+      window.toggle = download => show({ source, name: "WAV", download }, custom);
+      toggle(true);
+    }, [body.toString("base64"), type, custom]);
+    const audio = await page.locator("audio").elementHandle();
+    await audio.evaluate(el => el.play());
+    await page.evaluate(() => toggle(false));
+    assert(await audio.evaluate(el => el.isConnected && !el.paused && el.currentSrc === el.src));
+    await page.evaluate(() => window.unmount());
+  }
+  assert.deepEqual(errors, []);
+  console.log("Tab/Space media, focus, Activity, other window, PDF fallback, labels and MIME passed");
   await page.close();
 }
 
