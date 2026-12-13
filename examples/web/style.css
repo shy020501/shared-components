@@ -1,0 +1,28 @@
+body { margin: 0; background: #f4f4eb; color: #16392f; font: 1rem/1.6 system-ui, sans-serif; }
+.reader { max-width: 44rem; margin: auto; padding: clamp(1rem, 4vw, 3rem); --sc-form-error-color: #9c3022; }
+.reader h1 { font-size: 1.25rem; letter-spacing: -.04em; border-left: .45rem solid #db663e; padding-left: .6rem; }
+.reader main { border-radius: 1rem; background: white; padding: clamp(1rem, 5vw, 3rem); }
+.reader h2 { margin: 0 0 1.5rem; letter-spacing: -.05em; }
+.reader .signin { max-width: 21rem; margin: auto; }
+.reader label { display: grid; gap: .3rem; font-weight: 600; }
+.reader input, .reader button { font: inherit; border-radius: .5rem; padding: .65rem 1rem; min-width: 0; }
+.reader input { border: 1px solid #9daea8; }
+.reader button { cursor: pointer; background: #175546; color: white; border: 0; font-weight: 600; }
+.reader button.quiet { color: #175546; background: #edf6f2; }
+.reader :focus-visible { outline: 3px solid #bd4b28; outline-offset: 2px; }
+.reader form { margin: 1.5rem 0; padding: .35rem; }
+.reader .account { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; margin-bottom: 2rem; }
+.reader button:disabled { opacity: .55; cursor: default; }
+.reader .entry { display: grid; gap: .75rem; }
+.masthead, .paging { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .75rem; padding: .4rem; }
+.reader.gallery { max-width: 68rem; --sc-app-layout-nav-gap: 1rem; }
+.gallery .tools { display: flex; align-items: end; flex-wrap: wrap; gap: .75rem; }
+.gallery .tools label { flex: 1 1 12rem; min-width: 0; }
+.gallery .tools small { flex-basis: 100%; }
+.gallery .entry { background: #f4f4eb; padding: 1rem; border-radius: .75rem; }
+.gallery .covers { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); padding: 0; }
+.gallery .covers li { display: flex; align-items: end; min-height: 7rem; padding: 1rem; background: #e2efeb; border-inline-start: .45rem solid #175546; border-radius: .25rem .8rem .8rem .25rem; font-size: 1.15rem; font-weight: 650; }
+.gallery .covers li:nth-child(3n + 2) { background: #fff0da; border-color: #bd4b28; }
+.gallery .covers li:nth-child(3n) { background: #efecf8; border-color: #665399; }
+.receipts { --sc-feedback-surface: #f2fff9; --sc-feedback-accent: #175546; }
+.receipts span { flex: 1; }

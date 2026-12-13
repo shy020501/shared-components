@@ -8,6 +8,10 @@ Shared Components는 여러 독립 프로젝트에서 재사용할 수 있는 Co
 
 [외부 프로젝트 통합 가이드](docs/usage/INTEGRATION_GUIDE.md)에서 설치, 검증, 이전 버전 복원과 업데이트 절차를 확인할 수 있다. [소비자 예제](examples/configuration_consumer/main.py)는 호스트가 설정 모델을 정의하는 작은 프로그램이다.
 
+- [기본 UI와 맞춤 화면](docs/usage/INTEGRATION_GUIDE.md#기본-ui와-맞춤-화면)에서 React Web 슬롯·렌더러와 Headless 표 예제를 비교한다.
+- [운영 정책과 자원 수명](docs/usage/INTEGRATION_GUIDE.md#운영-정책과-자원-수명)에서 HTTP 스트림, DB 연결 풀, 로그인 제한과 작업 기록 관리 예제를 찾는다.
+- **Authentication 1.0.0**부터 SQLite는 선택 설치다. 기존 SQLite 사용자는 [0.1.0에서 이전하는 절차](components/services/authentication/MIGRATION.md)에 따라 드라이버를 명시하고 호스트 잠금을 갱신한다.
+
 ## Development · 저장소 개발하기
 
 **Foundation(MVP)은 완료됐다.** `foundation-v1`은 다음 기반을 갖춘 시점의 Git 태그다.
@@ -43,12 +47,14 @@ Shared Components는 여러 독립 프로젝트에서 재사용할 수 있는 Co
 
 ### 검증
 
-Linux, Python 3.10 이상, venv와 bubblewrap이 있는 환경에서 저장소 루트 기준으로 실행한다. 준비 단계에 패키지 인덱스 또는 로컬 wheel 공급원이 필요하다.
+전체 검증은 Linux에서 CPython 3.13과 venv, bubblewrap, Node.js 24, npm 11, Chromium 또는 Google Chrome으로 실행한다. [Python 버전별 검증](docs/development/VALIDATION.md#python-버전별-검증)에서는 관리 도구와 Python 항목 7종을 3.10에서, Authentication을 3.11에서 확인한다. 준비 단계에서 PyPI 또는 로컬 wheel 공급원과 npm 공개 Registry가 필요하다. 저장소 루트에서 실행한다.
 
 ```sh
-python3 -m venv .venv
-. .venv/bin/activate
+tools=$(mktemp -d)
+python3.13 -m venv "$tools/venv"
+. "$tools/venv/bin/activate"
 python -m pip install -r requirements-dev.txt
+python -m pip check
 python scripts/validate_registry.py
 python scripts/verify_components.py --repository
 python scripts/verify_portability.py
@@ -59,4 +65,4 @@ python -m ruff format --check .
 
 Docker Engine을 사용할 수 있으면 같은 환경에서 `python examples/configuration_consumer/verify_docker.py`로 [소비자 이미지](examples/configuration_consumer/Dockerfile)까지 검증한다. 이 검사는 위 명령과 별도로 실행한다.
 
-현재 자동 실행 검증은 Python을 지원한다. TypeScript·React는 Metadata 검사만 지원한다. 여러 실제 Component의 조합과 외부 서비스 연동 등 미검증 범위는 [검증 기록](docs/development/VALIDATION.md)에서 확인할 수 있다.
+[검증 절차](docs/development/VALIDATION.md)는 Python과 [React Web](docs/development/VALIDATION.md#react-web-규약)의 개별·혼합 실행을 설명한다. 저장소 테스트에는 [실행 가능한 React 템플릿](templates/component/react/)의 격리 검증이 포함된다. Python 항목만 개별 검사할 때는 Node와 브라우저가 필요 없다.

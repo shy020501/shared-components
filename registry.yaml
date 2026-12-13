@@ -1,5 +1,23 @@
 schema_version: 1
 components:
+  - id: app_layout
+    name: Application Layout
+    version: "0.2.0"
+    category: frontend
+    summary: 헤더·사이드바·본문을 배치하고 화면 폭에 맞춰 호스트가 제어하는 탐색 메뉴를 제공한다.
+    tags: [layout, navigation, responsive, accessibility]
+    languages: [TypeScript]
+    frameworks: [React]
+    path: components/frontend/app_layout
+  - id: authentication
+    name: Authentication
+    version: "1.0.0"
+    category: services
+    summary: 동일 출처 FastAPI 앱에 서버 세션 쿠키와 CSRF 검증을 제공한다.
+    tags: [authentication, session, csrf, fastapi, sqlalchemy]
+    languages: [Python]
+    frameworks: [FastAPI, SQLAlchemy]
+    path: components/services/authentication
   - id: configuration
     name: Configuration Manager
     version: "0.1.0"
@@ -9,3 +27,84 @@ components:
     languages: [Python]
     frameworks: []
     path: components/core/configuration
+  - id: data_table
+    name: Data Table
+    version: "0.2.0"
+    category: frontend
+    summary: 읽기 전용 행을 검색하고 열별로 필터링한 뒤 안정 정렬과 페이지 분할을 적용한다.
+    tags: [data-table, search, filter, sorting, pagination]
+    languages: [TypeScript]
+    frameworks: [React]
+    path: components/frontend/data_table
+  - id: database
+    name: Database Manager
+    version: "0.2.0"
+    category: core
+    summary: SQLAlchemy 비동기 세션을 요청마다 분리하고 트랜잭션의 커밋과 롤백을 관리한다.
+    tags: [database, sqlalchemy, asyncio, transaction, sqlite, postgresql]
+    languages: [Python]
+    frameworks: [SQLAlchemy]
+    path: components/core/database
+  - id: error_handling
+    name: Error Handler
+    version: "0.1.0"
+    category: core
+    summary: 공개 가능한 애플리케이션 오류를 JSON 응답으로 변환하고 알 수 없는 예외는 고정 500 응답으로 처리한다.
+    tags: [errors, http, json, request-id]
+    languages: [Python]
+    frameworks: []
+    path: components/core/error_handling
+  - id: feedback
+    name: Feedback System
+    version: "0.2.0"
+    category: frontend
+    summary: React Web에서 알림, 키보드로 조작하는 대화상자와 로딩·빈 상태를 표시한다.
+    tags: [feedback, toast, alert, dialog, accessibility]
+    languages: [TypeScript]
+    frameworks: [React]
+    path: components/frontend/feedback
+  - id: form_system
+    name: Form System
+    version: "0.1.0"
+    category: frontend
+    summary: React 폼의 입력을 검증하고 중복 제출을 막으며 실패한 입력을 유지한다.
+    tags: [form, validation, react, accessibility]
+    languages: [TypeScript]
+    frameworks: [React]
+    path: components/frontend/form_system
+  - id: http_client
+    name: HTTP Client
+    version: "0.2.0"
+    category: core
+    summary: HTTPX 동기·비동기 송수신에 스트리밍, 응답 크기 제한, 단계별 타임아웃과 제한된 재시도를 제공한다.
+    tags: [http, httpx, async, timeout, retry, streaming]
+    languages: [Python]
+    frameworks: []
+    path: components/core/http_client
+  - id: logging
+    name: Logging
+    version: "0.1.0"
+    category: core
+    summary: 중첩 필드의 민감 키를 가리고 UTC 시각을 포함한 JSON 로그를 한 줄씩 기록한다.
+    tags: [logging, json, structured-logging, redaction]
+    languages: [Python]
+    frameworks: []
+    path: components/core/logging
+  - id: storage
+    name: Storage Manager
+    version: "0.1.0"
+    category: core
+    summary: 로컬 볼륨에 논리 키로 바이트와 파일을 저장하고 완성본만 원자적으로 공개한다.
+    tags: [storage, local, files, atomic, streaming]
+    languages: [Python]
+    frameworks: []
+    path: components/core/storage
+  - id: task_manager
+    name: Local Task Manager
+    version: "0.2.0"
+    category: services
+    summary: 단일 asyncio 루프에서 동시 실행 수를 제한하고 작업 조회, 협력적 취소와 재시도를 제공한다.
+    tags: [asyncio, tasks, concurrency, cancellation, retry]
+    languages: [Python]
+    frameworks: []
+    path: components/services/task_manager

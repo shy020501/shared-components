@@ -1,0 +1,14 @@
+services:
+  cli:
+    image: ${COMPOSE_PROJECT_NAME}:verify
+    build:
+      context: .
+      network: none
+    command: ["verify.py"]
+    shm_size: 64m
+    environment:
+      TMPDIR: /dev/shm
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]

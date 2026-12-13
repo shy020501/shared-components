@@ -37,13 +37,24 @@ Foundation 태그는 공통 기반의 특정 시점을 기록한다. 각 Compone
 | `paths` | `readme: README.md`, `source: src`, `tests: tests`, `example: examples/<실행 예제 파일>` |
 | `limitations` | 지원하지 않는 경우, 책임 경계와 운영 한계 목록 |
 
+### 공개 계약과 사용 예
+
+소비자가 [선별 순서](../usage/INTEGRATION_GUIDE.md#1-필요한-항목-선별)에 따라 필요한 만큼만 읽을 수 있게 한다. Registry는 검색용으로 유지한다. `component.yaml`의 기존 필드에 선택에 필요한 요구사항과 한계, 공개 API와 최소 사용법을 적는다. README에서는 기본 사용과 기대 결과를 먼저 보여 주고, 실패 시 동작과 지원하는 맞춤 사용 예를 설명한다. 실행 예제는 공개 경계만 사용한다.
+
+- UI는 [표현을 바꿀 수 있는 범위](ARCHITECTURE.md#ui와-호스트의-역할)에 맞춰 공개 스타일 이름·적용 범위·기본값, 슬롯과 렌더러의 입력·반환값, 상태와 접근성 책임을 적는다. CSS 변수는 README에서 설명하고 TypeScript 공개 이름은 [React Web 패키지 규칙](#react-web-패키지)을 따른다.
+- [운영 정책](ARCHITECTURE.md#운영-정책과-자원-수명)은 단위·허용 범위, 생략 시 기본값과 설정 우선순위, 오류와 부작용을 설명한다. 자원별 소유자·정리 시점과 종료 후 남는 데이터, 검증한 작업량과 한계를 구분한다.
+
+공개한 스타일과 렌더 동작, 기본값, 보관·회수 방식, 기본 설치로 가능한 기능도 [호환성 판단](#식별과-버전)에 포함한다. 하위 호환성을 깨는 변경은 [사전 합의 절차](../../AGENTS.md#component-담당자)를 따르고 [배포 이력](#버전과-배포-이력)에 이행 방법을 남긴다.
+
 ### 의존성 규칙
 
 두 목록 모두 의존성이 없으면 `[]`를 적는다. 전이 의존성은 소비자의 잠금 파일에 둔다. 외부 패키지는 생태계별 이름과 해당 패키지 관리자의 명시적인 버전 제약으로 구분한다. 선정 근거와 실제 검증한 버전은 해당 Component의 문서에 남긴다. 테스트·빌드 도구는 런타임 목록에서 분리한다. 로컬 절대 경로, 다른 저장소의 작업 디렉터리, 무제한 와일드카드에 의존하지 않는다.
 
-Component 의존성은 이미 등록된 ID를 가리켜야 한다. 반복, 자기 자신, 존재하지 않는 ID, 다른 버전, 순환을 거부한다. 직접 import할 경우 호스트가 실제 패키지나 복사 파일도 함께 확보할 수 있도록 설치 순서를 적는다. 인터페이스 주입만 필요한 선택적 조합은 README에 설명한다.
+호스트의 선택적 조합은 README에 설명한다. 선택한 기능에만 필요한 호스트 제공 패키지는 `requirements`에 조건을 밝히고 설치법, 버전 범위와 누락 시 동작을 문서화한다. 기본 실행에 필요한 외부 의존성을 선택 항목으로 숨기지 않는다. 스택별 패키지 규칙을 따른다.
 
-Python 배포 이름은 대소문자와 하이픈·밑줄·마침표를 정규화한 뒤 고유해야 한다. 로컬 배포를 PyPI 외부 의존성으로 다시 쓰면 그래프에서 빠지므로 거부한다. 두 Python 패키지 사이의 필수 의존은 `dependencies.components`에 기록하고, 소비하는 쪽의 `pyproject.toml`에도 `배포이름==정확한버전`으로 일치시킨다.
+[조합과 의존 방향](ARCHITECTURE.md#조합과-의존-방향)에 따라 배포 계약에 필수 관계가 있을 때만 `dependencies.components`에 직접 필요한 등록 ID와 정확한 버전을 적고 패키지나 복사 파일의 확보·설치 순서를 명시한다. 반복, 자기 자신, 존재하지 않는 ID, 다른 버전, 순환을 거부한다. ID별 한 버전만 등록하므로 변경 시 역의존 항목도 확인한다.
+
+Python 배포 이름은 대소문자와 하이픈·밑줄·마침표를 정규화한 뒤 고유해야 한다. 로컬 배포를 PyPI 외부 의존성으로 다시 쓰면 그래프에서 빠지므로 거부한다. 위 필수 관계가 두 Python 패키지 사이에 있으면 소비하는 쪽의 `pyproject.toml`에도 `배포이름==정확한버전`으로 일치시킨다.
 
 ### 버전과 배포 이력
 
@@ -66,6 +77,20 @@ Python 배포 이름은 대소문자와 하이픈·밑줄·마침표를 정규�
 - Python은 `src` 아래 import 가능한 모듈과 `examples/` 아래 실행 가능한 Python 파일을 제공한다. 기본 배포 이름은 `shared-components-<kebab-id>`로 ID의 밑줄을 하이픈으로 바꾼다. import 이름은 `shared_<id>`다.
 - TypeScript 기반 React Web 항목은 `src/index.ts`에서 공개 컴포넌트와 props 타입을 내보낸다. Node·브라우저 요구사항과 호스트가 제공할 React·React DOM 범위, 스타일·자산, DOM 의존을 기록한다. 지원 플랫폼을 명시하고 웹 검증 결과를 모바일에 그대로 적용하지 않는다.
 
+### React Web 패키지
+
+[React 템플릿](../../templates/component/react/)은 두 방식으로 같은 TypeScript 소스를 제공한다. 브라우저용 번들러가 TSX를 변환한다.
+
+- `languages: [TypeScript]`, `frameworks: [React]`와 `runtime.node`를 적고 `package.json`의 `engines.node`에 같은 제약을 둔다. 배포 이름은 `@shared-components/<kebab-id>`이며 Metadata의 이름(`integration.package.name`)과 버전이 npm 명세와 일치해야 한다.
+- 기본 `source_copy.include`는 `[src]`다. 코드·로컬 CSS·선언 파일·정적 자산은 모두 그 아래에 둔다. 패키지는 `type: module`, `exports: ./src/index.ts`, `files: ["src"]`로 공개한다. `public_api`에는 named export마다 식별자 하나를 적고 컴포넌트와 `Props`로 끝나는 공개 타입을 포함한다.
+- React Web에서는 아래 순서로 문서화한 이름마다 공개 방식을 정한다. 서명은 설명용 텍스트로 유지하고 Metadata를 코드로 실행하지 않는다.
+  1. 이름이 `Props`로 끝나거나 앞뒤 공백을 제거한 서명이 `type` 또는 `interface` 키워드와 공백으로 시작하면 타입 전용이다. 소비자가 해당 이름을 타입 주석 등 타입 위치에서 사용할 수 있어야 한다. 보조 타입은 `type Handler<T> = (value: T) => void`처럼 적는다. 타입 전용 이름은 JavaScript 값과 겸용할 수 없다.
+  2. 나머지 이름은 모두 `src/index.ts`에서 실제 값으로 내보낸다. 영문 대문자로 시작하는 값은 각각 JSX 컴포넌트여야 한다. 컴포넌트가 적어도 하나 있어야 한다.
+  3. 함수·훅·상수 등 보조 값은 영문 소문자로 시작한다. 호출 형태(예를 들어 `resetCount(): void` 또는 `() => void`)로 설명한 API에는 호출 시그니처가 있어야 한다. React 클래스의 생성 시그니처는 JSX 컴포넌트 검사에서만 허용한다. 다른 종류의 공개 값이나 이름 규칙을 추가하려면 공통 계약 변경으로 검토한다.
+- 패키지와 소스 복사 양쪽에서 모든 공개 값을 소비자가 직접 가져올 수 있어야 한다. 구현 없는 선언이나 `export type { Badge }`만으로는 컴포넌트를 제공할 수 없다.
+- `react`와 `react-dom`은 호스트의 필수 `peerDependencies`로만 요청한다. 나머지 직접 사용 라이브러리는 `dependencies`에 둔다. 두 목록의 합이 `dependencies.external`의 npm 이름·버전 범위와 일치해야 한다. 로컬 배포 이름 공간 `@shared-components/`를 외부 의존성으로 등록할 수 없다. marker, workspace, 직접 Component 의존, 선택 설치, 버전 강제 지정은 현재 React 검사 범위 밖이다.
+- 검증 호스트의 React와 타입, 테스트 도구는 `devDependencies`에 정확한 버전으로 두고 `package-lock.json` v3를 보존한다. 로컬 링크, 사설 URL과 중복 React 설치를 허용하지 않는다. 설치 입력을 바꾸는 `npm-shrinkwrap.json`, `.npmrc`와 다른 엔트리를 가리키는 `main`은 두지 않는다. 추가 진입점이나 실행 파일이 배포되지 않도록 `browser`, `bin`, `directories` 필드는 지원하지 않는다. [검증 절차](VALIDATION.md#react-web-규약)를 따른다.
+
 ## 검증 범위
 
 저장소 루트에서 `python scripts/validate_registry.py`를 실행한다. 선택적으로 검사할 저장소 경로를 첫 인자로 전달한다. 정상은 종료 코드 0, 오류는 파일과 필드를 포함한 진단과 종료 코드 1이다. 명세의 명령은 실행하지 않는다.
@@ -73,7 +98,7 @@ Python 배포 이름은 대소문자와 하이픈·밑줄·마침표를 정규�
 1. YAML을 안전하게 읽고 스키마를 적용한다.
 2. 인덱스와 `components/<category>/<id>/`를 양방향 대조하고 경로와 파일을 확인한다.
 3. 중복, 참조 대상, 버전, 순환과 공개 API 이름을 검사한다.
-4. Python `pyproject.toml` 패키지는 정적 프로젝트 이름·버전, `requires-python`, PyPI 런타임 의존성까지 대조한다. Python 제약은 PEP 440, 조건은 PEP 508 표기를 따른다. 다른 생태계의 제약 해석과 설치 가능성은 해당 스택의 빌드와 소비자 테스트로 확인한다.
+4. Python `pyproject.toml` 패키지는 정적 프로젝트 이름·버전, `requires-python`, PyPI 런타임 의존성까지 대조한다. Python 제약은 PEP 440, 조건은 PEP 508 표기를 따른다. React Web의 `package.json`은 위 필드와 잠금 입력을 대조한다. npm 버전 범위 해석과 설치 가능성은 실제 소비자에서 확인한다.
 
 개별 개발 중에는 `python scripts/validate_registry.py --component <id>`로 담당 항목과 필수 의존성을 검사한다. 아직 미등록인 담당 ID 한 개를 허용하고 인계용 인덱스 행을 출력한다. 필수 의존 항목은 이미 등록되어야 한다. 통합 시 ID 중복과 전체 참조를 검증하는 기본 명령을 다시 실행한다.
 

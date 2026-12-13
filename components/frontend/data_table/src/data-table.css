@@ -1,0 +1,74 @@
+.sc-data-table {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sc-data-table-gap, 1rem);
+  color: inherit;
+  font: inherit;
+}
+
+.sc-data-table__controls,
+.sc-data-table__footer,
+.sc-data-table__footer > nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .75rem;
+}
+
+.sc-data-table__controls > label {
+  display: grid;
+  gap: .25rem;
+  max-width: 100%;
+}
+
+.sc-data-table__controls > label > input {
+  min-width: 0;
+  font: inherit;
+  padding: .375rem .5rem;
+}
+
+.sc-data-table__scroll {
+  overflow-x: auto;
+}
+
+.sc-data-table__grid {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: start;
+}
+
+.sc-data-table__grid > caption {
+  font-weight: 600;
+  text-align: start;
+  padding-block-end: .5rem;
+}
+
+.sc-data-table__grid > :is(thead, tbody) > tr > :is(th, td) {
+  text-align: start;
+  padding: var(--sc-data-table-padding, .625rem);
+  border-block-end: 1px solid var(--sc-data-table-border, currentColor);
+  overflow-wrap: anywhere;
+}
+
+.sc-data-table__grid > thead > tr > th > button,
+.sc-data-table__footer > nav > button {
+  font: inherit;
+  cursor: pointer;
+  padding: .375rem .625rem;
+}
+
+.sc-data-table__grid > thead > tr > th > button {
+  border: 0;
+  background: transparent;
+  color: var(--sc-data-table-accent, inherit);
+  padding-inline: 0;
+}
+
+.sc-data-table__footer {
+  justify-content: space-between;
+  font-variant-numeric: tabular-nums;
+}
+
+.sc-data-table__footer > nav > button:disabled {
+  cursor: default;
+}

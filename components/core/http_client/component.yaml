@@ -1,0 +1,109 @@
+schema_version: 1
+id: http_client
+name: HTTP Client
+version: "0.2.0"
+category: core
+summary: HTTPX 동기·비동기 송수신에 스트리밍, 응답 크기 제한, 단계별 타임아웃과 제한된 재시도를 제공한다.
+tags: [http, httpx, async, timeout, retry, streaming]
+languages: [Python]
+frameworks: []
+features:
+  - HTTPX 전송 풀을 재사용하고 컨텍스트 종료 시 정리한다.
+  - 양쪽 모두 timeout을 각 단계에 최대 2,147,483초까지 적용한다.
+  - 요청 생성기와 응답 스트림을 독립적으로 선택하고 디코딩한 본문 크기를 제한할 수 있다.
+  - request 성공 응답의 elapsed는 마지막 전송부터 본문 종료까지의 timedelta다.
+  - 본문 없는 GET·HEAD의 연결 실패와 미소비 502·503·504만 상한 내에서 재시도한다.
+  - 원본 예외를 연결하지 않고 오류 종류와 상태 코드, 시도 횟수를 반환한다.
+runtime:
+  python: ">=3.10"
+requirements:
+  - 호스트가 절대 HTTP(S) 주소와 필요 시 인증 헤더를 주입하고 네트워크 접근을 허용한다.
+  - Python ssl과 신뢰할 CA 번들이 필요하다. 추가 OS·CPU 제약, 데몬, 관리자·쓰기 권한, 영속 볼륨은 없다.
+  - 비동기는 같은 asyncio 이벤트 루프에서 사용하고 종료한다.
+dependencies:
+  external:
+    - ecosystem: pypi
+      name: httpx
+      version: ">=0.28.1,<0.29"
+    - ecosystem: pypi
+      name: httpcore
+      version: "==1.0.9"
+  components: []
+public_api:
+  - name: shared_http_client.HttpClient
+    signature: >-
+      HttpClient(*, timeout: float, max_attempts: int = 1, transport: httpx.BaseTransport | None = None,
+      headers: Mapping[str, str] | None = None)
+    description: >-
+      양의 유한 초와 양의 정수만 받으며 잘못된 제한은 ValueError다.
+      request(method: str, url: str | httpx.URL, *, headers: Mapping[str, str] | None = None,
+      params: Mapping[str, str | int | float | bool | None] | None = None, json: object = None,
+      content: Iterable[bytes] | None = None, max_response_bytes: int | None = None)
+      -> httpx.Response는 2xx 본문을 읽고 실패 시 HttpClientError를 던진다.
+      stream(동일 인자) -> ContextManager[StreamResponse[Iterator[bytes]]]로 점진적으로 읽는다.
+      content는 json과 함께 지정할 수 없다. 요청 반복자는 전송 시 클라이언트가 맡아 close가 있으면 닫고 재시도하지 않는다.
+      max_response_bytes는 디코딩 후 허용할 최대 바이트 수다. None은 무제한, 0은 빈 본문만 허용한다.
+      음수, bool, 정수 이외의 한도나 본문 중복은 ValueError다.
+      with 종료 또는 close() -> None으로 주입한 전송까지 닫고 이후 사용은 RuntimeError다.
+  - name: shared_http_client.AsyncHttpClient
+    signature: >-
+      AsyncHttpClient(*, timeout: float, max_attempts: int = 1,
+      transport: httpx.AsyncBaseTransport | None = None, headers: Mapping[str, str] | None = None)
+    description: >-
+      HttpClient와 같은 제한과 실패 규칙이다.
+      async request(method: str, url: str | httpx.URL, *, headers: Mapping[str, str] | None = None,
+      params: Mapping[str, str | int | float | bool | None] | None = None, json: object = None,
+      content: AsyncIterable[bytes] | None = None, max_response_bytes: int | None = None)
+      -> httpx.Response는 응답 헤더 대기와 본문 읽기 중 취소를 지원한다.
+      stream(동일 인자) -> AsyncContextManager[StreamResponse[AsyncIterator[bytes]]]는
+      async with로 연다. 전송과 응답 읽기·종료를 같은 asyncio 작업에서 처리한다. 요청 반복자의 aclose가 반환한 awaitable을 기다린다.
+      반복 취소 시에도 전송 자원을 정리한 뒤 첫 취소를 전파한다.
+      async with 종료 또는 await aclose()로 풀을 닫는다.
+  - name: shared_http_client.StreamResponse
+    signature: "StreamResponse[T](status_code: int, headers: httpx.Headers, body: T)"
+    description: >-
+      2xx 상태와 원본 헤더의 독립 사본, 컨텍스트 안에서 한 번만 읽는 동기 또는 비동기 bytes 반복자를 제공한다.
+      헤더 사본을 수정해도 디코딩된 본문과 크기 한도는 유지된다.
+      한도를 넘긴 청크는 전달하지 않는다. 이미 전달한 청크는 회수하지 않는다.
+      컨텍스트를 나갈 때 조기 중단과 예외를 포함해 응답을 닫는다.
+  - name: shared_http_client.HttpClientError
+    signature: >-
+      HttpClientError(kind: Literal["timeout", "transport", "status", "too_large"], status: int | None, attempts: int)
+    description: >-
+      Exception 하위 타입이다. kind, 수신한 status 또는 None, 최초 시도를 포함한 attempts를 제공한다.
+      한도 초과는 too_large이며 재시도하지 않는다.
+      읽기와 정리가 모두 실패하면 읽기 오류를 유지한다. 호출자 예외나 원본 오류를 연결하지 않는다.
+integration:
+  default: package
+  package:
+    name: shared-components-http-client
+    manifest: pyproject.toml
+    install: python -m pip install .
+  source_copy:
+    include: [src/shared_http_client]
+    install: |
+      src/shared_http_client 디렉터리를 호스트 Python import 경로에 복사한다.
+      python -m pip install 'httpx>=0.28.1,<0.29' 'httpcore==1.0.9'
+usage: |
+  import httpx
+  from shared_http_client import HttpClient
+
+  transport = httpx.MockTransport(lambda request: httpx.Response(204))
+  with HttpClient(timeout=2, transport=transport) as client:
+      assert client.request("GET", "https://example.invalid/").status_code == 204
+verification: |
+  python -m pip install . -r tests/requirements.txt
+  python -m pytest -q tests
+  python examples/basic.py
+  python -m pytest -q tests/loopback.py
+  python -m pytest -qs tests/large_transfer.py
+paths:
+  readme: README.md
+  source: src
+  example: examples/basic.py
+  tests: tests
+limitations:
+  - 단계별 타임아웃은 요청 전체 기한을 보장하지 않는다. request는 성공 본문 전체를 메모리에 둔다.
+  - 자동 리디렉션, 쿠키 저장, 동시 전이중 통신, 환경 프록시 설정을 지원하지 않는다.
+  - stream과 한도 지정 시 미소비 응답은 identity, 단일 gzip 또는 zlib 형식 deflate만 허용한다. 그 외는 transport 오류다.
+  - 호스트는 전송 대역의 로그·재시도와 성공 응답의 민감값을 관리한다.

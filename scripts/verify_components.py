@@ -1,4 +1,4 @@
-"""Run fixed Python checks in clean consumers. Metadata command strings are never run."""
+"""Run fixed component checks in clean consumers. Metadata command strings are never run."""
 
 from __future__ import annotations
 
@@ -19,9 +19,17 @@ from packaging.specifiers import SpecifierSet
 from packaging.utils import canonicalize_name, parse_wheel_filename
 
 if TYPE_CHECKING or __package__:
-    from scripts.validate_registry import ROOT, load_catalog, python_requirements, registry_entry
+    from scripts.resolve_wheels import package_requirements, resolve_wheels
+    from scripts.validate_registry import (
+        ROOT,
+        load_catalog,
+        python_requirements,
+        react_web,
+        registry_entry,
+    )
 else:
-    from validate_registry import ROOT, load_catalog, python_requirements, registry_entry
+    from resolve_wheels import package_requirements, resolve_wheels
+    from validate_registry import ROOT, load_catalog, python_requirements, react_web, registry_entry
 
 IGNORE = shutil.ignore_patterns(
     "__pycache__",
@@ -65,6 +73,10 @@ def installation_modes(catalog: dict, targets: dict[str, str]) -> dict[str, str]
     while pending:
         name = pending.pop()
         item = catalog[name]
+        if react_web(item):
+            if item["dependencies"]["components"]:
+                raise ValueError(f"{name}: unsupported React component dependencies")
+            continue
         if item["languages"] != ["Python"] or "python" not in item["runtime"]:
             raise ValueError(f"{name}: unsupported stack {item['languages']}")
         if not SpecifierSet(item["runtime"]["python"]).contains(platform.python_version()):
@@ -73,6 +85,8 @@ def installation_modes(catalog: dict, targets: dict[str, str]) -> dict[str, str]
             raise ValueError(f"{name}: unsupported non-PyPI dependency")
         for dependency in item["dependencies"]["components"]:
             child = dependency["id"]
+            if react_web(catalog[child]):
+                raise ValueError(f"{name}: unsupported cross-stack dependency")
             options = catalog[child]["integration"]
             # Use local wheels for package dependencies.
             mode = (
@@ -88,10 +102,10 @@ def installation_modes(catalog: dict, targets: dict[str, str]) -> dict[str, str]
     return modes
 
 
-def copy_tree(source: Path, target: Path) -> None:
+def copy_tree(source: Path, target: Path, *, ignore=IGNORE) -> None:
     if source.is_symlink() or not source.is_dir():
         raise ValueError(f"expected a directory, not a link: {source}")
-    shutil.copytree(source, target, ignore=IGNORE, symlinks=True)
+    shutil.copytree(source, target, ignore=ignore, symlinks=True)
     if any(p.is_symlink() for p in target.rglob("*")):
         raise ValueError(f"symlink in {source}")
 
@@ -168,6 +182,7 @@ def prepare(
     *,
     tests: bool = False,
     locked: bool = False,
+    host_requirements: list[str] | None = None,
 ) -> tuple[list[str], dict[str, str]]:
     """Collect runtime wheels separately from the consumer. Never install the checkout."""
     if work.resolve().is_relative_to(root.resolve()):
@@ -177,24 +192,26 @@ def prepare(
     wheels = staging / "wheels"
     wheels.mkdir(parents=True)
     modules: dict[str, str] = {}
-    local: set[str] = set()
-    downloads, install = [], []
+    local: dict[str, Path] = {}
+    install = []
     for name, mode in installation_modes(catalog, targets).items():
         item = catalog[name]
+        if react_web(item):
+            continue
         base = root / registry_entry(item)["path"]
         if mode == "package":
             package = item["integration"]["package"]
             if package["manifest"] != "pyproject.toml":
                 raise ValueError(f"{name}: unsupported package manifest")
-            downloads.append(str(build_wheel(base, staging / "packages" / name)))
-            local.add(canonicalize_name(package["name"]))
+            local[canonicalize_name(package["name"])] = build_wheel(
+                base, staging / "packages" / name
+            )
             install.append(f"{package['name']}=={item['version']}")
             source = base / "src"
         else:
             source = project
             copy_sources(base, item["integration"]["source_copy"]["include"], project)
             external = sorted(map(str, python_requirements(item, {})))
-            downloads.extend(external)
             install.extend(external)
         # Import real top-level modules, including single-file packages.
         names = {
@@ -208,41 +225,21 @@ def prepare(
             raise ValueError(f"{name}: missing, ambiguous or duplicate Python module")
         modules.update(dict.fromkeys(names, mode))
 
+    if not modules:
+        if host_requirements:
+            raise ValueError("host requirements need a Python component")
+        return [], {}
+    extras = host_requirements or []
     if tests:
         (target,) = targets
         copy_tree(root / registry_entry(catalog[target])["path"] / "tests", project / "tests")
-        extras = ["pytest>=8,<10"]
-        deps = project / "tests/requirements.txt"
-        if deps.is_file():
-            for line in deps.read_text(encoding="utf-8").splitlines():
-                if line.strip() and not line.lstrip().startswith("#"):
-                    requirement = Requirement(line)
-                    if requirement.url:
-                        raise ValueError(f"{deps}: only package specifications are supported")
-                    extras.append(str(requirement))
-        downloads.extend(extras)
-        install.extend(extras)
-
-    if downloads:
-        constraints = ["-c", str(root / "requirements-dev.txt")] if locked else []
-        subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "pip",
-                "download",
-                "--disable-pip-version-check",
-                "--quiet",
-                "--only-binary=:all:",
-                "--dest",
-                wheels,
-                *constraints,
-                *downloads,
-            ],
-            check=True,
-        )
+        extras = ["pytest>=8,<10", *package_requirements(project / "tests/requirements.txt")]
+    install.extend(extras)
+    lock = root / "requirements-dev.txt"
+    if install:
+        resolve_wheels(install, local, wheels, lock if locked else None)
     if locked:
-        check_lock(root / "requirements-dev.txt", wheels, local)
+        check_lock(lock, wheels, set(local))
     # Python 3.10 nested venv symlinks can otherwise point into the original checkout.
     base_python = (
         Path(sys.base_prefix) / "bin" / f"python{sys.version_info.major}.{sys.version_info.minor}"
@@ -261,6 +258,7 @@ def install_runtime(work: Path, command: list, requirements: list[str], env: dic
                 "install",
                 "--quiet",
                 "--no-index",
+                "--only-binary=:all:",
                 "--find-links",
                 work / "build/wheels",
                 *requirements,
@@ -295,12 +293,25 @@ def run_tests(python: Path, cwd: Path, report: Path, env: dict) -> None:
     subprocess.run(
         [python, "-m", "pytest", "-q", "tests", "--junitxml", report], cwd=cwd, env=env, check=True
     )
+    check_results(report)
+
+
+def check_results(report: Path) -> None:
     cases = ET.parse(report).findall(".//testcase")
     if not cases or any(test.find("skipped") is not None for test in cases):
         raise ValueError("tests not run or skipped; validation is incomplete")
 
 
 def verify_component(root: Path, catalog: dict, name: str) -> None:
+    if react_web(catalog[name]):
+        # Share the portability consumer and its isolation with the React test runner.
+        if __package__:
+            from scripts.verify_portability import verify
+        else:
+            from verify_portability import verify
+
+        verify(root, catalog, {name: "source_copy"}, tests=True)
+        return
     with tempfile.TemporaryDirectory(prefix="component-") as directory:
         work = Path(directory)
         item = catalog[name]

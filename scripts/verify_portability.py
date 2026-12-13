@@ -14,8 +14,10 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING or __package__:
     from scripts import verify_components as checks
+    from scripts import verify_frontend
 else:
     import verify_components as checks
+    import verify_frontend
 
 # Executed by the consumer's interpreter, after both install inputs have been hidden.
 PROBE = """
@@ -34,12 +36,22 @@ for name, mode in json.loads(modules).items():
 
 
 def verify(
-    root: Path, catalog: dict, targets: dict, *, host: Path | None = None, locked: bool = False
+    root: Path,
+    catalog: dict,
+    targets: dict,
+    *,
+    host: Path | None = None,
+    host_requirements: list[str] | None = None,
+    locked: bool = False,
+    tests: bool = False,
 ) -> None:
     with tempfile.TemporaryDirectory(prefix="shared-components-") as directory:
         work = Path(directory).resolve()
-        requirements, modules = checks.prepare(root, catalog, targets, work, locked=locked)
+        requirements, modules = checks.prepare(
+            root, catalog, targets, work, locked=locked, host_requirements=host_requirements
+        )
         project = work / "host"
+        web = {name: mode for name, mode in targets.items() if checks.react_web(catalog[name])}
         if host is not None:
             if host.parent.is_symlink() or host.is_symlink():
                 raise ValueError("host links are not supported")
@@ -53,7 +65,7 @@ def verify(
                     checks.copy_tree(file, target)
                 else:
                     shutil.copyfile(file, target)
-            if not (project / "verify.py").read_text(encoding="utf-8").strip():
+            if modules and not (project / "verify.py").read_text(encoding="utf-8").strip():
                 raise ValueError("missing consumer checks")
 
         python = str(project / ".venv/bin/python")
@@ -74,10 +86,16 @@ def verify(
             str(project),
             "--tmpfs",
             str(root),
-            "--chdir",
-            str(project),
         ]
         env = {"PATH": os.defpath, "HOME": str(project), "TMPDIR": str(project)}
+        if web:
+            verify_frontend.verify(
+                root, catalog, web, work, namespace, tests=tests, locked=locked, host=host
+            )
+        if not modules:
+            print(f"Isolated checks passed: {targets}", flush=True)
+            return
+        namespace.extend(["--chdir", str(project)])
         checks.install_runtime(work, [*namespace, python], requirements, env)
         runtime = [*namespace, "--tmpfs", str(work / "build"), python]
         subprocess.run([*runtime, "-m", "pip", "check"], env=env, check=True)
@@ -95,7 +113,8 @@ def verify(
             check=True,
         )
         for name in targets:
-            checks.run_example(root, catalog[name], project, runtime, env)
+            if name not in web:
+                checks.run_example(root, catalog[name], project, runtime, env)
         if host is not None:
             subprocess.run([*runtime, "verify.py"], env=env, check=True)
         print(f"Isolated checks passed: {targets}", flush=True)
@@ -136,7 +155,19 @@ def main() -> None:
             else:
                 host, names = integration_host(root, args.integration, catalog)
             targets = {name: catalog[name]["integration"]["default"] for name in names}
-            verify(root, catalog, targets, host=host, locked=args.compatibility)
+            extras = checks.package_requirements(host / "requirements.txt") if host else None
+            verify(
+                root,
+                catalog,
+                targets,
+                host=host,
+                host_requirements=extras,
+                locked=args.compatibility,
+            )
+            if args.compatibility:
+                packages = {name: "package" for name in names if checks.react_web(catalog[name])}
+                if packages:
+                    verify(root, catalog, packages, locked=True)
             return
 
         for name in [args.component] if args.component else sorted(catalog):
