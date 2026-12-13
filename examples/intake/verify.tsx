@@ -18,6 +18,7 @@ export async function verify() {
 
   let checks = 0;
   let attempts = 0;
+  let loseResponse!: () => void;
   let withoutEquipment = false;
   root.render(<App service={{
     search: async () => [{ id: "A1", name: "나무 공방" }],
@@ -26,7 +27,9 @@ export async function verify() {
     submit: async data => {
       attempts++;
       withoutEquipment = !data.equipment && data.details === null;
-      throw Error("Response lost");
+      return new Promise<void>((_, reject) => {
+        loseResponse = () => reject(Error("Response lost"));
+      });
     },
   }} />);
   await until(() => button("다음"));
@@ -64,7 +67,21 @@ export async function verify() {
   button("다음")!.click();
   await until(() => button("신청 제출"));
   button("신청 제출")!.click();
+  await until(() => find('[role="alert"]:focus'));
+  if (attempts) throw Error("Submitted before confirmation");
+  find('input[type="checkbox"]')!.click();
+  await until(() => !find('[role="alert"]'));
+  const focused: string[] = [];
+  function track(event: FocusEvent) {
+    if (event.target instanceof HTMLHeadingElement) focused.push(event.target.innerText);
+  }
+  host.addEventListener("focusin", track);
+  button("신청 제출")!.click();
+  await until(() => focused[0] === "제출 중");
+  loseResponse();
   await until(() => find("h2:focus")?.textContent?.includes("접수 여부를 확인할 수 없습니다"));
+  host.removeEventListener("focusin", track);
+  if (focused[0] !== "제출 중" || !focused[1]?.includes("접수 여부")) throw Error("Missing result focus");
   if (!withoutEquipment || attempts !== 1 || button("신청 제출")) {
     throw Error("Unexpected submission data or retry");
   }

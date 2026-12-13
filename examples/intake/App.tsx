@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import { Stepper, type StepperStep } from "@shared-components/stepper";
 import { useFileUpload } from "@shared-components/file-upload";
 import * as api from "./api";
@@ -16,6 +16,12 @@ function Review({ data }: { data: RequestData }) {
   </dl>;
 }
 
+function Confirmation({ setConfirmed }: { setConfirmed: (checked: boolean) => void }) {
+  useLayoutEffect(() => () => setConfirmed(false), [setConfirmed]);
+  return <label><input type="checkbox" required
+    onChange={e => setConfirmed(e.target.checked)} /> 신청 내용을 확인했습니다 (필수)</label>;
+}
+
 type Props = { custom: boolean; service: typeof api };
 
 function Application({ custom, service }: Props) {
@@ -23,6 +29,7 @@ function Application({ custom, service }: Props) {
   const [period, setPeriod] = useState<Period | null>(null);
   const [equipment, setEquipment] = useState(false);
   const [details, setDetails] = useState("");
+  const [confirmed, setConfirmed] = useState(false);
   const [help, setHelp] = useState(false);
   const [result, setResult] = useState<"editing" | "sending" | "sent" | "unknown">("editing");
   const pending = useRef<AbortController | null>(null);
@@ -41,7 +48,7 @@ function Application({ custom, service }: Props) {
     : null;
 
   function complete() {
-    if (!data || pending.current) return;
+    if (!data || !confirmed || pending.current) return;
     const controller = new AbortController();
     pending.current = controller;
     setResult("sending");
@@ -65,10 +72,10 @@ function Application({ custom, service }: Props) {
     id: "plan", label: "계획서",
     revision: JSON.stringify([file?.id, file?.attempt, file?.status]),
     validate: () => file?.status === "success",
-  }, { id: "review", label: "최종 확인", validate: () => !!data });
+  }, { id: "review", label: "최종 확인", revision: Number(confirmed), validate: () => !!data && confirmed });
 
   if (result !== "editing") return <section>
-    <h2 tabIndex={-1} ref={heading}>{result === "sent" ? "신청이 접수됐습니다"
+    <h2 key={result} tabIndex={-1} ref={heading}>{result === "sent" ? "신청이 접수됐습니다"
       : result === "sending" ? "제출 중" : "접수 여부를 확인할 수 없습니다. 재신청 전에 확인하세요."}</h2>
     {data && <Review data={data} />}
   </section>;
@@ -87,14 +94,36 @@ function Application({ custom, service }: Props) {
           <input type="text" maxLength={80} required value={details} onChange={e => setDetails(e.target.value)} />
         </label>;
         if (id === "plan") return <Attachments queue={queue} custom={custom} />;
-        return data && <Review data={data} />;
+        return data && <>
+          <Review data={data} />
+          <Confirmation setConfirmed={setConfirmed} />
+        </>;
       }} />
   </>;
 }
 
 export function App({ custom = false, service = api }: Partial<Props>) {
   const [open, setOpen] = useState(true);
-  return <main className="intake">
+  // The next mouse-down can land on an entirely different element after navigation.
+  const fromButton = useRef(false);
+  function stopRepeatedClick(event: MouseEvent) {
+    if (event.type === "mousedown" && event.detail === 1) {
+      fromButton.current = event.target instanceof Element && !!event.target.closest("button");
+    }
+    if (event.detail > 1 && fromButton.current) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  }
+
+  return <main className="intake" onClickCapture={stopRepeatedClick} onMouseDownCapture={stopRepeatedClick}
+    onKeyDownCapture={event => {
+      if (event.repeat && (event.key === "Enter" || event.key === " ") &&
+          event.target instanceof HTMLButtonElement) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    }}>
     <header>
       <div><small>2030년 6월 · {custom ? "맞춤" : "기본"} 화면</small><h1>창작 공간 신청</h1></div>
       <button type="button" onClick={() => setOpen(!open)}>{open ? "신청 닫기" : "새 신청"}</button>

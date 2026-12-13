@@ -29,6 +29,9 @@ for (const [id, { name, version, tree, files }] of Object.entries(sources)) {
 }
 
 const lock = json("package-lock.json");
+const noticesPath = "THIRD_PARTY_LICENSES.txt";
+const calendarNotice = readFileSync("copies/date_time_picker/" + noticesPath);
+assert.equal(sha(calendarNotice), sources.date_time_picker.files[noticesPath]);
 const licenses = [];
 for (const [path, info] of Object.entries(lock.packages)) {
   if (!path || info.optional && info.dev) continue;
@@ -52,7 +55,9 @@ for (const input of Object.keys(metafile.inputs)) {
 }
 for (const [entry] of Object.values(paths)) assert(entry.slice(2) in metafile.inputs);
 copyFileSync("index.html", "dist/index.html");
-writeFileSync("dist/licenses.txt", licenses.join("\n\n"));
+writeFileSync("dist/licenses.txt", Buffer.concat([
+  calendarNotice, Buffer.from("\n\n" + licenses.join("\n\n")),
+]));
 console.log(Object.keys(metafile.inputs).length, "bundle inputs verified");
 for (const file of ["main.js", "main.css", "index.html", "licenses.txt"]) {
   console.log(file, sha(readFileSync("dist/" + file)));

@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { once } from "node:events";
+import { pathToFileURL } from "node:url";
 
 const rooms = [
   { id: "A1", name: "나무 공방" },
@@ -29,7 +30,8 @@ function json(res, data, status = 200) {
 export async function start(container = false) {
   const counts = { rooms: 0, available: 0, receive: 0, submit: 0, active: 0, peak: 0, closed: 0 };
   const gates = new Set();
-  const sockets = new Set();
+  const receiving = new Set();
+  const interrupted = { rooms: 0, available: 0, receive: 0, submit: 0 };
   const server = createServer({ requestTimeout: 10000 }, async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("X-Content-Type-Options", "nosniff");
@@ -43,7 +45,9 @@ export async function start(container = false) {
       return res.writeHead(200, { "Content-Type": type + "; charset=utf-8" }).end(readFileSync("dist/" + name));
     }
     if (req.method !== "POST" || req.headers["x-intake"] !== "fixture") return res.writeHead(403).end();
-    if (path === "/stats") return json(res, { ...counts, held: gates.size, connections: sockets.size });
+    if (path === "/stats") {
+      return json(res, { ...counts, held: gates.size, receivingSockets: receiving.size, interrupted });
+    }
     if (path === "/release") {
       for (const release of gates) release();
       return json(res, {});
@@ -54,14 +58,20 @@ export async function start(container = false) {
     const socket = req.socket;
     const upload = path === "/receive";
     if (upload) {
-      sockets.add(socket);
+      receiving.add(socket);
       counts.active++;
       counts.peak = Math.max(counts.peak, counts.active);
     }
     const held = req.headers["x-hold"] === "yes";
+    if (held) {
+      // Count socket closure on the particular held route, not response completion.
+      const disconnected = () => { if (!res.writableFinished) interrupted[path.slice(1)]++; };
+      socket.once("close", disconnected);
+      res.once("finish", () => socket.off("close", disconnected));
+    }
     let release;
     res.once("close", () => {
-      if (upload) { sockets.delete(socket); counts.active--; }
+      if (upload) { receiving.delete(socket); counts.active--; }
       if (!res.writableFinished) counts.closed++;
       release?.();
     });
@@ -88,6 +98,7 @@ export async function start(container = false) {
         if (type !== "application/json") return res.writeHead(415).end();
         const data = JSON.parse(text);
         if (path === "/rooms") {
+          if (typeof data?.query !== "string") return res.writeHead(422).end();
           result = rooms.filter(room => room.name.includes(data.query));
         } else if (path === "/available") {
           result = { available: available(data) };
@@ -122,13 +133,25 @@ export async function start(container = false) {
   return server;
 }
 
-if (import.meta.main) {
+export async function stop(server) {
+  const closed = once(server, "close");
+  server.close();
+  server.closeAllConnections();
+  await closed;
+  const remaining = await new Promise((resolve, reject) =>
+    server.getConnections((error, count) => error ? reject(error) : resolve(count)));
+  if (remaining !== 0) throw Error("TCP connections remain");
+  console.log("Fixture stopped, TCP connections: 0");
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const server = await start(process.argv[2] === "--container");
-  const stop = () => {
-    server.close();
-    server.closeAllConnections();
+  const shutdown = () => {
+    process.off("SIGINT", shutdown);
+    process.off("SIGTERM", shutdown);
+    return stop(server);
   };
-  process.once("SIGINT", stop);
-  process.once("SIGTERM", stop);
+  process.once("SIGINT", shutdown);
+  process.once("SIGTERM", shutdown);
   if (!process.argv[2]) console.log("http://127.0.0.1:" + server.address().port);
 }

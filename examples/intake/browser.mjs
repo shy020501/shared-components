@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright-core";
-import { start } from "./fixture.mjs";
+import { start, stop } from "./fixture.mjs";
 
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const plan = Buffer.from("유리 공방 이용 계획\n");
@@ -16,7 +16,7 @@ const external = process.argv[2];
 if (external) assert.match(external, /^http:\/\/127\.0\.0\.1:\d+$/);
 const server = external ? null : await start();
 const origin = external ?? "http://127.0.0.1:" + server.address().port;
-const headers = { "X-Intake": "fixture" };
+const headers = { "X-Intake": "fixture", Connection: "close" };
 
 async function stats() {
   return (await fetch(origin + "/stats", { method: "POST", headers })).json();
@@ -42,18 +42,33 @@ async function exercise(browser, custom, keyboard) {
   // observes abort but deliberately completes its underlying HTTP request.
   await page.addInitScript(() => {
     const send = window.fetch;
+    window.gates = [];
+    window.focused = [];
+    document.addEventListener("focusin", event => {
+      if (event.target.tagName === "H2") window.focused.push(event.target.innerText);
+    });
     window.fetch = async (path, init) => {
       const gate = window.gate;
       if (!gate || gate.path !== path || gate.started) return send(path, init);
       gate.started = true;
+      window.gates.push(gate);
       init.signal.addEventListener("abort", () => { gate.aborted = true; }, { once: true });
       try {
-        return await send(path, {
+        const response = await send(path, {
           ...init, signal: gate.ignore ? undefined : init.signal,
           headers: { ...init.headers, "X-Hold": "yes" },
         });
-      } finally {
+        const read = response.json.bind(response);
+        response.json = async () => {
+          const data = await read();
+          gate.parsed = true;
+          gate.done = true;
+          return data;
+        };
+        return response;
+      } catch (error) {
         gate.done = true;
+        throw error;
       }
     };
   });
@@ -61,8 +76,8 @@ async function exercise(browser, custom, keyboard) {
     page.evaluate(gate => { window.gate = gate; }, { path, ignore });
   const held = () => waitFor(s => s.held === 1);
   async function release(aborted) {
-    await fetch(origin + "/release", { method: "POST", headers });
-    await page.waitForFunction(() => window.gate.done);
+    await (await fetch(origin + "/release", { method: "POST", headers })).json();
+    await page.waitForFunction(() => window.gate.parsed && window.gates.every(g => g.done));
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     assert.equal(await page.evaluate(() => !!window.gate.aborted), aborted);
   }
@@ -210,13 +225,22 @@ async function exercise(browser, custom, keyboard) {
     assert.match(await list.innerText(), /plan.txt .*1차 .*전송 중/);
   }
   assert.equal((await stats()).receive - initial.receive, 2);
-  await activate(button("전송 취소"));
+  async function repeatAction(name) {
+    if (!keyboard) return button(name).dblclick({ delay: 60 });
+    await reach(button(name));
+    await page.keyboard.down("Enter");
+    if (name === "전송 취소") await delay(550);
+    await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
+  }
+  await repeatAction("전송 취소");
   await status("취소됨");
+  assert(await button("재시도").evaluate(node => node === document.activeElement));
   assert.equal((await stats()).receive - initial.receive, 2);
   const retry = page.waitForResponse(response => response.url().endsWith("/receive") &&
     response.request().headers()["x-attempt"] === "2");
-  await activate(button("재시도"));
-  await waitFor(s => s.active === 2 && s.connections === 2);
+  await repeatAction("재시도");
+  await waitFor(s => s.active === 2 && s.receivingSockets === 2);
   assert.deepEqual(await (await retry).json(), receipt);
   await status("수신 완료");
   await held();
@@ -241,12 +265,23 @@ async function exercise(browser, custom, keyboard) {
   await activate(button(/최종 확인/));
   await step("최종 확인");
   assert.equal(await page.locator("code").innerText(), receipt.sha256);
+  const confirm = role("checkbox", "신청 내용을 확인했습니다 (필수)");
+  async function approve() {
+    assert(!await confirm.isChecked());
+    if (keyboard) { await reach(confirm); await press("Space"); }
+    else await confirm.check();
+  }
+  await approve();
   await activate(button("이전"));
   await step("계획서");
   await status("수신 완료");
   await activate(next);
   await step("최종 확인");
   const submit = button("신청 제출");
+  await activate(submit);
+  await error();
+  assert.equal((await stats()).submit, initial.submit);
+  await approve();
   await hold("/submit");
   const sent = page.waitForResponse(origin + "/submit");
   await activate(submit);
@@ -258,6 +293,7 @@ async function exercise(browser, custom, keyboard) {
   assert.deepEqual(response.request().postDataJSON(), expected);
   assert.equal((await response.json()).sha256, hash(Buffer.from(JSON.stringify(expected))));
   await page.locator("h2:focus").filter({ hasText: "접수됐습니다" }).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.focused.slice(-2)), ["제출 중", "신청이 접수됐습니다"]);
   const final = await stats();
   assert.equal(final.submit - initial.submit, 1);
   assert.equal(final.peak, 2);
@@ -270,12 +306,14 @@ async function exercise(browser, custom, keyboard) {
   await combo.fill("정비");
   await held();
   async function leave() {
+    const route = await page.evaluate(() => window.gate.path.slice(1));
     const before = await stats();
     await button("신청 닫기").click();
-    await waitFor(s => s.closed > before.closed && !s.held && !s.active);
+    await waitFor(s => s.closed > before.closed && !s.held && !s.active &&
+      s.interrupted[route] === before.interrupted[route] + 1);
     await page.waitForFunction(() => window.gate.aborted && window.gate.done);
     assert.equal(await page.getByRole("alert").count(), 0);
-    assert.equal((await stats()).submit, final.submit);
+    assert.equal((await stats()).submit, before.submit);
   }
   await leave();
 
@@ -306,7 +344,7 @@ async function exercise(browser, custom, keyboard) {
     zone.dispatchEvent(new DragEvent("drop", { bubbles: true, dataTransfer }));
   });
   await status("수신 완료");
-  assert((await stats()).closed > before.closed);
+  await waitFor(s => s.interrupted.receive === before.interrupted.receive + 1);
   assert.match(await list.innerText(), /new.txt/);
   assert.equal(await list.locator("code").innerText(), hash("replaced"));
   // Two unsettled attempts occupy both slots, even after logical cancellation.
@@ -316,7 +354,7 @@ async function exercise(browser, custom, keyboard) {
   await button("전송 취소").click();
   await hold("/receive", true);
   await button("재시도").click();
-  await waitFor(s => s.held === 2 && s.connections === 2);
+  await waitFor(s => s.held === 2 && s.receivingSockets === 2);
   await button("전송 취소").click();
   const full = await stats();
   await button("재시도").click();
@@ -330,6 +368,20 @@ async function exercise(browser, custom, keyboard) {
   await picker.setInputFiles({ name: "leave.txt", mimeType: "text/plain", buffer: plan });
   await held();
   await leave();
+  await startWithoutEquipment();
+  await next.click();
+  await picker.setInputFiles({ name: "exit.txt", mimeType: "text/plain", buffer: plan });
+  await status("수신 완료");
+  await next.click();
+  await confirm.check();
+  await hold("/submit");
+  await submit.click();
+  await held();
+  await leave();
+  await button("새 신청").click();
+  await combo.waitFor();
+  assert.equal((await stats()).submit, final.submit + 1);
+  assert.equal(await page.getByText(/접수됐습니다|접수 여부|제출 중/).count(), 0);
   assert.deepEqual(errors, []);
   console.log(custom ? "custom" : "default", keyboard ? "keyboard" : "pointer",
     "checks", final.available - initial.available, "received 3, submitted once", receipt.sha256,
@@ -337,7 +389,56 @@ async function exercise(browser, custom, keyboard) {
   await page.close();
 }
 
+// No transport instrumentation. Repeat the physical click across the step change.
+async function doubleClickReview(browser, custom, width, equipment) {
+  const page = await browser.newPage({ viewport: { width, height: 880 }, timezoneId: "Asia/Seoul" });
+  page.setDefaultTimeout(5000);
+  const button = name => page.getByRole("button", { name, exact: typeof name === "string" });
+  const next = button("다음");
+  const before = await stats();
+  await page.goto(origin + (custom ? "/custom" : "/"));
+  await page.getByRole("combobox").fill("유리");
+  await page.getByRole("option", { name: "유리 공방" }).click();
+  await button(/사용 기간/).click();
+  for (const n of [2, 3]) await button(new RegExp("2030년 6월 " + n + "일")).click();
+  await button("적용").click();
+  if (equipment) await page.getByRole("checkbox").check();
+  await next.click();
+  if (equipment) {
+    await page.getByLabel("대여 장비 (필수)").fill("조명");
+    await next.click();
+  }
+  await page.getByLabel("계획서 선택").setInputFiles({
+    name: "plan.txt", mimeType: "text/plain", buffer: plan,
+  });
+  await page.getByText(/수신 완료/).first().waitFor();
+  await next.dblclick({ delay: 60 });
+  await page.locator("h2:focus").filter({ hasText: "최종 확인" }).waitFor();
+  const confirm = page.getByRole("checkbox", { name: /신청 내용을 확인/ });
+  assert(!await confirm.isChecked());
+  assert.equal((await stats()).submit, before.submit);
+  await confirm.check();
+  const sent = page.waitForResponse(origin + "/submit");
+  await button("신청 제출").dblclick({ delay: 60 });
+  const response = await sent;
+  assert.equal(response.status(), 200);
+  assert.deepEqual(response.request().postDataJSON(), {
+    ...expected, equipment, details: equipment ? "조명" : null, attachment: { ...receipt, attempt: 1 },
+  });
+  await page.getByText("신청이 접수됐습니다").waitFor();
+  assert.equal((await stats()).submit, before.submit + 1);
+  await page.close();
+  console.log("double click", { custom, width, equipment }, "before confirmation 0, after 1");
+}
+
 async function boundaries() {
+  const search = data => fetch(origin + "/rooms", {
+    method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify(data),
+  });
+  for (const data of [{}, null, { query: ["나무"] }, { query: 0 }, { query: null }]) {
+    assert.equal((await search(data)).status, 422);
+  }
+  assert.equal((await (await search({ query: "" })).json()).length, 3);
   const receive = (body, type = "text/plain", access = headers) => fetch(origin + "/receive", {
     method: "POST", headers: { ...access, "X-Attempt": "1", "Content-Type": type }, body,
   });
@@ -357,8 +458,12 @@ async function boundaries() {
 
 async function run() {
   for (const asset of ["index.html", "main.css", "main.js", "licenses.txt"]) {
-    const response = await fetch(origin + "/" + (asset === "index.html" ? "" : asset));
-    assert.equal(hash(Buffer.from(await response.arrayBuffer())), hash(readFileSync("dist/" + asset)));
+    const response = await fetch(origin + "/" + (asset === "index.html" ? "" : asset), { headers });
+    const body = Buffer.from(await response.arrayBuffer());
+    assert.equal(hash(body), hash(readFileSync("dist/" + asset)));
+    if (asset === "licenses.txt") {
+      assert.equal(hash(body.subarray(0, 31710)), "625ef08defef3bedc5987c4702f955bc0dd9d62659ea487b4416f0bcb221749a");
+    }
   }
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
   try {
@@ -366,9 +471,14 @@ async function run() {
     for (const custom of [false, true]) {
       for (const keyboard of [false, true]) await exercise(browser, custom, keyboard);
     }
+    for (const custom of [false, true]) {
+      for (const width of [360, 1024, 1140]) {
+        for (const equipment of [false, true]) await doubleClickReview(browser, custom, width, equipment);
+      }
+    }
     await boundaries();
     const result = await stats();
-    assert.equal(result.active + result.held + result.connections, 0);
+    assert.equal(result.active + result.held + result.receivingSockets, 0);
     assert.equal(result.peak, 2);
     console.log(result);
   } finally {
@@ -379,8 +489,5 @@ async function run() {
 try {
   await run();
 } finally {
-  if (server) {
-    server.close();
-    server.closeAllConnections();
-  }
+  if (server) await stop(server);
 }

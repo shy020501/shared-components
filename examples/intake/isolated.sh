@@ -21,6 +21,7 @@ if [[ $# == 0 ]]; then
       npm ci --offline --ignore-scripts --strict-peer-deps --no-audit --no-fund
       npm ls --all > /dev/null
       npm run build
+      node check_fixture.mjs
     '
   exec "${sandbox[@]}" --unshare-net "${runtime[@]}" node browser.mjs
 fi
@@ -57,3 +58,5 @@ echo "$address"
   test "$(ls -A dist | sort | xargs)" = "index.html licenses.txt main.css main.js"
 '
 "${sandbox[@]}" "${runtime[@]}" node browser.mjs "http://$address"
+"${compose[@]}" stop intake
+"${compose[@]}" logs --no-color intake | grep -F "Fixture stopped, TCP connections: 0"
