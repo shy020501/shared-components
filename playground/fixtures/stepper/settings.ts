@@ -11,6 +11,7 @@ function limit(value: number, min: number, max: number, fallback: number) {
 }
 
 export function settings(args: Args, view: Config['view']): Config {
+  const finish = typeof args.finish === 'string' ? args.finish.trim() : ''
   return {
     view,
     orientation: args.orientation === 'vertical' ? 'vertical' : 'horizontal',
@@ -18,7 +19,7 @@ export function settings(args: Args, view: Config['view']): Config {
     rehearsal: args.rehearsal === true,
     result: args.result === 'pass' || args.result === 'block' ? args.result : 'retry',
     delay: limit(args.delay, 250, 3000, defaults.delay),
-    finish: typeof args.finish === 'string' && args.finish.trim() ? args.finish.trim().slice(0, 24) : defaults.finish,
+    finish: Array.from(finish).slice(0, 24).join('') || defaults.finish,
     tone: args.tone === 'grape' ? 'grape' : 'pine',
     labels: args.labels !== false,
     gap: limit(args.gap, 8, 32, defaults.gap),

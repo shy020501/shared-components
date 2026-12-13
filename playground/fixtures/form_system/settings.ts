@@ -13,7 +13,7 @@ function limit(value: number, min: number, max: number, fallback: number) {
 export function settings(args: Args, custom: boolean): Settings {
   return {
     custom,
-    title: typeof args.title === 'string' ? args.title.slice(0, 40) : '',
+    title: typeof args.title === 'string' ? Array.from(args.title).slice(0, 40).join('') : '',
     stock: args.stock === true,
     columns: args.columns === true,
     minimum: limit(args.minimum, 1, 100, defaults.minimum),

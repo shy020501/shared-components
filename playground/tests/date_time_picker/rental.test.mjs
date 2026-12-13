@@ -225,4 +225,22 @@ export default async function rental({ page, baseURL, openStory, capture }) {
   await page.getByRole('button', { name: 'Reset controls' }).click()
   await open(root).filter({ hasText: '수정' }).waitFor()
   assert.equal(await output(root).innerText(), '2027-04-10 ~ 2027-04-11')
+
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(baseURL).origin })
+  const label = page.getByRole('row', { name: /^label/ }).getByRole('textbox')
+  const exact = '가'.repeat(29) + '😀'
+  const prefix = '나'.repeat(29) + '😀'
+  for (const [input, expected] of [[exact, exact], ['  ' + prefix + '초과', prefix], [null, '연속 대관']]) {
+    if (input === null) await buttonReset()
+    else await label.fill(input)
+    await open(root).filter({ hasText: expected + ' · ' }).waitFor()
+    assert.equal((await open(root).innerText()).split(' · ')[0], expected)
+    await page.getByRole('tab', { name: 'Code' }).click()
+    await page.getByRole('tabpanel').getByRole('button', { name: /^Cop(y|ied!)/ }).click()
+    const copied = await page.evaluate(() => navigator.clipboard.readText())
+    assert(copied.includes(`"label": "${expected}"`))
+    await controls.click()
+    assert.equal(await label.inputValue(), input ?? expected)
+  }
+  console.log('  Picker 대관 문구 30자 경계·초과·Reset → 버튼과 복사한 Code 일치')
 }

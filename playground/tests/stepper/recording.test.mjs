@@ -158,7 +158,8 @@ export default async function recording({ page, openStory, capture, baseURL }) {
       await select('세로')
       await root.locator('[data-orientation=vertical]').waitFor()
     }
-    await page.getByRole('row', { name: /^finish/ }).getByRole('textbox').fill('확정하기')
+    const finishControl = page.getByRole('row', { name: /^finish/ }).getByRole('textbox')
+    await finishControl.fill('확정하기')
     await page.getByRole('tab', { name: 'Code' }).click()
     const source = await page.getByRole('tabpanel').locator('pre').filter({ hasText: '확정하기' }).first().innerText()
     await renderConsumer(page, baseURL, source + mount, async consumer => {
@@ -195,8 +196,36 @@ export default async function recording({ page, openStory, capture, baseURL }) {
       await consumer.getByText('예약 완료 · 오전 10시').waitFor()
     })
     await page.getByRole('tab', { name: /Controls/ }).click()
+    const checkFinish = async (expected, input = expected) => {
+      await button(root, expected).waitFor()
+      await page.getByRole('tab', { name: 'Code' }).click()
+      await page.getByRole('tabpanel').getByRole('button', { name: /^Cop(y|ied!)/ }).click()
+      const copied = await page.evaluate(() => navigator.clipboard.readText())
+      assert(copied.includes(`"finish": "${expected}"`))
+      await page.getByRole('tab', { name: /Controls/ }).click()
+      assert.equal(await finishControl.inputValue(), input)
+    }
+    if (view === 'default') {
+      await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(baseURL).origin })
+      await jump(root)
+      await button(root, '확정하기').waitFor()
+      const exact = '가'.repeat(23) + '😀'
+      const prefix = '나'.repeat(23) + '😀'
+      const over = '  ' + prefix + '초과'
+      await finishControl.fill(exact)
+      await checkFinish(exact)
+      await finishControl.fill(over)
+      await checkFinish(prefix, over)
+    }
     await button(page, 'Reset controls').click()
     await status(root, view === 'default' ? '0/3단계' : '0/4단계')
+    if (view === 'default') {
+      await jump(root)
+      await root.getByRole('alert').filter({ hasText: '조회에 실패' }).waitFor()
+      await jump(root)
+      await checkFinish('완료')
+      console.log('  Stepper 완료 문구 24자 경계·초과·Reset → 버튼과 복사한 Code 일치')
+    }
     console.log('  Stepper', view, '5단계 재시도·완료, 3단계 차단, 2단계 전환·초기화·이탈 타이머 0, 복사본 완료')
   }
 }
