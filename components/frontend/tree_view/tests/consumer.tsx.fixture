@@ -1,0 +1,17 @@
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
+import { Explorer, verify as files } from "./examples/basic";
+import { Categories, verify as categories } from "./examples/categories";
+
+const category = location.search.includes("category");
+if (location.search.includes("verify")) {
+  (category ? categories() : files()).then(() => document.title = "Passed");
+} else {
+  const root = createRoot(document.getElementById("root")!);
+  const Screen = category ? Categories : Explorer;
+  function show(custom: boolean) {
+    flushSync(() => root.render(<Screen custom={custom} />));
+  }
+  Object.assign(window, { show, dispose: () => root.unmount() });
+  show(category);
+}

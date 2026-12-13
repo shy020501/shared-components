@@ -1,0 +1,45 @@
+.sc-tree-view {
+  min-inline-size: 0;
+  color: #1e293b;
+  background: white;
+  overflow-wrap: anywhere;
+}
+.sc-tree-view .sc-tree-row {
+  display: flex;
+  align-items: center;
+  min-block-size: 2.25rem;
+  border-inline-start: .25rem solid transparent;
+  cursor: pointer;
+}
+.sc-tree-view .sc-tree-marker {
+  flex: none;
+  text-align: center;
+  inline-size: 2rem;
+  line-height: 2.25rem;
+}
+.sc-tree-view .sc-tree-content {
+  min-inline-size: 0;
+  flex: 1;
+  padding: var(--sc-tree-padding, .375rem);
+}
+.sc-tree-view [aria-selected="true"] > .sc-tree-row {
+  background: var(--sc-tree-selected, #e0efff);
+  border-color: var(--sc-tree-accent, #18549b);
+  font-weight: bold;
+}
+.sc-tree-view [aria-disabled="true"] > .sc-tree-row {
+  color: #525e70;
+  cursor: not-allowed;
+  text-decoration: line-through;
+}
+.sc-tree-view .sc-tree-marker:not([data-toggle]):not(:empty) {
+  cursor: default;
+}
+.sc-tree-view [role="treeitem"]:focus {
+  outline: none;
+}
+.sc-tree-view:focus-visible,
+.sc-tree-view [role="treeitem"]:focus-visible > .sc-tree-row {
+  outline: 2px solid var(--sc-tree-accent, #18549b);
+  outline-offset: -2px;
+}
