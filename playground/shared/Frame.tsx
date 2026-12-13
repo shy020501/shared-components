@@ -29,6 +29,12 @@ export function Frame({ id, hint, theme, children }: {
   }, [theme])
 
   const url = `https://github.com/shy020501/shared-components/blob/main/components/frontend/${id}/README.md`
+  function documentUrl(href: string) {
+    const link = new URL(href, url)
+    if (/^(src|tests)\/?$/.test(href)) link.pathname = link.pathname.replace('/blob/', '/tree/')
+    return link.href
+  }
+
   function openGuide() {
     dialog.current?.showModal()
     const load = guides[`../../components/frontend/${id}/README.md`]
@@ -57,7 +63,7 @@ export function Frame({ id, hint, theme, children }: {
             disableParsingRawHTML: true,
             overrides: {
               a: ({ href, children }: { href: string, children: ReactNode }) => (
-                <a href={new URL(href, url).href} target="_blank" rel="noreferrer">{children}</a>
+                <a href={documentUrl(href)} target="_blank" rel="noreferrer">{children}</a>
               ),
               img: () => null,
             },

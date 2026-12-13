@@ -1,10 +1,9 @@
 import { addons } from 'storybook/manager-api'
 import { create } from 'storybook/theming/create'
+import { mark } from './mark'
 
 const logo = `<svg xmlns="http://www.w3.org/2000/svg" width="202" height="32" viewBox="0 0 202 32">
-  <rect width="30" height="30" y="1" rx="9" fill="#434bd2"/>
-  <path d="M7 8h7v7H7zm9 0h7v7h-7zM7 17h7v7H7z" fill="white"/>
-  <circle cx="19.5" cy="20.5" r="3.5" fill="#92e7e0"/>
+  ${mark}
   <text x="39" y="21" font-family="system-ui,sans-serif" font-weight="700" font-size="15" letter-spacing="-.45" fill="#1c253f">Shared Components</text>
 </svg>`
 

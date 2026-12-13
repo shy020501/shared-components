@@ -47,6 +47,18 @@
   word-break: keep-all;
 }
 
+.pg-guide {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  text-wrap: pretty;
+}
+
+.pg-guide button:focus-visible, .pg-doc :is(a, button):focus-visible {
+  outline: 2px solid var(--pg-accent);
+  outline-offset: 3px;
+  border-radius: 3px;
+}
+
 .pg-guide button, .pg-doc > div:first-child :is(a, button) {
   display: inline-flex;
   align-items: center;
@@ -57,6 +69,7 @@
   color: var(--pg-accent);
   font: inherit;
   font-weight: 650;
+  min-height: 2.75rem;
   cursor: pointer;
 }
 
