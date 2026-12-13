@@ -1,0 +1,42 @@
+[data-sc-upload] {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  accent-color: var(--sc-upload-accent, #2257a1);
+}
+[data-sc-upload] [data-upload-zone] {
+  display: grid;
+  gap: .75rem;
+  grid-template-columns: minmax(0, 1fr);
+  border: 2px dashed var(--sc-upload-accent, #2257a1);
+  border-radius: .6rem;
+  padding: 1rem;
+  cursor: default;
+}
+[data-sc-upload] :is(input, progress) { max-width: 100%; min-width: 0; }
+[data-sc-upload] button, [data-sc-upload] input::file-selector-button {
+  font: inherit;
+  min-height: 2.5rem;
+  padding: .35rem .75rem;
+  cursor: pointer;
+}
+[data-sc-upload] :is(input, button):focus-visible {
+  outline: 3px solid var(--sc-upload-accent, #2257a1);
+  outline-offset: 2px;
+}
+[data-sc-upload] > ul { margin: 0; padding: 0; }
+[data-sc-upload] > ul > li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .75rem;
+  align-items: center;
+  padding-block: .75rem;
+  border-bottom: 1px solid #8a959e;
+}
+[data-sc-upload] > ul > li > div { flex: 1 1 12rem; min-width: 0; }
+[data-sc-upload] [data-upload-hidden] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
