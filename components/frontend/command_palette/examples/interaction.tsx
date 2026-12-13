@@ -1,0 +1,43 @@
+import { Activity } from "react";
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
+import { CommandPalette, type Command, type CommandPaletteProps } from "@shared-components/command-palette";
+import { grouped } from "./extended";
+import { verify } from "./basic";
+
+const root = createRoot(document.getElementById("fixture")!);
+const jobs: { id: string; signal: AbortSignal; resolve: () => void; reject: () => void }[] = [];
+const run = (id: string) => (signal: AbortSignal) =>
+  new Promise<void>((resolve, reject) => jobs.push({ id, signal, resolve, reject: () => reject(Error("private")) }));
+
+function show(
+  custom: boolean, shortcut?: CommandPaletteProps["shortcut"], revision = 0,
+  change?: CommandPaletteProps["search"] | "remove" | "disable" | "hide" | "revision" | "replace",
+  hidden = false,
+) {
+  const props: Partial<CommandPaletteProps> = custom ? grouped : {};
+  const search = typeof change === "function" ? change : props.search;
+  const commands: Command[] = [
+    {
+      id: "start", label: "First", keywords: ["Alpha"], group: "Navigation", revision,
+      disabled: change === "disable", run: run(change === "replace" ? "new-first" : "first"),
+    },
+    { id: "blocked", label: "Locked", disabled: true, group: "Navigation", run: run("locked") },
+    { id: "end", label: "Last", group: "Tools", run: run("last") },
+  ];
+  if (change === "remove") commands.shift();
+  flushSync(() => root.render(
+    <>
+      <span hidden id="host-sibling">Host</span>
+      <Activity mode={hidden ? "hidden" : "visible"}>
+        <CommandPalette {...props} shortcut={shortcut} commands={commands}
+          search={change === "hide" ? () => false : search} />
+      </Activity>
+    </>,
+  ));
+}
+
+Object.assign(window, {
+  show, jobs, removePalette: () => flushSync(() => root.render(null)),
+  example: verify,
+});
