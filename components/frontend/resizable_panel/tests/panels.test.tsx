@@ -206,3 +206,47 @@ test("resizes an uncollapsible pair to its ordinary minimum without a toggle", a
   await user.keyboard("{Home}{Home}{Enter}");
   expect(change.mock.calls).toEqual([[{ a: 10, b: 90 }]]);
 });
+
+test.each([true, false])("hands off focus only from externally hidden content (toggle %s)", collapsible => {
+  const panels = [{ ...left, collapsible, content: <input aria-label="작업" /> }, right];
+  const view = (a: number) => <>
+    <button>외부</button>
+    <ResizablePanel panels={panels} sizes={{ a, b: 100 - a }} />
+  </>;
+  const ui = render(view(30));
+  const outside = screen.getByRole("button", { name: "외부" });
+  screen.getByRole("textbox").focus();
+  ui.rerender(view(0));
+  expect(document.activeElement).toBe(collapsible
+    ? screen.getByRole("button", { name: "목록 펼치기" }) : screen.getByRole("separator"));
+  ui.rerender(view(30));
+  outside.focus();
+  ui.rerender(view(0));
+  expect(document.activeElement).toBe(outside);
+});
+
+test("announces the engine's actual rounded thirds without replacing the original map", () => {
+  const handle = vi.fn(() => null);
+  const changed = vi.fn();
+  render(<ResizablePanel panels={[left, right, { ...right, id: "c" }]}
+    renderHandle={handle} onSizesChange={changed} />);
+  for (const separator of screen.getAllByRole("separator")) {
+    expect(separator.getAttribute("aria-valuetext")).toBe(separator.getAttribute("aria-valuenow") + "%");
+  }
+  expect(handle).toHaveBeenCalledWith(expect.objectContaining({
+    sizes: { a: 100 / 3, b: 100 / 3, c: 100 / 3 },
+  }));
+  expect(changed).not.toHaveBeenCalled();
+});
+
+test("prevents focus on content rounded to zero and reports impossible expansion", async () => {
+  const change = vi.fn();
+  render(<ResizablePanel panels={[{ ...left, min: 0.0004, max: 0.0004,
+    content: <input aria-label="작업" /> }, right]} sizes={{ a: 0.0004, b: 99.9996 }}
+    onSizesChange={change} />);
+  expect(screen.queryByRole("textbox")).toBeNull();
+  const button = screen.getByRole("button", { name: "목록 펼치기" });
+  await userEvent.setup().click(button);
+  expect(screen.getByRole("status").textContent).toContain("제한");
+  expect(change).not.toHaveBeenCalled();
+});

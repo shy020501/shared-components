@@ -19,6 +19,22 @@ const { outputFiles } = await build({
         const root = createRoot(document.querySelector("#root"));
         const log = next => window.events.push(next);
         window.events = [];
+        window.fixture = ({ a, vertical, triple, rtl, custom, fixed, limit }) => {
+          document.querySelector("#root").dir = rtl ? "rtl" : "ltr";
+          const panels = [
+            { id: "a", label: "A", collapsible: true, content: <input aria-label="A" />,
+              min: fixed ? a : 0, max: fixed ? a : 100 },
+            { id: "b", label: "B", max: limit, content: <div style={{ width: 900, height: 900 }}>B</div> },
+          ];
+          if (triple) panels.push({ id: "c", label: "C", content: "C" });
+          flushSync(() => root.render(<>
+            <button>outside</button>
+            <ResizablePanel panels={panels} orientation={vertical ? "vertical" : "horizontal"}
+              sizes={triple ? undefined : { a, b: 100 - a }} onSizesChange={log}
+              renderHandle={custom ? ({beforeId, afterId, sizes}) =>
+                beforeId + "/" + afterId + " " + sizes[beforeId] : undefined} />
+          </>));
+        };
         window.control = a => flushSync(() => root.render(
           <ResizablePanel sizes={{ a, b: 100 - a }} onSizesChange={log}
             panels={[{ id: "a", label: "A", content: <p style={{ width: 900 }}>A</p>, collapsible: true },
@@ -58,7 +74,7 @@ function observeResources() {
     for (const method of ["addEventListener", "removeEventListener"]) {
       const original = target[method];
       target[method] = function (type, fn, options) {
-        if (/^(pointer|lostpointer|contextmenu|dblclick|blur|pagehide|keydown)/.test(type)) {
+        if (/^(click|pointer|lostpointer|contextmenu|dblclick|blur|pagehide|keydown)/.test(type)) {
           const capture = !!(typeof options === "boolean" ? options : options?.capture);
           const index = listeners.findIndex(r => r.target === target && r.type === type &&
             r.fn === fn && r.capture === capture);
@@ -234,7 +250,19 @@ async function exercise(page, width, vertical) {
   });
   await check(final);
   await drag();
-  await show(0);
+  const immediately = await page.evaluate(() => {
+    const button = document.createElement("button");
+    document.body.append(button);
+    let clicks = 0;
+    button.onclick = () => clicks++;
+    window.show(0);
+    const snapshot = window.resources();
+    button.click();
+    button.remove();
+    return { snapshot, clicks };
+  });
+  assert.equal(immediately.clicks, 1);
+  assert.deepEqual(immediately.snapshot, { ...baseline, sheets: [0] });
   await settle();
   const cleared = { ...baseline, sheets: [0] };
   assert.deepEqual(await resources(), cleared);
@@ -242,9 +270,11 @@ async function exercise(page, width, vertical) {
   assert.equal((await events()).length, 10);
   for (let i = 0; i < 3; i++) {
     await show(2);
-    assert.deepEqual((await resources()).listeners, mounted.listeners);
+    const two = await resources();
+    assert.deepEqual(two.listeners, [...mounted.listeners, "pointerdown", "blur", "pagehide"].sort());
     await drag();
     await show(1);
+    assert.deepEqual((await resources()).listeners, mounted.listeners);
     await show(0);
     await page.mouse.up();
     await settle();
@@ -285,6 +315,185 @@ async function exercise(page, width, vertical) {
     observers: [mounted.observers, cleared.observers], sheets: cleared.sheets });
 }
 
+// Host-driven changes, layout boundaries and pointer sequences that cross renders.
+async function edges(page) {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.goto(url + "edges");
+  const cdp = await page.context().newCDPSession(page);
+  const handle = page.getByRole("separator").first();
+  const count = () => page.evaluate(() => window.events.length);
+  const settle = () => page.evaluate(() => new Promise(resolve =>
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))));
+  const render = async options => {
+    await page.evaluate(props => window.fixture(props), options);
+    await settle();
+  };
+  const touch = (type, ...touchPoints) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints });
+  const center = async locator => {
+    const rect = await locator.boundingBox();
+    return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+  };
+  const checkValue = async expected => {
+    assert.equal(Number(await handle.getAttribute("aria-valuenow")), expected);
+    assert.equal(await handle.getAttribute("aria-valuetext"), expected + "%");
+    const ax = (await cdp.send("Accessibility.getFullAXTree")).nodes.find(node =>
+      node.role.value === "separator" && node.name.value === "A 크기");
+    assert(Math.abs(ax.value.value - expected) < 0.00001);
+  };
+  for (const action of ["roundtrip", "Tab", "Shift", "touchCancel", "touchEnd"]) {
+    await render({ a: 30 });
+    const start = await center(handle);
+    const finger = action.startsWith("touch");
+    const end = { x: start.x + 35, y: start.y };
+    const before = await count();
+    if (finger) {
+      await touch("touchStart", start);
+      await touch("touchMove", end);
+    } else {
+      await page.mouse.move(start.x, start.y);
+      await page.mouse.down();
+      await page.mouse.move(end.x, end.y, { steps: 3 });
+    }
+    await settle();
+    assert.equal((await page.evaluate(() => window.resources())).captures, 1);
+    assert.equal(await handle.getAttribute("data-preview"), "");
+    await render({ a: 45 });
+    await checkValue(45);
+    assert.equal((await page.evaluate(() => window.resources())).captures, 0);
+    assert.equal(await handle.getAttribute("data-preview"), null);
+    if (finger || action === "roundtrip") await render({ a: 30 });
+    else await page.keyboard.press(action);
+    if (finger) await touch(action);
+    else await page.mouse.up();
+    await settle();
+    const confirmed = finger || action === "roundtrip" ? 30 : 45;
+    await checkValue(confirmed);
+    assert.equal(await count(), before);
+    const point = await center(handle);
+    await page.mouse.move(point.x, point.y);
+    await page.mouse.down();
+    await page.mouse.move(point.x + 28, point.y, { steps: 2 });
+    await page.mouse.up();
+    await settle();
+    assert.equal(await count(), before + 1);
+    assert.equal(await page.evaluate(() => window.events.at(-1).a), confirmed + 10);
+    await checkValue(confirmed);
+    await handle.focus();
+    await page.keyboard.press("ArrowRight");
+    assert.equal(await count(), before + 2);
+    assert.equal(await page.evaluate(() => window.events.at(-1).a), confirmed + 5);
+  }
+
+  for (const action of ["blur", "pagehide", "limits", "orientation"]) {
+    await render({ a: 30 });
+    const point = await center(handle);
+    const before = await count();
+    await page.mouse.move(point.x, point.y);
+    await page.mouse.down();
+    await page.mouse.move(point.x + 30, point.y);
+    assert.equal(await handle.getAttribute("data-preview"), "");
+    if (action === "limits") await render({ a: 30, limit: 80 });
+    else if (action === "orientation") await render({ a: 30, vertical: true });
+    else await page.evaluate(type => window.dispatchEvent(new Event(type)), action);
+    assert.equal((await page.evaluate(() => window.resources())).captures, 0);
+    assert.equal(await handle.getAttribute("data-preview"), null);
+    await page.mouse.up();
+    assert.equal(await count(), before);
+  }
+
+  for (const custom of [false, true]) {
+    await render({ triple: true, custom });
+    await checkValue(33.334);
+    await render({ a: 30, rtl: true, custom });
+    await checkValue(30);
+    assert(await handle.evaluate(el => {
+      const pane = document.getElementById(el.getAttribute("aria-controls"));
+      return pane.getAttribute("aria-label") === "A" &&
+        pane.getBoundingClientRect().x < el.getBoundingClientRect().x &&
+        getComputedStyle(pane.querySelector("input")).direction === "rtl";
+    }));
+    if (custom) assert.equal(await handle.textContent(), "a/b 30");
+    await handle.press("ArrowRight");
+    assert.deepEqual(await page.evaluate(() => window.events.at(-1)), { a: 35, b: 65 });
+    await handle.press("Enter");
+    assert.deepEqual(await page.evaluate(() => window.events.at(-1)), { a: 0, b: 100 });
+  }
+
+  for (const vertical of [false, true]) {
+    const input = page.getByRole("textbox", { name: "A" });
+    const outside = page.getByRole("button", { name: "outside" });
+    await render({ a: 30, vertical });
+    await input.focus();
+    await render({ a: 0, vertical });
+    assert(await page.getByRole("button", { name: "A 펼치기" }).evaluate(el => el === document.activeElement));
+    await render({ a: 30, vertical });
+    await outside.focus();
+    await render({ a: 0, vertical });
+    assert(await outside.evaluate(el => el === document.activeElement));
+    for (const fixed of [true, false]) {
+      await render({ a: 0.0004, fixed, vertical });
+      await checkValue(0);
+      assert.equal(await input.count(), 0);
+      const expand = page.getByRole("button", { name: "A 펼치기" });
+      await expand.focus();
+      await page.keyboard.press("Tab");
+      assert(await handle.evaluate(el => el === document.activeElement));
+    }
+    await render({ a: 0.001, vertical });
+    await checkValue(0.001);
+    assert.equal(await input.count(), 0);
+    await render({ a: 1, vertical });
+    assert(await input.isVisible());
+
+    await render({ a: 30, vertical });
+    const body = page.getByRole("region", { name: "B" });
+    const point = await center(body);
+    const scroll = () => body.evaluate((el, vertical) => {
+      const scroller = el.firstElementChild;
+      return vertical ? scroller.scrollTop : scroller.scrollLeft;
+    }, vertical);
+    const before = await count();
+    assert.equal(await scroll(), 0);
+    await touch("touchStart", point);
+    for (const distance of [15, 35, 50]) {
+      await touch("touchMove", { x: point.x - (vertical ? 0 : distance),
+        y: point.y - (vertical ? distance : 0) });
+    }
+    await touch("touchEnd");
+    await settle();
+    const offset = await scroll();
+    assert(offset > 0, "touch did not scroll the content");
+    assert.equal(await count(), before);
+    console.log("content scroll", vertical ? "vertical" : "horizontal", offset);
+  }
+
+  const setHeight = async value => {
+    await page.evaluate(height => {
+      document.querySelector(".sc-resizable").style.height = height + "px";
+    }, value);
+    await settle();
+  };
+  await render({ a: 30, vertical: true, limit: 80 });
+  await setHeight(72);
+  const length = () => handle.evaluate(el => el.parentElement.clientHeight);
+  const available = await length();
+  assert(available > 24);
+  await setHeight(50);
+  assert.equal(await handle.getAttribute("aria-disabled"), "true");
+  await setHeight(72);
+  assert.equal(await length(), available);
+  assert.equal(await handle.getAttribute("aria-disabled"), null);
+  await page.getByRole("button", { name: "A 접기" }).click();
+  await settle();
+  assert.match(await page.getByRole("status").textContent(), /제한/);
+  assert.equal(await length(), available);
+  const before = await count();
+  await handle.press("ArrowDown");
+  assert.equal(await count(), before + 1);
+  assert.deepEqual(await page.evaluate(() => window.events.at(-1)), { a: 35, b: 65 });
+  console.log("replacement, RTL, thirds, hidden focus, 72/50/72 passed");
+}
+
 let browser;
 try {
   browser = await chromium.launch({ executablePath: process.argv[2] });
@@ -294,13 +503,29 @@ try {
   page.on("console", msg => { if (msg.type() === "error") errors.push(msg.text()); });
   await page.addInitScript(observeResources);
   for (const mode of ["basic", "extended"]) {
-    await page.goto(url + mode);
-    await page.evaluate(() => window.result);
-    assert(await page.getByRole("separator").count());
+    let timer;
+    try {
+      await Promise.race([
+        (async () => {
+          await page.goto(url + mode);
+          await page.evaluate(async () => {
+            if (!window.result) throw Error("Missing verify()");
+            await window.result;
+          });
+          assert(await page.getByRole("separator").count());
+        })(),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(Error(mode + " verify() timed out (10s)")), 10000);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
   for (const width of [320, 1280]) {
     for (const vertical of [false, true]) await exercise(page, width, vertical);
   }
+  await edges(page);
   assert.deepEqual(errors, []);
   console.log("Chrome", browser.version(), "passed");
 } finally {

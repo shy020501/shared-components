@@ -46,15 +46,29 @@ JS
   fi
   (cd "$consumer" && npm install --package-lock-only --ignore-scripts --strict-peer-deps)
   echo "Chrome · $method"
-  bwrap --die-with-parent --unshare-net --unshare-pid --ro-bind / / --dev /dev --proc /proc \
-    --tmpfs "$repo" --tmpfs "$work/inputs" --bind "$consumer" "$consumer" --chdir "$consumer" \
-    --dir /dev/panels --setenv TMPDIR /dev/panels --setenv HOME "$consumer" \
+  # An archive may live alongside the original checkout. Start with an empty
+  # namespace and expose only system runtimes, the isolated tools and this host.
+  chrome=$(readlink -f "$chrome")
+  npm_root=$(dirname "$(dirname "$(readlink -f "$(command -v npm)")")")
+  bwrap --die-with-parent --unshare-net --unshare-pid --clearenv --dev /dev --proc /proc \
+    --ro-bind /usr /usr --ro-bind /bin /bin --ro-bind /lib /lib --ro-bind-try /lib64 /lib64 \
+    --ro-bind-try /etc/fonts /etc/fonts --ro-bind-try /etc/ld.so.cache /etc/ld.so.cache \
+    --ro-bind-try /var/cache/fontconfig /var/cache/fontconfig \
+    --ro-bind "$(dirname "$chrome")" "$(dirname "$chrome")" \
+    --ro-bind "$(readlink -f "$(command -v node)")" /runtime/node \
+    --ro-bind "$npm_root" /runtime/npm --ro-bind "$work/tools" /tools \
+    --bind "$consumer" /consumer --chdir /consumer --tmpfs /tmp \
+    --ro-bind "$work/cache" /cache --setenv npm_config_cache /cache \
+    --setenv TMPDIR /tmp --setenv HOME /consumer --setenv CI true \
+    --setenv PATH /runtime:/usr/bin:/bin --setenv LANG C.UTF-8 \
     bash -euc '
       test ! -e "$1/registry.yaml"
+      test ! -e "$1/components/frontend/resizable_panel/src/ResizablePanel.tsx"
+      test ! -e "$4" && test ! -e "$5"
       test "$(readlink /proc/self/ns/net)" != "$2"
-      npm ci --ignore-scripts --strict-peer-deps --offline
-      npm ls --all
-      node "$3/node_modules/typescript/bin/tsc"
-      node "$3/browser.mjs" "$4"
-    ' -- "$repo" "$(readlink /proc/self/ns/net)" "$work/tools" "$chrome"
+      node /runtime/npm/bin/npm-cli.js ci --ignore-scripts --strict-peer-deps --offline
+      node /runtime/npm/bin/npm-cli.js ls --all
+      node /tools/node_modules/typescript/bin/tsc
+      node /tools/browser.mjs "$3"
+    ' -- "$repo" "$(readlink /proc/self/ns/net)" "$chrome" "$work/inputs" "$HOME"
 done

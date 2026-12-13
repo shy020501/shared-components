@@ -1,7 +1,8 @@
 import { Fragment, useId, useLayoutEffect, useReducer, useRef, useState } from "react";
-import { Group, Panel, Separator, type GroupImperativeHandle } from "react-resizable-panels";
+import { Group, Panel, Separator, type GroupImperativeHandle, type PanelImperativeHandle } from "react-resizable-panels";
 import { collapse, equalSizes, fits, fromEngine, restore, same, validate,
   type ResizablePanelProps, type Sizes } from "./layout";
+import { usePointerResize } from "./usePointerResize";
 import "./panels.css";
 
 export function ResizablePanel(props: ResizablePanelProps) {
@@ -26,12 +27,34 @@ function Split({
     : fits(panels, local) ? local : equalSizes(panels);
   const layout = Object.fromEntries(panels.map(({ id }) => [domIds.get(id)!, current[id]]));
   const previous = useRef(current);
-  const gestureStart = useRef<Sizes | null>(null);
+  const engines = useRef(new Map<string, PanelImperativeHandle>());
+  const [display, setDisplay] = useState(layout);
+  const [zeroPixels, setZeroPixels] = useState<ReadonlySet<string>>(new Set());
   const history = useRef(new Map<string, Sizes>());
   const [blocked, setBlocked] = useState(false);
   const [notice, setNotice] = useState("");
   const [, reconcile] = useReducer(n => n + 1, 0);
   const horizontal = orientation === "horizontal";
+
+  const revision = JSON.stringify(panels.map(({ id, min, max, collapsible }) =>
+    [id, current[id], min, max, collapsible]));
+  const pointer = usePointerResize(element, revision, horizontal, blocked, (handle, size) => {
+    const engine = engines.current.get(handle.getAttribute("aria-controls")!);
+    if (!engine || !group.current) return;
+    const before = group.current.getLayout();
+    engine.resize(size + "%");
+    const result = group.current.getLayout();
+    if (!same(before, result)) acceptLayout(result);
+  });
+
+  function acceptLayout(result: Sizes) {
+    reconcile();
+    propose(fromEngine(panels, panels.map(({ id }) => result[domIds.get(id)!])));
+  }
+
+  function folded(id: string) {
+    return current[id] === 0 || display[domIds.get(id)!] === 0;
+  }
 
   useLayoutEffect(() => {
     const node = element.current!;
@@ -61,6 +84,18 @@ function Split({
     }
     if (!same(local, current)) setLocal(current);
     if (!blocked) group.current?.setLayout(layout);
+
+    const node = element.current!;
+    const focused = node.ownerDocument.activeElement;
+    if (!focused || !node.contains(focused)) return;
+    for (const panel of Array.from(node.children)) {
+      if (!panel.contains(focused) || !panel.querySelector(".sc-panel-content[hidden]")?.contains(focused)) continue;
+      const actions = node.previousElementSibling?.children;
+      const button = Array.from(actions ?? []).find(el => el.getAttribute("aria-controls") === panel.id);
+      const fallback = panel.nextElementSibling ?? panel.previousElementSibling;
+      ((button ?? fallback) as HTMLElement | null)?.focus();
+      break;
+    }
   });
 
   function propose(next: Sizes) {
@@ -76,10 +111,9 @@ function Split({
   }
 
   function toggle(id: string) {
-    const folded = current[id] === 0;
-    const next = folded ? history.current.get(id) ?? equalSizes(panels)
+    const next = folded(id) ? history.current.get(id) ?? equalSizes(panels)
       : collapse(panels, current, id);
-    if (folded && next[id] === 0) {
+    if (folded(id) && Number(next[id].toFixed(3)) === 0) {
       setNotice("현재 크기 제한으로 펼칠 수 없습니다.");
       return;
     }
@@ -91,40 +125,44 @@ function Split({
       <div className="sc-panel-actions">
         {panels.map(({ id, label, collapsible }) => collapsible && (
           <button key={id} type="button" aria-controls={domIds.get(id)}
-            aria-expanded={current[id] > 0} disabled={blocked} onClick={() => toggle(id)}>
-            {label} {current[id] === 0 ? "펼치기" : "접기"}
+            aria-expanded={!folded(id)} disabled={blocked} onClick={() => toggle(id)}>
+            {label} {folded(id) ? "펼치기" : "접기"}
           </button>
         ))}
       </div>
-      <Group groupRef={group} elementRef={element} orientation={orientation}
+      <Group className="sc-panel-group" groupRef={group} elementRef={element} orientation={orientation}
         defaultLayout={layout} disableCursor disabled={blocked}
-        resizePreviewMode="separator" resizeTargetMinimumSize={{ fine: 24, coarse: 24 }}
+        resizeTargetMinimumSize={{ fine: 0, coarse: 0 }}
         style={{ overflow: "visible", minHeight: 0, minWidth: 0 }}
+        onLayoutChange={setDisplay}
         onLayoutChanged={(result, meta) => {
-          if (!meta.isUserInteraction) return;
-          reconcile();
-          // A new controlled layout supersedes an unfinished pointer preview.
-          const start = gestureStart.current;
-          gestureStart.current = null;
-          if (start && !same(start, current)) return;
-          propose(fromEngine(panels, panels.map(({ id }) => result[domIds.get(id)!])));
+          if (meta.isUserInteraction) acceptLayout(result);
         }}>
         {panels.map(({ id, label, content, min = 0, max = 100, collapsible }, i) => (
           <Fragment key={id}>
             <Panel id={domIds.get(id)} role="region" aria-label={label}
               minSize={min + "%"} maxSize={max + "%"} collapsible={collapsible}
+              className="sc-panel-scroll"
+              panelRef={api => {
+                const key = domIds.get(id)!;
+                if (api) engines.current.set(key, api);
+                else engines.current.delete(key);
+              }}
+              onResize={({ inPixels }) => setZeroPixels(previous => {
+                if (previous.has(id) === (inPixels === 0)) return previous;
+                const next = new Set(previous);
+                if (inPixels === 0) next.add(id);
+                else next.delete(id);
+                return next;
+              })}
               style={{ minWidth: 0, minHeight: 0 }}>
-              <div hidden={current[id] === 0}>{content}</div>
+              <div className="sc-panel-content" hidden={folded(id) || zeroPixels.has(id)}>{content}</div>
             </Panel>
             {i < panels.length - 1 && (
               <Separator className="sc-panel-handle" disabled={blocked} disableDoubleClick
-                aria-label={label + " 크기"} aria-valuetext={Number(current[id].toFixed(3)) + "%"}
-                preview={<div className="sc-panel-preview" />}
-                onPointerDownCapture={event => {
-                  if (event.isPrimary) gestureStart.current = current;
-                }}
+                aria-label={label + " 크기"} aria-valuetext={display[domIds.get(id)!] + "%"}
+                {...pointer}
                 onKeyDownCapture={event => {
-                  gestureStart.current = null;
                   if (event.nativeEvent.isComposing || blocked) {
                     event.preventDefault();
                   } else if (event.key === "Enter" && collapsible) {
