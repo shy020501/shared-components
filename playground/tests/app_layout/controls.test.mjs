@@ -107,7 +107,8 @@ export default async function controls({ page, baseURL, capture }) {
   assert.equal(await marker.innerText(), '3')
   await side.check()
   await waitForWidth(256)
-  const count = await code('검토 대기 3', 'count-code')
+  const count = await code('panelPlacement="side"', 'count-code')
+  assert.match(count, /검토 대기 3/)
   await checkCopy(page, baseURL, count, {
     width: 256, gap: '16px', color: 'rgb(65, 72, 198)', background: 'rgb(237, 237, 255)', heading: '검토 대기 3',
   })

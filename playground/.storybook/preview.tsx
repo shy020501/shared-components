@@ -1,6 +1,17 @@
-import type { Preview } from '@storybook/react-vite'
-import { useChannel, useState } from 'storybook/preview-api'
+import { useLayoutEffect } from 'react'
+import type { Preview, StoryContext } from '@storybook/react-vite'
+import { emitTransformCode, useChannel, useState } from 'storybook/preview-api'
 import { Frame } from '../shared/Frame'
+
+// The default snippet waits for animations. Send the current example at the
+// same commit as its canvas, before the previous values can be copied.
+function CurrentCode({ context }: { context: StoryContext }) {
+  useLayoutEffect(() => {
+    const source = context.parameters.exampleSource
+    if (source) void emitTransformCode(source(context.args), context)
+  }, [context])
+  return null
+}
 
 export default {
   parameters: {
@@ -28,7 +39,8 @@ export default {
   },
   initialGlobals: { theme: 'light' },
   decorators: [
-    (Story, { id, parameters, globals }) => {
+    (Story, context) => {
+      const { id, parameters, globals } = context
       const [revision, setRevision] = useState(0)
       useChannel({
         resetStoryArgs: ({ storyId, argNames }) => {
@@ -38,6 +50,7 @@ export default {
       return (
         <Frame key={id} id={parameters.registryId} hint={parameters.hint}
                theme={globals.theme === 'dark' ? 'dark' : 'light'}>
+          <CurrentCode context={context} />
           <Story key={revision} />
         </Frame>
       )

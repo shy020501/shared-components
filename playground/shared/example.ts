@@ -6,13 +6,13 @@ export function example<Args>(
   return {
     registryId,
     hint,
+    exampleSource: source,
     docs: {
       codePanel: true,
       source: {
-        type: 'dynamic',
+        type: 'code',
         language: 'tsx',
         format: false,
-        transform: (_code: string, context: { args: Args }) => source(context.args),
       },
     },
   }

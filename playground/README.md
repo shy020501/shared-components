@@ -80,7 +80,7 @@ export const page = <AppLayout header={${JSON.stringify(header)}}>오늘의 원�
 
 - 기본은 원래 공개 API의 기본값과 디자인을 보존하고 소비자 슬롯을 채운다. 맞춤은 `Custom`에서 공개 변수·className·슬롯·렌더러로 구조를 바꾼다. 공개 Hook으로 별도 UI를 구성할 수 있을 때만 `Headless`를 추가한다. 나머지 시나리오는 고유한 영문 export 이름을 쓴다.
 - Controls의 `table.category`에서 공개 Props, 호스트 설정, 디자인, 시뮬레이션을 구분한다. 의미 없는 제어는 숨긴다. 함수·객체는 제한된 프리셋으로 선택하고 잘못된 URL args와 경계를 정규화한다. 렌더와 Code가 같은 정규화 결과를 쓰도록 한다. 사용자 문자열은 코드에 넣기 전에 JSON.stringify로 인용한다.
-- `example`의 첫 인자는 문서 폴더명, 둘째는 한 줄 안내, 셋째는 현재 args로 공개 import와 JSX 또는 Hook 코드를 만드는 함수다. Story 렌더 결과에 바뀐 args를 전달해야 Storybook이 코드를 갱신한다. 화면 조작을 Controls에 반영할 때는 `storybook/preview-api`의 useArgs를 쓴다.
+- `example`의 첫 인자는 문서 폴더명, 둘째는 한 줄 안내, 셋째는 현재 args로 공개 import와 JSX 또는 Hook 코드를 만드는 함수다. 공통 미리보기가 화면을 반영하는 시점에 같은 args로 기본 Code 패널을 갱신하므로 이 함수는 부수 효과 없이 문자열을 반환해야 한다. 화면 조작을 Controls에 반영할 때는 `storybook/preview-api`의 useArgs를 쓴다.
 - [공통 변수](shared/frame.css)의 `--pg-bg`, `--pg-surface`, `--pg-text`, `--pg-muted`, `--pg-line`, `--pg-accent`, `--pg-soft`, `--pg-radius`, `--pg-space`를 소비자 화면 안에서 사용한다. 예제 CSS는 도메인 고유 클래스 아래에 둔다. 공개 CSS 변수는 맞춤이나 명시적인 입력에만 적용하고 복사용 코드는 선택한 변수를 JSX에서 직접 적용하고 호스트 토큰의 대체값을 제공한다.
 - 네트워크, 원격 글꼴, 실데이터 없이 로컬에서 동작하게 한다. 로딩·실패를 모의할 때는 다시 시도와 취소 경로를 제공한다. 초기화와 이탈 시 effect 정리 함수에서 이벤트 구독·타이머·미디어·객체 URL을 해제하고 진행 중 작업을 취소한다. 전역 변경은 복원한다.
 
@@ -102,4 +102,4 @@ export default async function layout({ page, baseURL, openStory, capture }) {
 }
 ```
 
-`openStory(id, query?)`는 독립 iframe 문서를 연다. manager 검사는 `baseURL`에 상대 주소를 붙인다. [Controls 검사](tests/app_layout/controls.test.mjs)처럼 변경·초기화와 Code를 대조하고 [독립 화면 검사](tests/app_layout/layout.test.mjs)처럼 키보드, 좁은 화면과 잘못된 입력을 확인한다. 상태가 있는 예제는 이탈·재진입과 리소스 해제도 검사한다. [복사본 검사](tests/app_layout/copied.mjs)는 Code 패널의 TSX를 Vite로 메모리에서 번들하고 별도 Chromium 페이지에서 실제 폭·간격·활성색과 탐색 전후의 본문 제목을 확인한다.
+`openStory(id, query?)`는 독립 iframe 문서를 연다. manager 검사는 `baseURL`에 상대 주소를 붙인다. [Controls 검사](tests/app_layout/controls.test.mjs)처럼 변경·초기화와 Code를 대조하고 [독립 화면 검사](tests/app_layout/layout.test.mjs)처럼 키보드, 좁은 화면과 잘못된 입력을 확인한다. 상태가 있는 예제는 이탈·재진입과 리소스 해제도 검사한다. [즉시 복사 검사](tests/app_layout/clipboard.test.mjs)는 격리 Chromium에서 화면 변경 직후 Code → Copy를 누르고 클립보드의 설정값을 대조한다. [복사본 검사](tests/app_layout/copied.mjs)는 Code 패널의 TSX를 Vite로 메모리에서 번들하고 별도 Chromium 페이지에서 실제 폭·간격·활성색과 탐색 전후의 본문 제목을 확인한다.
