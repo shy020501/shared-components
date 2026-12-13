@@ -1,0 +1,38 @@
+# Resizable Panel 배포 이력
+
+## resizable_panel 0.1.0 · 2026-12-13
+
+- 원본은 Git 커밋 `9e78eeef38fda5d82633bfd7c5dd9558e14eedec`의 `components/frontend/resizable_panel`입니다. 기준본과 잠금은 Git에 보관합니다. 외부 Registry에 발행하지 않은 로컬 기준본입니다.
+- 기본 복사 대상은 `src/` 전체이며 Git tree ID는 `aff50c5409fd366526ff5d933becdbd6b5e1f538`입니다.
+- npm 패키지 `shared-components-resizable-panel-0.1.0.tgz`의 SHA-256은 `d32cb34f73a7b11f49394f4828f1d35914f82b1d9d498ea89729283d56cabf9e`입니다. README와 package.json 및 src 5파일만 담습니다.
+- [명세](component.yaml)와 [사용법](README.md)에 따라 React Web의 `ResizablePanel`, `ResizablePanelProps`, `Sizes`를 처음 제공합니다. 기본은 수평·균등 분할, 0~100%, 접기 비활성입니다. 제어값을 우선하고 접기 전 배치는 같은 마운트의 ID별로 보관합니다. 잘못된 구성은 TypeError 또는 RangeError이며 조작 불가 시 현재 배치를 유지합니다.
+- Node ≥24, npm 11과 React·React DOM 각각 `^19.0.0`, react-resizable-panels 4.27.3을 사용합니다. 다른 Shared Component에 의존하지 않습니다. 기존 구성요소의 공개 계약 변경이나 이전할 구버전은 없습니다.
+
+### 재현 조건
+
+Ubuntu 22.04.5 x86-64, CPython 3.13.18 관리 도구, Node.js 24.23.0, npm 11.21.3에서 같은 커밋의 두 사본으로 빌드했습니다. 검증에는 이 디렉터리의 package-lock.json v3와 저장소 루트의 package-lock.json 및 requirements-dev.txt를 사용했습니다. React·DOM 19.3.1, TypeScript 6.0.3 strict/noEmit, Vitest 5.1.2, esbuild 0.28.2, Playwright Core 1.66.0과 Chrome 158.0.8127.107에서 확인했습니다. 런타임은 호스트 잠금으로 고정하세요.
+
+저장소 루트에서 실행합니다. 전달용 tarball은 체크섬과 함께 따로 보관하세요.
+
+```sh
+(
+  set -eu
+  out=$(mktemp -d)
+  umask 022
+  commit=9e78eeef38fda5d82633bfd7c5dd9558e14eedec
+  path=components/frontend/resizable_panel
+  test "$(git rev-parse "$commit:$path/src")" = aff50c5409fd366526ff5d933becdbd6b5e1f538
+  git archive "$commit" "$path" | tar -xf - -C "$out"
+  cd "$out/$path"
+  npm pack --offline --ignore-scripts --pack-destination "$out"
+  cd "$out"
+  echo 'd32cb34f73a7b11f49394f4828f1d35914f82b1d9d498ea89729283d56cabf9e  shared-components-resizable-panel-0.1.0.tgz' | sha256sum -c -
+  printf '%s\n' "$out"
+)
+```
+
+복사 시 출력 디렉터리의 원본 경로 아래 src 전체를 사용합니다. 롤백 시 호스트의 도입 전 커밋과 잠금·설정·저장 맵을 함께 복원합니다. 이 버전을 다시 적용할 때는 해시 대조 후 호스트 패치를 적용하고 잠금 설치, 타입·번들·브라우저 검사를 반복합니다.
+
+### 확인 범위
+
+선택 ID 3개 명령으로 명세·Vitest 38건·기본 예제·두 반입을 확인했습니다. 별도 `bash tests/browser.sh`에서 원본과 외부망을 가린 패키지·복사 호스트의 기본/확장 예제, 320·1280px 포인터·터치 에뮬레이션·키보드·접근성 트리·해제를 확인했습니다. 엔진이 남기는 문서별 빈 스타일시트 한 개는 전역 규칙을 추가하지 않았습니다. 실제 모바일 기기·보조기기·다른 OS/브라우저·모든 허용 버전 및 등록 후 전체 통합은 이 검증 범위에 포함하지 않았습니다.
