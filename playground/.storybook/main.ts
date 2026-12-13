@@ -8,7 +8,12 @@ export default {
   stories: ['../stories/*/*.stories.tsx'],
   addons: ['@storybook/addon-docs'],
   core: { disableTelemetry: true, disableWhatsNewNotifications: true },
-  features: { sidebarOnboardingChecklist: false, menuOnboardingChecklist: false, docgenServer: false },
+  features: {
+    sidebarOnboardingChecklist: false,
+    menuOnboardingChecklist: false,
+    docgenServer: false,
+    componentsManifest: false,
+  },
   typescript: { reactDocgen: false },
   viteFinal(config, { configType }) {
     const vite = mergeConfig(config, {

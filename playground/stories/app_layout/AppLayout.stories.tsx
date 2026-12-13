@@ -21,7 +21,7 @@ const meta = {
     breakpointPx: {
       type: 'number', control: { type: 'number', min: 1, step: 1 },
       table: { ...props, defaultValue: { summary: '48rem' } },
-      description: '메뉴를 펼칠 최소 폭(px). 비우거나 유효하지 않으면 48rem입니다.',
+      description: '메뉴를 펼칠 최소 폭(px, 1 이상). 빈칸에는 이전 값이 유지될 수 있습니다. Reset controls로 48rem을 복원하세요.',
     },
     activeId: {
       control: { type: 'select', labels: Object.fromEntries(navigation.map(item => [item.id, item.label])) },

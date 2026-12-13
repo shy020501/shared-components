@@ -20,6 +20,9 @@ function browserPath() {
   return found
 }
 
+if (!process.env.PLAYGROUND_URL) {
+  assert(!existsSync('storybook-static/manifests/components.json'), '예제 전용 Component manifest가 생성되었습니다.')
+}
 const server = process.env.PLAYGROUND_URL ? null : await preview({
   configFile: false,
   base: '/shared-components/',

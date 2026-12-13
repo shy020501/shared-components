@@ -15,9 +15,17 @@ export function Frame({ id, hint, theme, children }: {
   const dialog = useRef<HTMLDialogElement>(null)
   const [guide, setGuide] = useState('')
   useLayoutEffect(() => {
-    document.documentElement.lang = 'ko'
-    document.documentElement.dataset.pgTheme = theme
-    return () => { delete document.documentElement.dataset.pgTheme }
+    const root = document.documentElement
+    const lang = root.getAttribute('lang')
+    const previousTheme = root.getAttribute('data-pg-theme')
+    root.lang = 'ko'
+    root.dataset.pgTheme = theme
+    return () => {
+      if (lang === null) root.removeAttribute('lang')
+      else root.lang = lang
+      if (previousTheme === null) delete root.dataset.pgTheme
+      else root.dataset.pgTheme = previousTheme
+    }
   }, [theme])
 
   const url = `https://github.com/shy020501/shared-components/blob/main/components/frontend/${id}/README.md`

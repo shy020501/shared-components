@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import ts from 'typescript'
+import { checkCopy } from './copied.mjs'
 
 export default async function controls({ page, baseURL, capture }) {
   // Count only the Layout queries exercised here, inside each isolated document.
@@ -65,8 +66,9 @@ export default async function controls({ page, baseURL, capture }) {
   await capture('side')
   const changed = await code('useState("scheduled")', 'code')
   assert(changed.indexOf('#published') < changed.indexOf('#review'))
-  assert.match(changed, /--sc-app-layout-sidebar-width: 10rem/)
-  assert.match(changed, /--sc-app-layout-gap: 3rem/)
+  await checkCopy(page, baseURL, changed, {
+    width: 160, gap: '48px', color: 'rgb(22, 69, 154)', background: 'rgb(237, 244, 255)', heading: '발행 예약 2',
+  })
   await page.getByRole('combobox', { name: 'activeId' }).selectOption({ label: '발행 완료' })
   await frame.getByText('과수원의 아침').waitFor()
   await page.getByRole('row', { name: /^publication/ }).getByRole('textbox').fill('서가')
@@ -76,9 +78,16 @@ export default async function controls({ page, baseURL, capture }) {
   assert.equal(await layout.locator('header').count(), 0)
   await page.getByRole('button', { name: 'Set number' }).click()
   const field = page.getByRole('spinbutton')
+  assert.equal(await field.getAttribute('min'), '1')
   await field.fill('1500')
   await field.press('Tab')
-  await frame.getByRole('button', { name: '메뉴 열기' }).click()
+  const toggle = frame.getByRole('button', { name: '메뉴 열기' })
+  await toggle.waitFor()
+  await field.press('ControlOrMeta+a')
+  await page.keyboard.press('Backspace')
+  await page.keyboard.press('Tab')
+  await toggle.click()
+  await code('breakpointPx={1500}', 'empty-breakpoint')
   assert.equal(await listeners(), 1)
   await capture('breakpoint')
   await reset.click()
@@ -96,13 +105,29 @@ export default async function controls({ page, baseURL, capture }) {
   await frame.locator('.desk-edition').waitFor()
   const marker = nav.locator('[aria-current] .desk-link span')
   assert.equal(await marker.innerText(), '3')
+  await side.check()
+  await waitForWidth(256)
+  const count = await code('검토 대기 3', 'count-code')
+  await checkCopy(page, baseURL, count, {
+    width: 256, gap: '16px', color: 'rgb(65, 72, 198)', background: 'rgb(237, 237, 255)', heading: '검토 대기 3',
+  })
   await page.getByRole('radio', { name: '순번' }).check()
   await marker.filter({ hasText: '01' }).waitFor()
-  const custom = await code('renderNavigationItem', 'custom-code')
-  assert.match(custom, /검토 대기 01/)
+  const custom = await code('검토 대기 01', 'custom-code')
+  assert.match(custom, /renderNavigationItem/)
   assert.match(custom, /var\(--pg-accent, #4148c6\)/)
   await page.getByRole('radio', { name: '포레스트' }).check()
   await frame.locator('.desk[style*="#115746"]').waitFor()
+  await slider('sidebarWidth').press('End')
+  await waitForWidth(384)
+  await slider('gap').press('End')
+  await frame.locator('.desk[style*="3rem"]').waitFor()
+  await page.getByRole('radio', { name: '완료부터' }).check()
+  await marker.filter({ hasText: '03' }).waitFor()
+  const numbered = await code('검토 대기 03', 'forest-code')
+  await checkCopy(page, baseURL, numbered, {
+    width: 384, gap: '48px', color: 'rgb(17, 87, 70)', background: 'rgb(220, 245, 232)', heading: '검토 대기 3',
+  })
   await page.getByRole('radio', { name: '이름' }).check()
   await marker.waitFor({ state: 'detached' })
   await reset.click()

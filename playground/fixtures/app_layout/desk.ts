@@ -69,7 +69,7 @@ export function menu({ renderer, order }: Settings) {
     const marker = renderer === 'number'
       ? String(index + 1).padStart(2, '0')
       : articles.filter(article => article.id === id).length
-    return { id, href, label: renderer === 'label' ? label : `${label} ${marker}` }
+    return { id, href, title: label, label: renderer === 'label' ? label : `${label} ${marker}` }
   })
 }
 

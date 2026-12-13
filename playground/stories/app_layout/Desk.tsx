@@ -1,6 +1,6 @@
 import { AppLayout } from '@shared-components/app-layout'
 import type { CSSProperties } from 'react'
-import { articles, menu, navigation, settings, variables, type Settings } from '../../fixtures/app_layout/desk'
+import { articles, menu, settings, variables, type Settings } from '../../fixtures/app_layout/desk'
 import './desk.css'
 
 function Cover({ art }: { art: string }) {
@@ -37,7 +37,8 @@ export function Desk({ args, custom, navigate }: {
   const options = settings(args, custom)
   const { publication, activeId, panelPlacement, breakpointPx, renderer } = options
   const items = articles.filter(article => article.id === activeId)
-  const title = navigation.find(item => item.id === activeId)!.label
+  const navigation = menu(options)
+  const title = navigation.find(item => item.id === activeId)!.title
   const header = custom
     ? <div className="desk-mast"><strong>{publication}</strong><span>제12호 · 여름</span></div>
     : <div className="desk-bar"><strong>{publication}</strong><span>6월 18일 목요일</span></div>
@@ -51,7 +52,7 @@ export function Desk({ args, custom, navigate }: {
         className={custom ? 'desk-edition' : undefined}
         header={options.header && header}
         sidebar={options.sidebar && sidebar}
-        navigation={menu(options)}
+        navigation={navigation}
         activeId={activeId}
         onNavigate={navigate}
         panelPlacement={panelPlacement}
