@@ -82,27 +82,30 @@
 
 ### 검증
 
-전체 검증은 Linux에서 CPython 3.13과 venv, bubblewrap, OpenSSL CLI, Node.js 24, npm 11, Chromium 또는 Google Chrome으로 실행한다. [Python 버전별 검증](docs/development/VALIDATION.md#python-버전별-검증)에서는 관리 도구와 Python 항목 9종을 3.10에서, Authentication을 3.11에서 확인한다. 준비 단계에서 PyPI 또는 로컬 wheel 공급원과 npm 공개 Registry가 필요하다. 저장소 루트에서 실행한다.
+전체 검증은 Linux에서 CPython 3.13과 venv, bubblewrap, OpenSSL CLI, Node.js 24, npm 11, Chromium 또는 Google Chrome으로 실행한다. [Python 버전별 검증](docs/development/VALIDATION.md#python-버전별-검증)에서는 관리 도구와 Python 항목 9종을 3.10에서, Authentication을 3.11에서 확인한다. 준비 단계에서 PyPI 또는 로컬 wheel 공급원과 npm 공개 Registry가 필요하다.
 
-```sh
-tools=$(mktemp -d)
-python3.13 -m venv "$tools/venv"
-. "$tools/venv/bin/activate"
-python -m pip install -r requirements-dev.txt
-python -m pip check
+저장소 루트의 Bash에서 [SMTP 시험 준비](docs/development/VALIDATION.md#smtp-시험-준비)의 `verify_components_offline` 함수를 먼저 정의한다. 아래 블록은 독립 환경을 만들고 첫 오류에서 중단한다. 메일 시험을 포함하는 저장소 전체 검사는 외부망을 차단한다.
+
+```bash
+(
+  set -eu
+  tools=$(mktemp -d) || exit 1
+  trap 'rm -r -- "$tools"' EXIT
+  trap 'exit 1' HUP INT TERM
+  export TMPDIR="$tools" SC_NPM_CACHE="$tools/npm"
+  "$(readlink -f "$(command -v python3.13)")" -m venv "$tools/venv"
+  . "$tools/venv/bin/activate"
+  python -m pip install -r requirements-dev.txt
+  python -m pip check
+  python scripts/validate_registry.py
+  verify_components_offline --repository
+  python scripts/verify_portability.py
+  python scripts/verify_portability.py --compatibility
+  python -m ruff check .
+  python -m ruff format --check .
+)
 ```
 
-[SMTP 시험 준비](docs/development/VALIDATION.md#smtp-시험-준비)를 마친 같은 셸에서 계속한다.
-
-```sh
-python scripts/validate_registry.py
-bwrap --unshare-net --bind / / --dev /dev --proc /proc env PIP_INDEX_URL="$index" python scripts/verify_components.py --repository
-python scripts/verify_portability.py
-python scripts/verify_portability.py --compatibility
-python -m ruff check .
-python -m ruff format --check .
-```
-
-Docker Engine을 사용할 수 있으면 같은 환경에서 `python examples/configuration_consumer/verify_docker.py`로 [소비자 이미지](examples/configuration_consumer/Dockerfile)까지 검증한다. 이 검사는 위 명령과 별도로 실행한다.
+Docker Engine을 사용할 수 있으면 위 블록의 닫는 괄호 앞에 `python examples/configuration_consumer/verify_docker.py`를 추가해 [소비자 이미지](examples/configuration_consumer/Dockerfile)도 별도로 확인한다. [독립 Web 복원](docs/development/VALIDATION.md#원본-차단과-조합)에서도 Python 실행 파일의 실경로를 사용한다.
 
 [검증 절차](docs/development/VALIDATION.md)는 Python과 [React Web](docs/development/VALIDATION.md#react-web-규약)의 개별·혼합 실행을 설명한다. 저장소 테스트에는 [실행 가능한 React 템플릿](templates/component/react/)의 격리 검증이 포함된다. Python 항목만 개별 검사할 때는 Node와 브라우저가 필요 없다.
