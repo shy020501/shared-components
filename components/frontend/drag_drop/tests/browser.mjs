@@ -15,7 +15,7 @@ try {
   build = await context({ stdin: { contents: `
     import { verify as list } from "./examples/basic";
     import { verify as board } from "./examples/board";
-    if (location.search) {
+    if (location.search === "?list" || location.search === "?board") {
       (location.search === "?list" ? list() : board()).then(() => {
         document.getElementById("root").dataset.ready = "true";
       });
@@ -236,6 +236,139 @@ try {
     assert.deepEqual(await listeners(), baseline.filter(e => !e.startsWith("window:touchmove:")));
     console.log(input, "policy, unchanged, cross, replacement, unmount and listener checks passed");
   }
+
+  // Ending a gesture requires the matching input from its own handle.
+  await page.setViewportSize({ width: 1280, height: 1100 });
+  const terminal = async () => (await events()).filter(([name]) => ["drop", "cancel"].includes(name));
+  const cancelled = [["cancel", { ...origin, reason: "cancelled" }]];
+  for (const input of ["keyboard", "mouse", "touch"]) {
+    await page.goto(url);
+    await handle("b").evaluate(el => el.focus());
+    const baseline = await listeners();
+    await start(input, "b");
+    await move(input, empty, "ArrowRight");
+    await waitStatus("empty 1번째");
+    const ignored = await handle("b").evaluate(el => {
+      return [{ isComposing: true }, { keyCode: 229 }, {}].map((init, index) => {
+        const event = new KeyboardEvent("keydown", {
+          key: "Escape", bubbles: true, cancelable: true, ...init,
+        });
+        if (index === 2) event.preventDefault();
+        return el.dispatchEvent(event);
+      });
+    });
+    assert.deepEqual(ignored, [true, true, false]);
+    assert.deepEqual(await terminal(), []);
+    assert.equal(await preview.count(), 1);
+    await page.setViewportSize({ width: 1280 - ["keyboard", "mouse", "touch"].indexOf(input) * 20, height: 1000 });
+    await preview.waitFor({ state: "detached" });
+    if (input !== "keyboard") await end(input);
+    assert.deepEqual(await terminal(), cancelled);
+    assert.deepEqual(await state(), ["a 이동", "b 이동", "z 이동"]);
+    await focused("b");
+    assert.deepEqual(await listeners(), baseline);
+  }
+
+  await page.goto(url + "?peers");
+  const search = page.getByRole("textbox");
+  await search.waitFor();
+  assert.deepEqual(await page.locator("#nested").evaluate(el =>
+    [getComputedStyle(el).listStyleType, getComputedStyle(el.querySelector("span")).minHeight]),
+    ["decimal", "0px"]);
+  await start("keyboard", "b");
+  await press("ArrowRight");
+  await waitStatus("empty 1번째");
+  await search.click();
+  await press("Space");
+  assert.equal(await search.inputValue(), " ");
+  await page.keyboard.type("a b");
+  await press("ArrowLeft");
+  await press("Space");
+  assert.equal(await search.inputValue(), " a  b");
+  assert(await search.evaluate(el => el.matches(":focus")));
+  await preview.waitFor({ state: "detached" });
+  assert.deepEqual(await terminal(), cancelled);
+  for (const input of ["mouse", "keyboard"]) {
+    await page.evaluate(() => window.events.length = 0);
+    await start(input, "b");
+    await handle("other").focus();
+    await press("Space");
+    await waitStatus("other 이동 시작");
+    assert.equal(await preview.count(), 1);
+    await press("Escape");
+    if (input === "mouse") await page.mouse.up();
+    await preview.waitFor({ state: "detached" });
+    assert.deepEqual(await terminal(), cancelled);
+    assert.deepEqual((await events()).filter(([name]) => name.startsWith("peer")),
+      [["peer-start"], ["peer-cancel"]]);
+    await focused("other");
+  }
+
+  for (const reaction of ["deny", "state", "replace", "unmount"]) {
+    await page.goto(url);
+    await start("mouse", "b");
+    await page.evaluate(reaction => {
+      window.config.reaction = reaction;
+      if (reaction === "unmount") window.config.policy = "deny";
+    }, reaction);
+    await cdp.send("Input.dispatchMouseEvent", {
+      type: "mouseReleased", button: "left", ...await point(empty),
+    });
+    await preview.waitFor({ state: "detached" });
+    const reason = reaction === "replace" ? "changed" : "denied";
+    assert.deepEqual(await terminal(), reaction === "unmount" ? [] : [["cancel", { ...origin, reason }]]);
+    if (reaction === "deny" || reaction === "state") {
+      const visits = (await events()).filter(([name, value]) =>
+        name === "move" && value.move.to.groupId === "empty");
+      assert.deepEqual(visits.map(([, value]) => value.allowed), [true, false]);
+    }
+    assert.deepEqual(await page.evaluate(() => window.original), original);
+  }
+
+  await page.goto(url);
+  await start("mouse", "a");
+  await move("mouse", handle("b"));
+  await waitStatus("a 2번째");
+  const endSlot = page.getByRole("region", { name: "a", exact: true }).getByText("맨 끝");
+  await move("mouse", endSlot);
+  await page.locator('.sc-dd-end[data-sc-target="true"]').waitFor();
+  assert.equal(await page.locator('[data-sc-target="true"]').count(), 1);
+  await end("mouse");
+  const last = (await events()).filter(([name, value]) =>
+    name === "move" && value.move.to.groupId === "a" && value.move.to.index === 1);
+  assert.equal(last.length, 1);
+
+  await page.goto(url + "?shadow");
+  await start("mouse", "b");
+  await move("mouse", empty);
+  await waitStatus("empty 1번째");
+  await end("mouse");
+  assert.deepEqual(await terminal(), [["drop", proposal]]);
+
+  await page.goto(url);
+  await start("keyboard", "b");
+  await press("ArrowRight");
+  await waitStatus("empty 1번째");
+  const beforeTranslation = await events();
+  await page.evaluate(() => window.setEnglish(true));
+  await waitStatus("Allowed empty");
+  assert.deepEqual(await events(), beforeTranslation);
+  const english = page.getByRole("button", { name: "Move b" });
+  assert.equal(await english.textContent(), "Move b");
+  assert.match(await page.locator("body").ariaSnapshot(), /button "Move b"/);
+  await page.getByText("Press Space to move").waitFor();
+  await page.getByText("Empty", { exact: true }).last().waitFor();
+  await press("Space");
+  await waitStatus("Requested b");
+  await english.focus();
+  await press("Space");
+  await waitStatus("Started b");
+  await policy("deny");
+  await press("ArrowRight");
+  await waitStatus("Blocked empty");
+  await press("Space");
+  await waitStatus("b denied");
+  console.log("resize, input ownership, IME, policy recheck, highlighting, shadow root and translation passed");
   assert.deepEqual(errors, []);
   console.log("Chrome", browser.version());
 } finally {

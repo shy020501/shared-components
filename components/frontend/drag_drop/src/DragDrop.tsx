@@ -1,9 +1,11 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { describe, korean, label, type Notice } from "./messages";
 import { DragDropProvider, DragOverlay, useDroppable, type DragDropManager } from "@dnd-kit/react";
 import { useSortable } from "@dnd-kit/react/sortable";
 import { adjacent, destination, groupKey, itemKey, permits, same, validate,
   type DragDropProps, type Move, type Position, type Reason, type Start } from "./model";
-import { bindLifetime, sensors } from "./sensors";
+import { bindLifetime, confirmed, sensors } from "./sensors";
 import "./drag.css";
 
 type Session = {
@@ -12,12 +14,6 @@ type Session = {
   order: string;
   candidate?: { move: Move; allowed: boolean };
 };
-
-const reasons: Record<Reason, string> = {
-  denied: "이동 금지", outside: "영역 밖", unchanged: "제자리",
-  changed: "목록 변경", cancelled: "사용자 취소",
-};
-const location = (p: Position) => p.groupId + " " + (p.index + 1) + "번째";
 
 function Row({ props, itemId, position, help, isDragging, targeted }: {
   props: DragDropProps; itemId: string; position: Position; help: string; isDragging: boolean; targeted: boolean;
@@ -28,37 +24,45 @@ function Row({ props, itemId, position, help, isDragging, targeted }: {
     plugins: [], transition: null,
   });
   const item = { itemId, position };
+  const button = props.messages?.button ?? korean.button;
   return <li ref={ref} className="sc-dd-row" data-sc-target={targeted}>
     <button type="button" ref={handleRef} data-sc-handle={itemId}
-      aria-label={itemId + " 이동"} aria-describedby={help} aria-pressed={isDragging}>
-      {props.renderHandle ? props.renderHandle(item) : "이동"}
+      aria-label={label(props.messages?.handle?.(itemId), itemId + " " + button)}
+      aria-describedby={help} aria-pressed={isDragging}>
+      {props.renderHandle ? props.renderHandle(item) : button}
     </button>
     <div>{props.renderItem ? props.renderItem({ ...item, dragging: isDragging }) : itemId}</div>
   </li>;
 }
 
 function Column({ props, group, help, active, target }: {
-  props: DragDropProps; group: DragDropProps["groups"][number]; help: string; active?: string; target?: Position;
+  props: DragDropProps; group: DragDropProps["groups"][number]; help: string; active?: string; target?: string;
 }) {
   const { ref } = useDroppable({ id: groupKey(group.id) });
   return <section aria-label={group.id} className="sc-dd-column">
     <strong>{group.id}</strong>
-    <ol aria-label={group.id}>
+    <ol className="sc-dd-list" aria-label={group.id}>
       {group.items.map((itemId, index) => <Row key={itemId} props={props} itemId={itemId}
-        isDragging={active === itemId} targeted={target?.index === index} position={{ groupId: group.id, index }} help={help} />)}
+        isDragging={active === itemId} targeted={target === itemKey(itemId)}
+        position={{ groupId: group.id, index }} help={help} />)}
     </ol>
-    <div className="sc-dd-end" ref={ref} data-sc-target={target?.index === group.items.length}>{group.items.length ? "맨 끝" : "빈 그룹"}</div>
+    <div className="sc-dd-end" ref={ref} data-sc-target={target === groupKey(group.id)}>
+      {group.items.length ? props.messages?.end ?? korean.end : props.messages?.empty ?? korean.empty}
+    </div>
   </section>;
 }
 
 // An overlapping overlay is not a pointer hit. Check the actual release point
 // too, since pointerup can beat the engine's next animation frame.
 function hit(manager: DragDropManager, x: number, y: number) {
-  const element = document.elementFromPoint(x, y);
-  if (!element) return;
-  for (const target of manager.registry.droppables) {
-    if (target.element?.contains(element)) return target.id;
+  const root = manager.dragOperation.source?.element?.getRootNode();
+  const element = (root instanceof ShadowRoot ? root : document).elementFromPoint(x, y);
+  if (element) {
+    for (const target of manager.registry.droppables) {
+      if (target.element?.contains(element)) return { element, key: target.id };
+    }
   }
+  return { element, key: undefined };
 }
 
 export function DragDrop(props: DragDropProps) {
@@ -67,8 +71,9 @@ export function DragDrop(props: DragDropProps) {
   const root = useRef<HTMLDivElement>(null);
   const active = useRef<Session | null>(null);
   const restore = useRef<string | null>(null);
-  const [target, setTarget] = useState<Position>();
-  const [message, setMessage] = useState("");
+  const latest = useRef(props);
+  const [target, setTarget] = useState<string>();
+  const [notice, setNotice] = useState<Notice>();
   const [overlay, setOverlay] = useState<Start | null>(null);
 
   useLayoutEffect(() => () => {
@@ -78,51 +83,68 @@ export function DragDrop(props: DragDropProps) {
     session?.manager.actions.stop({ canceled: true });
   }, []);
 
-  function candidate(session: Session, to: Position) {
-    const move = Object.freeze({ ...session.start, to: Object.freeze(to) });
-    const allowed = permits(props, move);
+  function report(session: Session, move: Move, allowed: boolean, final: boolean) {
+    setNotice({ kind: "move", move, allowed });
     const last = session.candidate;
-    if (!last || !same(last.move.to, to) || last.allowed !== allowed) {
+    if (!last || !same(last.move.to, move.to) || last.allowed !== allowed) {
       session.candidate = { move, allowed };
-      setTarget(to);
-      setMessage(move.itemId + " → " + location(to) + (allowed ? " 이동 가능" : " 이동 금지"));
       try {
-        props.onMove?.({ move, allowed });
+        const notify = latest.current.onMove;
+        if (notify) {
+          // A release may be the first observation of a candidate. Commit
+          // synchronous host changes before the final policy check.
+          if (final) flushSync(() => notify({ move, allowed }));
+          else notify({ move, allowed });
+        }
       } catch (error) {
         // A final pointer hit can arrive after the engine has already stopped.
         abandon(session, "cancelled");
         throw error;
       }
     }
-    return allowed;
   }
 
-  function finish(session: Session, reason?: Reason) {
+  function candidate(session: Session, to: Position, final = false) {
+    const move = Object.freeze({ ...session.start, to: Object.freeze(to) });
+    const allowed = permits(latest.current, move);
+    report(session, move, allowed, final);
+    if (!final || active.current !== session) return;
+    if (session.order !== validate(latest.current)) return finish(session, "changed");
+    if (same(session.start.from, to)) return finish(session, "unchanged");
+    if (!allowed || !permits(latest.current, move)) {
+      report(session, move, false, true);
+      return finish(session, "denied");
+    }
+    finish(session);
+  }
+
+  function finish(session: Session, reason?: Reason, restoreFocus = true) {
     if (active.current !== session) return;
     active.current = null;
     const { itemId } = session.start;
-    restore.current = itemId;
+    restore.current = restoreFocus ? itemId : null;
     setOverlay(null);
     setTarget(undefined);
     if (reason) {
-      setMessage(itemId + " 이동 취소 · " + reasons[reason]);
-      props.onCancel?.({ ...session.start, reason });
+      setNotice({ kind: "cancel", start: session.start, reason });
+      latest.current.onCancel?.({ ...session.start, reason });
     } else {
       const { move } = session.candidate!;
-      setMessage(itemId + " → " + location(move.to) + " 이동 요청");
-      props.onDrop(move);
+      setNotice({ kind: "drop", move });
+      latest.current.onDrop(move);
     }
   }
 
-  function abandon(session: Session, reason: Reason) {
+  function abandon(session: Session, reason: Reason, restoreFocus = true) {
     try {
-      finish(session, reason);
+      finish(session, reason, restoreFocus);
     } finally {
       session.manager.actions.stop({ canceled: true });
     }
   }
 
   useLayoutEffect(() => {
+    latest.current = props;
     const session = active.current;
     if (session && session.order !== order) abandon(session, "changed");
     if (restore.current && root.current) {
@@ -134,7 +156,7 @@ export function DragDrop(props: DragDropProps) {
   });
 
   return <div ref={root} tabIndex={-1} className={["sc-dd", props.className].join(" ")}>
-    <div id={help}>Space 시작·요청, ↑↓ 위치, ←→ 그룹, Esc 취소</div>
+    <div id={help}>{props.messages?.instructions ?? korean.instructions}</div>
     <DragDropProvider sensors={sensors}
       // 0.5.4 preset: retain Feedback for DragOverlay, use our own live region.
       plugins={defaults => defaults.slice(3, 4)}
@@ -143,10 +165,14 @@ export function DragDrop(props: DragDropProps) {
         const from = destination(props.groups, key);
         if (!from || typeof key !== "string") return;
         const start = Object.freeze({ itemId: key.slice("item:".length), from: Object.freeze(from) });
-        active.current = { manager, start, order };
-        bindLifetime(manager, nativeEvent);
+        const session = { manager, start, order };
+        active.current = session;
+        // Clear the old preview on blur at the same priority as the new focus,
+        // before the engine schedules its lower-priority dragend transition.
+        bindLifetime(manager, nativeEvent, () => abandon(session, "cancelled", false));
+        if (active.current !== session) return;
         setOverlay(start);
-        setMessage(start.itemId + " 이동 시작 · " + location(from));
+        setNotice({ kind: "start", start });
         try {
           props.onStart?.(start);
         } catch (error) {
@@ -173,37 +199,42 @@ export function DragDrop(props: DragDropProps) {
         const op = manager.dragOperation;
         if (!active.current || op.activatorEvent instanceof KeyboardEvent) return;
         const { x, y } = op.position.current;
-        const key = hit(manager, x, y);
+        const { element, key } = hit(manager, x, y);
+        // Crossing the gap between a row and its trailing slot can keep the
+        // same insertion index. Only leaving the board resets that visit.
+        if (!root.current?.contains(element)) active.current.candidate = undefined;
         void manager.actions.setDropTarget(event.collisions.find(c => c.id === key)?.id);
       }}
       onDragOver={({ operation }) => {
         const session = active.current;
         if (!session) return;
         const to = destination(props.groups, operation.target?.id, session.start.from);
-        if (to) candidate(session, to);
-        else {
-          session.candidate = undefined;
+        if (to) {
+          setTarget(String(operation.target!.id));
+          candidate(session, to);
+        } else {
           setTarget(undefined);
-          setMessage("영역 밖");
+          setNotice({ kind: "outside" });
         }
       }}
       onDragEnd={({ canceled, nativeEvent, operation }, manager) => {
         const session = active.current;
         if (!session) return;
         if (session.order !== order) return finish(session, "changed");
-        if (canceled) return finish(session, "cancelled");
+        if (canceled || !confirmed(manager, nativeEvent)) {
+          return finish(session, "cancelled", nativeEvent?.type !== "blur");
+        }
         const { from } = session.start;
         const pointer = nativeEvent instanceof PointerEvent;
-        const key = pointer ? hit(manager, nativeEvent.clientX, nativeEvent.clientY)
+        const key = pointer ? hit(manager, nativeEvent.clientX, nativeEvent.clientY).key
           : operation.target?.id ?? operation.source?.id;
         const to = destination(props.groups, key, from);
         if (!to) return finish(session, "outside");
-        const allowed = candidate(session, to);
-        finish(session, same(from, to) ? "unchanged" : allowed ? undefined : "denied");
+        candidate(session, to, true);
       }}>
       <div className="sc-dd-groups">
         {props.groups.map(group => <Column key={group.id} props={props} group={group}
-          target={target?.groupId === group.id ? target : undefined} active={overlay?.itemId} help={help} />)}
+          target={target} active={overlay?.itemId} help={help} />)}
       </div>
       <DragOverlay dropAnimation={null}>
         {overlay && <div aria-hidden="true" inert className="sc-dd-preview">
@@ -211,6 +242,6 @@ export function DragDrop(props: DragDropProps) {
         </div>}
       </DragOverlay>
     </DragDropProvider>
-    <div role="status" aria-atomic="true">{message}</div>
+    <div className="sc-dd-status" role="status" aria-atomic="true">{describe(notice, props.messages)}</div>
   </div>;
 }

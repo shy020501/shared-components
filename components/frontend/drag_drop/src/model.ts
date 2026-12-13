@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { checkMessages, type Messages } from "./messages";
 
 export type Position = Readonly<{ groupId: string; index: number }>;
 export type Start = Readonly<{ itemId: string; from: Position }>;
@@ -16,6 +17,7 @@ export type DragDropProps = Readonly<{
   renderItem?: (item: Item & { dragging: boolean }) => ReactNode;
   renderHandle?: (item: Item) => ReactNode;
   renderOverlay?: (start: Start) => ReactNode;
+  messages?: Messages;
   className?: string;
 }>;
 
@@ -23,6 +25,7 @@ export const groupKey = (id: string) => "group:" + id;
 export const itemKey = (id: string) => "item:" + id;
 
 export function validate(props: DragDropProps) {
+  checkMessages(props.messages);
   if (!Array.isArray(props.groups) || typeof props.onDrop !== "function" ||
       (props.className !== undefined && typeof props.className !== "string")) {
     throw new TypeError("DragDrop requires groups, onDrop and an optional string className");
