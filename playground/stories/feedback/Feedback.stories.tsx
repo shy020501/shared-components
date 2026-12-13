@@ -20,7 +20,7 @@ const meta = {
     },
     durationMs: {
       table: notice, control: { type: 'range', min: 0, max: 10000, step: 500 },
-      description: '알림 시간(ms). 0은 직접 닫기. 빈칸에는 값이 남을 수 있어 Reset controls로 복원하세요.',
+      description: '알림 시간(ms). 0은 직접 닫기. 좁거나 낮은 화면에서는 알림이 기록 아래에 표시됩니다. 빈칸에는 값이 남을 수 있어 Reset controls로 복원하세요.',
     },
     message: { table: notice, control: 'text', description: '알림과 검사 기록(90자). 비워 두면 유형별 문구를 씁니다.' },
     confirmLabel: { table: props, control: 'text', description: '기록 삭제 확인 버튼(16자)' },

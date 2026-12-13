@@ -24,7 +24,8 @@ function createRoute(areaKey: string) {
   const events = new EventTarget()
   let entries = [start]
   let index = 0
-  let snapshot = { entries, index, action: '시작' }
+  const initial = { entries, index, action: '시작' }
+  let snapshot = initial
 
   function publish(action: string, external = true) {
     snapshot = { entries, index, action }
@@ -57,6 +58,7 @@ function createRoute(areaKey: string) {
     adapter,
     invalidHref: invalid.href,
     snapshot: () => snapshot,
+    serverSnapshot: () => initial,
     subscribe: (notify: () => void) => listen('workshop-history', notify),
     move(delta: -1 | 1) {
       if (!entries[index + delta]) return
@@ -79,7 +81,7 @@ function createRoute(areaKey: string) {
 type Route = ReturnType<typeof createRoute>
 
 function useWorkshops(route: Route, config: WorkshopSettings) {
-  const history = useSyncExternalStore(route.subscribe, route.snapshot)
+  const history = useSyncExternalStore(route.subscribe, route.snapshot, route.serverSnapshot)
   const [area, setArea] = useUrlState(config.areaKey, stringCodec, config.area)
   const [seats, setSeats] = useUrlState('seats', numberCodec, config.seats)
   const [weekend, setWeekend] = useUrlState('weekend', booleanCodec, config.weekend)

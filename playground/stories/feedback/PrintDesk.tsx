@@ -35,7 +35,7 @@ export function PrintDesk(settings: PrintSettings) {
 
   return (
     <section className="print-desk" style={style} data-layout={layout}>
-      <ToastProvider className={custom ? 'print-notices' : undefined}
+      <ToastProvider className={custom ? 'print-stack print-notices' : 'print-stack'}
         renderToast={custom ? ({ message, tone, dismissButton }) => (
           <div className="print-toast" data-order={renderer}>
             <b>{labels[tone]}</b>
@@ -51,7 +51,7 @@ export function PrintDesk(settings: PrintSettings) {
 
 function Cover() {
   return (
-    <div className="print-cover" aria-hidden="true">
+    <div className="print-cover">
       <b>파도와 빛</b>
       <small>해안 사진전 07.12</small>
     </div>

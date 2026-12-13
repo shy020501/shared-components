@@ -23,6 +23,7 @@ export default async function print({ page, openStory, capture }) {
     await page.keyboard.press('Tab')
     await focus(button(page, '닫기'))
     assert.equal(await dialog.locator('.print-tools').count(), Number(custom))
+    assert.match(await dialog.ariaSnapshot(), /해안 사진전 07\.12/)
     await capture(id + '-proof')
     await page.keyboard.press('Escape')
     await dialog.waitFor({ state: 'detached' })
@@ -76,6 +77,30 @@ export default async function print({ page, openStory, capture }) {
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
     await page.getByText(/알림 직접 닫기/).waitFor()
     await capture(id + '-narrow')
+
+    await page.setViewportSize({ width: 320, height: 568 })
+    await openStory(id, { args: 'delay:250;durationMs:0' })
+    await run.click()
+    await toast.waitFor()
+    await (custom ? button(page, '다시 시도') : run).click()
+    await toast.nth(1).waitFor()
+    await capture(id + '-two-toasts')
+    for (const control of [proof, run, clear]) {
+      await control.focus()
+      assert(await control.evaluate(el => {
+        const { left, top, width, height } = el.getBoundingClientRect()
+        return [0.15, 0.5, 0.85].every(y => [0.15, 0.5, 0.85].every(x =>
+          el.contains(document.elementFromPoint(left + width * x, top + height * y))))
+      }), '직접 닫는 알림 두 개가 주요 버튼을 가리면 안 됩니다.')
+    }
+    await proof.click()
+    await button(page, '닫기').click()
+    await clear.click()
+    await cancel.click()
+    await run.click()
+    await toast.nth(2).waitFor()
+    await toast.first().click()
+    assert.equal(await toast.count(), 2)
     await page.setViewportSize({ width: 1440, height: 960 })
   }
 

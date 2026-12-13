@@ -35,11 +35,20 @@ export default async function controls({ page, baseURL, capture }) {
     assert.match(source, /from '@shared-components\/feedback'/)
     await renderConsumer(page, baseURL, source + `
       import { createRoot } from 'react-dom/client'
-      createRoot(document.getElementById('root')!).render(<Example />)
+      createRoot(document.getElementById('root')!).render(<>
+        <Example />
+        <aside><button>일반</button><button className="print-action">인쇄</button></aside>
+      </>)
     `, async consumer => {
       await consumer.addStyleTag({ content: 'body { color-scheme:dark; background:#101522; color:#f7f8ff }' })
       await button(consumer, '검사 시작').click()
       await toast(consumer).waitFor()
+      const [plain, print] = await consumer.locator('aside button').evaluateAll(buttons =>
+        buttons.map(button => {
+          const { padding, borderRadius, fontWeight } = getComputedStyle(button)
+          return [padding, borderRadius, fontWeight]
+        }))
+      assert.deepEqual(print, plain)
       const root = consumer.locator('.print-desk')
       assert.equal(await root.evaluate(el => getComputedStyle(el).color), 'rgb(24, 32, 57)')
       assert.equal(await root.locator('.print-toast[data-order="row"]').count(), Number(custom))

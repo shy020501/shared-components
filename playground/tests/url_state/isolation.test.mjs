@@ -36,7 +36,13 @@ export default async function isolation({ page, baseURL, capture }) {
     assert.match(source, /from '@shared-components\/url-state'/)
     await renderConsumer(page, baseURL, source + `
       import { createRoot } from 'react-dom/client'
-      createRoot(document.getElementById('root')!).render(<><Example /><Example /></>)
+      import { renderToString } from 'react-dom/server'
+      const root = document.getElementById('root')!
+      root.dataset.serverMarkup = renderToString(<Example />)
+      createRoot(root).render(<>
+        <Example /><Example />
+        <aside><code>주소</code><code className="workshop-address">주소</code></aside>
+      </>)
     `, async consumer => {
       await consumer.addStyleTag({ content: 'body { color-scheme:dark; background:#101522; color:#f7f8ff }' })
       const first = consumer.locator('.workshops').first()
@@ -51,6 +57,15 @@ export default async function isolation({ page, baseURL, capture }) {
         getComputedStyle(el).color,
       ]), [changed ? 'below' : 'beside', changed ? '24px' : '14px',
         changed ? 'rgb(9, 97, 79)' : 'rgb(65, 72, 198)', 'rgb(25, 32, 57)'])
+      const initial = await consumer.locator('#root').evaluate(root => {
+        const doc = new DOMParser().parseFromString(root.dataset.serverMarkup, 'text/html')
+        return [doc.querySelector('.workshop-address').textContent,
+          ...Array.from(doc.querySelectorAll('td:last-child'), cell => JSON.parse(cell.textContent))]
+      })
+      assert.deepEqual(initial, changed ? [start, 'west', 4, true, []] : [start, 'all', 1, false, []])
+      const [plain, hostAddress] = await consumer.locator('aside code').evaluateAll(items =>
+        items.map(item => getComputedStyle(item).padding))
+      assert.equal(hostAddress, plain)
       await target.selectOption('east')
       assert.equal(await address(first).textContent(), start.replace('#', changed ? '&zone=east#' : '&area=east#'))
       await first.getByText(changed ? '2 / 2 · push' : '1 / 1 · replace').waitFor()
