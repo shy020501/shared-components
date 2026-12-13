@@ -5,7 +5,8 @@ import { pathToFileURL } from 'node:url'
 import { chromium } from 'playwright-core'
 import { catalog, compareIndex, readIndex } from './catalog.mjs'
 import { checkExample, checkIcon, screens } from '../tests/integration/screens.mjs'
-import { documentLinks, manager, typecheck } from '../tests/integration/manager.mjs'
+import { documentLinks, readGuides } from '../tests/integration/guides.mjs'
+import { manager, typecheck } from '../tests/integration/manager.mjs'
 import { preview } from 'vite'
 
 function browserPath() {
@@ -95,9 +96,10 @@ try {
     }
 
     try {
-      await test({ page, baseURL, openStory, capture })
+      const result = await test({ page, baseURL, openStory, capture })
       assert.deepEqual(errors, [])
       console.log('✓', name)
+      return result
     } catch (error) {
       console.error(name, errors, (await page.locator('body').innerText()).slice(0, 800))
       throw error
@@ -113,6 +115,11 @@ try {
     await assert.rejects(checkExample(page, expected.get(id).component), /빈 예제/)
   })
 
+  const guides = await run('README Markdown 링크 대조', async ({ page, baseURL }) => {
+    const paths = new Set([...expected.values()].map(s => s.component.path))
+    return new Map(await readGuides(page, baseURL, paths))
+  })
+  const visited = new Set()
   const samples = new Map()
   for (const { id } of stories) {
     const { component } = expected.get(id)
@@ -123,7 +130,9 @@ try {
       await checkIcon(page)
       await page.locator('.sb-show-main .pg-example > :visible').first().waitFor()
       await checkExample(page, component)
-      console.log('  문서 링크', await documentLinks(page, component))
+      const { path } = component
+      console.log('  문서 링크', await documentLinks(page, component, guides.get(path), !visited.has(path)))
+      visited.add(path)
       await screens({ page, openStory, capture }, id)
     })
     await run('manager ' + id, async context => {

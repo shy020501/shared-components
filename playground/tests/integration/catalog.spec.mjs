@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
+import { documentUrl } from '../../shared/documentUrl.ts'
 import { catalog, compareIndex, readIndex } from '../../scripts/catalog.mjs'
 
 const expected = await catalog()
@@ -28,4 +29,15 @@ for (const [reason, change] of [
 }
 test('JSON의 중복 키 거부', () => {
   assert.throws(() => readIndex('{"entries":{"same":{},"same":{}}}'), /unique/)
+})
+
+test('README의 상대 디렉터리와 파일·외부 주소 구분', () => {
+  const repo = 'https://github.com/shy020501/shared-components/'
+  const base = repo + 'blob/main/components/frontend/sample/'
+  const readme = base + 'README.md'
+  for (const href of ['src', 'src/', './src/', './tests', 'examples/', '../sample/examples', './other/']) {
+    assert.equal(documentUrl(href, readme), new URL(href, base.replace('/blob/', '/tree/')).href)
+  }
+  assert.equal(documentUrl('./examples/basic.tsx#usage', readme), base + 'examples/basic.tsx#usage')
+  assert.equal(documentUrl('https://example.org/src/', readme), 'https://example.org/src/')
 })

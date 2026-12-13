@@ -12,15 +12,27 @@ async function verifyNames(page, name, violations) {
     assert.equal(rule, 'label-content-name-mismatch', name)
     for (const [target] of nodes) {
       assert.equal(target.length, 1)
-      const item = page.locator(target[0])
-      await item.locator(':scope > [role="group"] > [role="treeitem"]').first().waitFor()
-      const row = item.locator(':scope > .sc-tree-row .sc-tree-content')
-      const label = (await row.innerText()).trim().replace(/\s+/g, ' ')
-      assert(label)
-      assert.equal(await item.and(page.getByRole('treeitem', { name: label, exact: true, expanded: true })).count(), 1, label)
+      const label = await treeLabel(page, page.locator(target[0]))
       console.log('  펼친 행 표시명과 접근성 이름 일치', label)
     }
   }
+}
+
+export async function treeLabel(page, item) {
+  assert(await item.getByRole('group').getByRole('treeitem').count(), '펼친 자식 그룹 누락')
+  const label = await item.evaluate(el => {
+    const text = []
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const parent = node.parentElement
+      if (parent.closest('[role="treeitem"], [role="group"], [aria-hidden="true"]') !== el) continue
+      if (parent.checkVisibility({ visibilityProperty: true, opacityProperty: true })) text.push(node.data)
+    }
+    return text.join(' ').trim().replace(/\s+/g, ' ')
+  })
+  assert(label)
+  assert.equal(await item.and(page.getByRole('treeitem', { name: label, exact: true, expanded: true })).count(), 1, label)
+  return label
 }
 
 export async function checkIcon(page) {

@@ -1,4 +1,5 @@
 import { lazy, Suspense, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { documentUrl } from './documentUrl'
 import './frame.css'
 
 const Markdown = lazy(async () => ({ default: (await import('@storybook/addon-docs/blocks')).Markdown }))
@@ -29,11 +30,6 @@ export function Frame({ id, hint, theme, children }: {
   }, [theme])
 
   const url = `https://github.com/shy020501/shared-components/blob/main/components/frontend/${id}/README.md`
-  function documentUrl(href: string) {
-    const link = new URL(href, url)
-    if (/^(src|tests)\/?$/.test(href)) link.pathname = link.pathname.replace('/blob/', '/tree/')
-    return link.href
-  }
 
   function openGuide() {
     dialog.current?.showModal()
@@ -58,17 +54,19 @@ export function Frame({ id, hint, theme, children }: {
              target="_blank" rel="noreferrer">GitHub 원문 ↗</a>
           <button type="button" onClick={() => dialog.current?.close()}>닫기</button>
         </div>
-        <Suspense fallback="불러오는 중…">
-          {guide && <Markdown options={{
-            disableParsingRawHTML: true,
-            overrides: {
-              a: ({ href, children }: { href: string, children: ReactNode }) => (
-                <a href={documentUrl(href)} target="_blank" rel="noreferrer">{children}</a>
-              ),
-              img: () => null,
-            },
-          }}>{guide}</Markdown>}
-        </Suspense>
+        <div className="pg-doc-body">
+          <Suspense fallback="불러오는 중…">
+            {guide && <Markdown options={{
+              disableParsingRawHTML: true,
+              overrides: {
+                a: ({ href, children }: { href: string, children: ReactNode }) => (
+                  <a href={documentUrl(href, url)} target="_blank" rel="noreferrer">{children}</a>
+                ),
+                img: () => null,
+              },
+            }}>{guide}</Markdown>}
+          </Suspense>
+        </div>
       </dialog>
       <div className="pg-example">{children}</div>
     </div>

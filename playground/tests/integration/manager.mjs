@@ -1,44 +1,7 @@
 import assert from 'node:assert/strict'
-import { readFileSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
 import ts from 'typescript'
 import { checkIcon } from './screens.mjs'
-
-export async function documentLinks(page, { path }) {
-  const source = readFileSync('../' + path + '/README.md', 'utf8')
-  const heading = source.match(/^# (.+)$/m)?.[1]
-  assert(heading, path)
-  const button = page.getByRole('button', { name: '사용 문서' })
-  await button.press('Enter')
-  const dialog = page.getByRole('dialog', { name: '컴포넌트 사용 문서' })
-  await dialog.getByRole('heading', { level: 1, name: heading, exact: true }).waitFor()
-  const links = await dialog.locator('a').evaluateAll(nodes => nodes.map(a => {
-    if (a.target !== '_blank' || !a.relList.contains('noreferrer')) throw Error(a.href)
-    return a.href
-  }))
-  const repo = 'https://github.com/shy020501/shared-components/'
-  const url = repo + 'blob/main/' + path + '/README.md'
-  const expected = [url]
-  for (const [, href] of source.matchAll(/\]\(([^)]+)\)/g)) {
-    const target = new URL(href, url)
-    assert.equal(target.protocol, 'https:')
-    if (target.href.startsWith(repo)) {
-      const file = '../' + decodeURIComponent(target.pathname.split('/').slice(5).join('/'))
-      if (statSync(file).isDirectory()) target.pathname = target.pathname.replace('/blob/', '/tree/')
-      if (target.hash) {
-        const headings = [...readFileSync(file, 'utf8').matchAll(/^#+ (.+)$/gm)]
-        assert(headings.some(([, title]) => title.toLowerCase().replaceAll('.', '').replaceAll(' ', '-') ===
-          decodeURIComponent(target.hash.slice(1))), href)
-      }
-    }
-    expected.push(target.href)
-  }
-  assert.deepEqual(links.sort(), expected.sort(), path)
-  await page.keyboard.press('Escape')
-  await dialog.waitFor({ state: 'hidden' })
-  assert(await button.evaluate(el => document.activeElement === el))
-  return links.length
-}
 
 function checkImports(source, { id, component }) {
   const file = ts.createSourceFile('Example.tsx', source, ts.ScriptTarget.Latest, true)
@@ -99,6 +62,7 @@ export async function manager({ page, baseURL }, { id, component }) {
     nodes.flatMap(el => [...el.style].map(prop => prop + ': ' + el.style.getPropertyValue(prop))
       .concat(el.dataset.layout ?? [])))
   const before = await styles()
+  const beforeText = await example.innerText()
   let key, value
   if (await slider.count()) {
     key = await slider.getAttribute('name')
@@ -114,8 +78,22 @@ export async function manager({ page, baseURL }, { id, component }) {
     value = await changed.getAttribute('data-layout')
   } else {
     key = 'text'
-    value = '새 제목'
-    await page.getByRole('tabpanel').getByRole('textbox').first().fill(value)
+    const panel = page.getByRole('tabpanel')
+    const input = panel.getByRole('textbox').first()
+    const select = panel.getByRole('combobox').first()
+    if (await input.count()) {
+      value = '새 제목'
+      await input.fill(value)
+    } else if (await select.count()) {
+      // Storybook's empty selection has no explicit value.
+      value = await select.locator('option[value]:enabled:not(:checked)').first().evaluate(el => el.label)
+      await select.selectOption({ label: value })
+    } else {
+      const option = panel.getByRole('radio', { checked: false }).first()
+      value = await option.evaluate(el => el.labels[0].innerText.trim())
+      await option.check()
+    }
+    assert(value && !beforeText.includes(value), id)
     await example.getByText(value).first().waitFor()
   }
   const changed = await code(true)
@@ -127,7 +105,7 @@ export async function manager({ page, baseURL }, { id, component }) {
   await reset.click()
   assert.equal(await code(), initial, id)
   assert.deepEqual(await styles(), before, id)
-  if (key === 'text') assert.equal(await example.getByText(value).count(), 0)
+  if (key === 'text') assert.equal(await example.innerText(), beforeText)
   console.log('  Controls → Code → Reset', key)
   return { initial, changed }
 }
