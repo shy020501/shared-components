@@ -279,3 +279,75 @@ test.each([
   expect(() => mount(props)).toThrow(TypeError);
   expect(screen.queryByRole("button")).toBeNull();
 });
+
+test.each(["throw", "invalid", "async"])("search %s discards partial results and allows correction", async mode => {
+  const first = item();
+  const second = item({ id: "two", label: "Next" });
+  const { user } = mount({
+    commands: [first, second],
+    search(command, query) {
+      if (query === "x" && command === second) {
+        if (mode === "throw") throw Error("HIDDEN");
+        if (mode === "async") return Promise.reject(Error("HIDDEN")) as unknown as boolean;
+        return "HIDDEN" as unknown as boolean;
+      }
+      return true;
+    },
+  });
+  await user.click(trigger());
+  await user.keyboard("x{Enter}");
+  expect(document.activeElement).toBe(box());
+  expect(screen.getByRole("alert").textContent).toContain("검색");
+  expect(document.body.textContent).not.toContain("HIDDEN");
+  expect(screen.queryByRole("option")).toBeNull();
+  expect(active()).toBeNull();
+  expect(first.run).not.toHaveBeenCalled();
+  expect(second.run).not.toHaveBeenCalled();
+  await user.keyboard("y");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(active()).toBe(option("Page One"));
+  await user.keyboard("{Enter}");
+  expect(first.run).toHaveBeenCalledTimes(1);
+  expect(second.run).not.toHaveBeenCalled();
+});
+
+test.each(["remove", "disable", "revise", "navigate"])(
+  "%s clears a retry prompt tied to the failed command", async action => {
+    const run = vi.fn(async () => { throw Error("private"); });
+    const first = item({ run });
+    const other = item({ id: "two", label: "Other" });
+    const { user, update } = mount({ commands: [first, other] });
+    await user.click(trigger());
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("alert").textContent).toContain("다시 시도");
+    update({ commands: [{ ...first, run: vi.fn(), revision: 0 }, other] });
+    expect(screen.getByRole("alert")).toBeTruthy();
+    if (action === "remove") update({ commands: [other] });
+    if (action === "disable") update({ commands: [{ ...first, disabled: true }, other] });
+    if (action === "revise") update({ commands: [{ ...first, revision: 1 }, other] });
+    if (action === "navigate") await user.keyboard("{ArrowDown}");
+    expect(screen.queryByRole("alert")).toBeNull();
+    update({ commands: [first, other] });
+    if (action !== "revise") await user.keyboard("{ArrowUp}");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(other.run).not.toHaveBeenCalled();
+  },
+);
+
+test.each(["navigate", "filter"])("%s cannot turn a late failure into a retry for another command", async change => {
+  const job = deferred();
+  const other = item({ id: "two", label: "Other" });
+  const { user } = mount({ commands: [item({ run: job.run }), other] });
+  await user.click(trigger());
+  await user.keyboard("{Enter}");
+  await user.keyboard(change === "navigate" ? "{ArrowDown}" : "other");
+  await act(async () => job.reject(Error("private")));
+  expect(active()).toBe(option("Other"));
+  expect(screen.getByRole("alert").textContent).not.toContain("다시 시도");
+  expect(job.run).toHaveBeenCalledTimes(1);
+  expect(other.run).not.toHaveBeenCalled();
+  await user.keyboard("{Enter}");
+  expect(other.run).toHaveBeenCalledTimes(1);
+  expect(job.run).toHaveBeenCalledTimes(1);
+});

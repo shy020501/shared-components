@@ -95,10 +95,19 @@ export function results(commands: readonly Command[], query: string, search: Com
   const enabled: string[] = [];
   for (const command of commands) {
     if (query) {
-      const match = search
-        ? search(command, query)
-        : [command.label, ...(command.keywords ?? [])].some(s => s.toLowerCase().includes(needle));
-      if (typeof match !== "boolean") throw new TypeError("search must return a boolean");
+      let match: unknown;
+      try {
+        match = search
+          ? search(command, query)
+          : [command.label, ...(command.keywords ?? [])].some(s => s.toLowerCase().includes(needle));
+      } catch {
+        return { sections: [], enabled: [], searchFailed: true };
+      }
+      if (typeof match !== "boolean") {
+        // An accidental async filter is invalid too. Consume its rejection privately.
+        if (match instanceof Promise) void match.catch(() => {});
+        return { sections: [], enabled: [], searchFailed: true };
+      }
       if (!match) continue;
     }
     let section = sections.at(-1);
@@ -109,5 +118,5 @@ export function results(commands: readonly Command[], query: string, search: Com
     section.items.push(command);
     if (!command.disabled) enabled.push(command.id);
   }
-  return { sections, enabled };
+  return { sections, enabled, searchFailed: false };
 }

@@ -14,6 +14,8 @@ files.set("/", `<!doctype html><meta charset="utf-8"><link rel="icon" href="data
   <link rel="stylesheet" href="interaction.css">
   <button id="outside">Outside</button><input><textarea></textarea><select><option>X</option></select>
   <div contenteditable="true"><span>edit</span></div>
+  <svg width="30" height="30"><a id="svg-link" href="#fixture" aria-label="palette">
+    <rect width="30" height="30"/></a></svg>
   <div id="fixture"></div><div id="root"></div><script src="interaction.js"></script>`);
 const server = createServer((req, res) => {
   if (!files.has(req.url)) return res.writeHead(404).end();
@@ -37,7 +39,9 @@ async function check(width, custom) {
   page.setDefaultTimeout(5000);
   const errors = [];
   page.on("pageerror", err => errors.push(err.message));
-  page.on("console", msg => { if (msg.type() === "error") errors.push(msg.text()); });
+  page.on("console", msg => {
+    if (msg.type() === "error" || msg.text().includes("private-filter")) errors.push(msg.text());
+  });
   const cdp = await page.context().newCDPSession(page);
   async function listeners() {
     const { result } = await cdp.send("Runtime.evaluate", { expression: "document" });
@@ -68,6 +72,40 @@ async function check(width, custom) {
     await key("Control+k");
     await closed();
   }
+  // Closed roots expose their editing semantics or handle the key internally.
+  for (const mode of ["open", "role", "stop", "prevent"]) {
+    const editor = await page.evaluateHandle(mode => {
+      const host = document.body.appendChild(document.createElement("div"));
+      const root = host.attachShadow({ mode: mode === "open" ? "open" : "closed" });
+      const input = root.appendChild(document.createElement("input"));
+      if (mode === "role") host.setAttribute("role", "textbox");
+      if (mode === "stop") input.addEventListener("keydown", event => event.stopPropagation());
+      if (mode === "prevent") input.addEventListener("keydown", event => event.preventDefault());
+      input.focus();
+      return input;
+    }, mode);
+    await key("Control+k");
+    await closed();
+    assert(await editor.evaluate(el => el.getRootNode().activeElement === el));
+    await editor.evaluate(el => el.getRootNode().host.remove());
+    await editor.dispose();
+  }
+  const inner = await page.evaluateHandle(() => {
+    const host = document.body.appendChild(document.createElement("div"));
+    host.tabIndex = 0;
+    const root = host.attachShadow({ mode: "open" });
+    const action = root.appendChild(document.createElement("button"));
+    action.textContent = "Action";
+    action.focus();
+    return action;
+  });
+  await key("Control+k");
+  await focus(box);
+  await key("Escape");
+  assert(await inner.evaluate(el => el.getRootNode().activeElement === el));
+  await inner.evaluate(el => el.getRootNode().host.remove());
+  await inner.dispose();
+
   await outside.focus();
   await key("Control+Shift+k");
   await closed();
@@ -122,6 +160,21 @@ async function check(width, custom) {
   });
   await option("Locked").click({ force: true });
   assert.deepEqual(await jobs(), []);
+  await page.evaluate(custom => window.show(custom, undefined, 0, "filter"), custom);
+  for (const query of ["throw", "invalid", "async"]) {
+    await box.fill(query);
+    await key("Enter");
+    await focus(box);
+    assert.equal(await dialog.getByRole("option").count(), 0);
+    assert.equal(await box.getAttribute("aria-activedescendant"), null);
+    assert.match(await dialog.getByRole("alert").textContent(), /검색어/);
+    assert(!(await dialog.textContent()).includes("private-filter"));
+    assert.deepEqual(await jobs(), []);
+    await box.fill("corrected");
+    assert.equal(await dialog.getByRole("alert").count(), 0);
+    assert.equal(await dialog.getByRole("option").count(), 1);
+  }
+  await show();
   await box.fill("missing");
   await key("Enter");
   assert.deepEqual(await jobs(), []);
@@ -139,6 +192,9 @@ async function check(width, custom) {
   await page.evaluate(() => window.jobs[0].reject());
   await page.getByRole("alert").waitFor();
   assert(!(await dialog.textContent()).includes("private"));
+  await show(undefined, 1);
+  assert.equal(await dialog.getByRole("alert").count(), 0);
+  assert.deepEqual(await jobs(), [["first", false]]);
   await key("Enter");
   await page.evaluate(() => window.jobs[1].resolve());
   await focus(outside);
@@ -182,6 +238,53 @@ async function check(width, custom) {
   assert.deepEqual(await jobs(), [
     ["first", false], ["first", false], ["last", true], ["first", true], ["first", true],
   ]);
+  const svgLink = page.locator("#svg-link");
+  await show();
+  await svgLink.focus();
+  await key("Control+k");
+  await focus(box);
+  await key("Escape");
+  await focus(svgLink);
+  for (const change of ["remove", "disable", "revision", "hide", "replace"]) {
+    await show();
+    await key("Control+k");
+    await focus(box);
+    if (change === "hide") await box.fill(custom ? "STA" : "lph");
+    await key("Tab");
+    await focus(button);
+    await page.evaluate(({ custom, change }) => {
+      document.addEventListener("focusin", event => {
+        if (event.target.getAttribute("role") !== "combobox") throw Error("expected search focus");
+        window.show(custom, undefined, change === "revision" ? 1 : 0, change);
+      }, { once: true });
+    }, { custom, change });
+    await option("First").click();
+    if (change === "replace") {
+      assert.deepEqual((await jobs()).slice(5), [["new-first", false]]);
+      await page.evaluate(() => window.jobs[5].resolve());
+    } else {
+      await focus(box);
+      assert.equal((await jobs()).length, 5);
+      await key("Escape");
+    }
+    await focus(svgLink);
+  }
+  await key("Control+k");
+  await focus(box);
+  await key("Enter");
+  await page.evaluate(custom => window.show(custom, undefined, 0, undefined, true), custom);
+  await closed();
+  assert.deepEqual((await jobs()).slice(6), [["first", true]]);
+  await show();
+  await focus(box);
+  await page.evaluate(() => window.jobs[6].resolve());
+  await focus(box);
+  assert.equal(await dialog.getByRole("listbox").getAttribute("aria-busy"), "false");
+  assert.equal(await option("First").getAttribute("aria-disabled"), "false");
+  await option("First").click();
+  assert.deepEqual((await jobs()).slice(6), [["first", true], ["first", false]]);
+  await page.evaluate(() => window.jobs[7].resolve());
+  await focus(svgLink);
   for (let i = 0; i < 3; i++) {
     await show();
     await trigger.focus();
@@ -197,5 +300,5 @@ async function check(width, custom) {
   await closed();
   assert.deepEqual(errors, []);
   await page.close();
-  console.log(browser.version(), width, custom ? "custom" : "default", "AX, focus, 5 calls, 3 aborts, listener cleanup passed");
+  console.log(browser.version(), width, custom ? "custom" : "default", "AX, focus, 8 calls, 4 aborts, listener cleanup passed");
 }

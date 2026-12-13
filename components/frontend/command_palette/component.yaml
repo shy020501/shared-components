@@ -15,7 +15,7 @@ runtime:
   node: ">=24"
 requirements:
   - 호스트가 React와 React DOM 한 쌍, TSX와 CSS를 처리하는 번들러를 제공한다.
-  - HTMLDialogElement.showModal, AbortController와 DOM을 지원하는 웹 브라우저가 필요하다.
+  - HTMLDialogElement.showModal, :modal 선택자, AbortController와 DOM을 지원하는 웹 브라우저가 필요하다.
   - 호스트가 명령 목록, 실행 시 권한 재검사와 중단 처리를 제공한다. 별도 서비스와 저장소는 필요 없다.
 dependencies:
   external:
@@ -39,6 +39,7 @@ public_api:
     description: |-
       기본 Ctrl 또는 Meta와 K, 지정 시 생략한 보조 키는 false, false는 단축키 해제다.
       비어 있지 않은 질의만 필터링한다. 기본은 이름과 키워드의 대소문자 무시 부분 일치다.
+      search의 예외나 잘못된 반환은 후보 전체를 비우고 질의 수정을 안내한다.
       연속 그룹 제목과 항목의 비대화형 내용, 루트 클래스를 바꾼다. pending은 실행 중인 항목에만 참이다.
   - name: Command
     signature: |-
@@ -73,4 +74,5 @@ paths:
   tests: tests
 limitations:
   - 브라우저 전용으로 단일 모달에서 메모리의 목록을 검색한다. 전역 단축키 관리나 가상화를 제공하지 않는다.
+  - 닫힌 Shadow DOM의 편집기는 호스트가 키 전파를 막거나 외부에 실제 편집 역할을 노출해야 한다.
   - 중단 신호를 무시한 외부 작업의 정리와 보상, 실행 의미 변경 시 revision 갱신은 호스트가 맡는다.

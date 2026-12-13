@@ -3,19 +3,28 @@ import { flushSync } from "react-dom";
 import { matches, results, validate, type CommandPaletteProps } from "./commands";
 import "./palette.css";
 
+type Opener = Element & { focus(): void };
+
+function focusedElement() {
+  let focused = document.activeElement;
+  while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement;
+  return focused;
+}
+
 export function CommandPalette(props: CommandPaletteProps) {
   validate(props);
   const { shortcut, className } = props;
   const trigger = useRef<HTMLButtonElement>(null);
-  const [opener, setOpener] = useState<HTMLElement | null>(null);
+  const [opener, setOpener] = useState<Opener | null>(null);
 
   useLayoutEffect(() => {
     if (shortcut === false || opener) return;
     const listen = (event: globalThis.KeyboardEvent) => {
       if (!matches(event, shortcut) || document.querySelector("dialog:modal")) return;
       event.preventDefault();
-      const focused = document.activeElement;
-      setOpener(focused instanceof HTMLElement && focused !== document.body ? focused : trigger.current);
+      const focused = focusedElement();
+      setOpener(focused && focused !== document.body && "focus" in focused &&
+        typeof focused.focus === "function" ? focused as Opener : trigger.current);
     };
     document.addEventListener("keydown", listen);
     return () => document.removeEventListener("keydown", listen);
@@ -35,49 +44,63 @@ export function CommandPalette(props: CommandPaletteProps) {
   );
 }
 
-type Attempt = { id: string; revision: string | number; controller: AbortController };
+type Execution = { id: string; revision: string | number };
+type Attempt = Execution & { controller: AbortController };
 
 function PaletteDialog({
   commands, search, renderCommand, renderGroup, opener, close,
-}: CommandPaletteProps & { opener: HTMLElement; close: () => void }) {
+}: CommandPaletteProps & { opener: Opener; close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const composing = useRef(false);
+  const visible = useRef(false);
   const list = useId();
   const [query, setQuery] = useState("");
   const [selection, select] = useState<string>();
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<Execution>();
   const [pending, setPending] = useState<string>();
   const current = useRef<Attempt | null>(null);
-  const { sections, enabled } = useMemo(
+  const { sections, enabled, searchFailed } = useMemo(
     () => results(commands, query, search), [commands, query, search],
   );
   const active = selection && enabled.includes(selection) ? selection : enabled[0];
   const optionId = (id: string) => list + "-" + id.replace(/[%\s]/g, encodeURIComponent);
   const activeOption = useRef<HTMLDivElement>(null);
+  const latest = useRef({ commands, enabled });
+
+  useLayoutEffect(() => {
+    latest.current = { commands, enabled };
+  }, [commands, enabled]);
 
   useLayoutEffect(() => {
     const modal = dialog.current!;
+    // React can restore a hidden tree with its state but without the aborted request.
+    setPending(current.current?.id);
+    visible.current = true;
     modal.showModal();
     input.current!.focus();
     return () => {
+      visible.current = false;
+      composing.current = false;
       const attempt = current.current;
       current.current = null;
       modal.close();
-      if (opener.isConnected) opener.focus();
+      if (opener.isConnected && focusedElement() !== opener) opener.focus();
       attempt?.controller.abort();
     };
   }, [opener]);
 
   useLayoutEffect(() => {
     const attempt = current.current;
-    if (!attempt) return;
-    const command = commands.find(item => item.id === attempt.id);
-    if (!command || command.disabled || (command.revision ?? 0) !== attempt.revision) {
+    const execution = attempt ?? failed;
+    if (!execution) return;
+    const command = commands.find(item => item.id === execution.id);
+    if (!command || command.disabled || (command.revision ?? 0) !== execution.revision) {
       current.current = null;
+      setFailed(undefined);
       setPending(undefined);
-      attempt.controller.abort();
+      attempt?.controller.abort();
     }
   });
 
@@ -88,20 +111,23 @@ function PaletteDialog({
 
   async function execute(id: string) {
     if (current.current || !dialog.current?.open) return;
-    const command = commands.find(item => item.id === id);
-    if (!command || command.disabled) return;
+    // Focusing the input can synchronously commit a different command list.
+    const target = commands.find(item => item.id === id);
+    const command = latest.current.commands.find(item => item.id === id);
+    if (!target || !command || command.disabled || !latest.current.enabled.includes(id) ||
+        (target.revision ?? 0) !== (command.revision ?? 0)) return;
 
     const attempt = { id, revision: command.revision ?? 0, controller: new AbortController() };
     current.current = attempt;
     setPending(id);
-    setFailed(false);
+    setFailed(undefined);
     try {
       await command.run(attempt.controller.signal);
     } catch {
       if (current.current !== attempt) return;
       current.current = null;
       setPending(undefined);
-      setFailed(true);
+      setFailed({ id, revision: attempt.revision });
       return;
     }
     if (current.current === attempt) {
@@ -128,6 +154,7 @@ function PaletteDialog({
         event.preventDefault();
         if (!active) return;
         const step = event.key === "ArrowDown" ? 1 : -1;
+        setFailed(undefined);
         select(enabled[(enabled.indexOf(active) + step + enabled.length) % enabled.length]);
       }
     }
@@ -136,7 +163,7 @@ function PaletteDialog({
   return (
     <dialog className="sc-cp" ref={dialog} aria-label="명령 팔레트" onKeyDown={onKeyDown}
       onClose={event => {
-        if (!event.currentTarget.open) close();
+        if (visible.current && !event.currentTarget.open) close();
       }}
       onCancel={event => {
         event.preventDefault();
@@ -151,7 +178,7 @@ function PaletteDialog({
           value={query} onChange={event => {
             setQuery(event.currentTarget.value);
             select(undefined);
-            setFailed(false);
+            setFailed(undefined);
           }} />
         <button className="sc-cp-button" type="button" ref={closeButton} onClick={close}>닫기</button>
       </div>
@@ -185,10 +212,13 @@ function PaletteDialog({
         ))}
       </div>
       <div role="status">
-        {pending ? "실행 중…" : !sections.length ? "검색 결과 없음" :
+        {pending ? "실행 중…" : searchFailed ? null : !sections.length ? "검색 결과 없음" :
           !enabled.length ? "실행 가능한 명령 없음" : "↑ ↓ 이동 · Enter 실행 · Esc 닫기"}
       </div>
-      {failed && <div role="alert">실행하지 못했습니다. 다시 시도하세요.</div>}
+      {searchFailed ? <div role="alert">검색하지 못했습니다. 검색어를 변경하세요.</div> :
+        failed && <div role="alert">
+          {failed.id === active ? "실행하지 못했습니다. 다시 시도하세요." : "이전 명령을 실행하지 못했습니다."}
+        </div>}
     </dialog>
   );
 }
