@@ -1,0 +1,65 @@
+.sc-dtp {
+  color: #172435;
+  background: #fff;
+  max-inline-size: 24rem;
+  overflow-wrap: anywhere;
+  font: 1rem/1.45 system-ui, sans-serif;
+}
+.sc-dtp button, .sc-dtp input {
+  font: inherit;
+  color: inherit;
+  background: #fff;
+  border: 1px solid #718096;
+  border-radius: .45rem;
+  min-block-size: 2.5rem;
+  padding: .3rem .55rem;
+  max-inline-size: 100%;
+  cursor: pointer;
+}
+.sc-dtp > button { inline-size: 100%; }
+.sc-dtp > button span { color: var(--sc-dtp-accent, #115698); }
+.sc-dtp > [role="group"] {
+  margin-top: .35rem;
+  border: 1px solid #b5c1ce;
+  border-radius: .6rem;
+  padding: .55rem;
+}
+.sc-dtp .sc-dtp-month, .sc-dtp .sc-dtp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .35rem;
+  align-items: center;
+  justify-content: space-between;
+}
+.sc-dtp .sc-dtp-actions { justify-content: flex-end; margin-block: .4rem; }
+.sc-dtp .sc-dtp-month h2 { font-size: 1rem; margin: .35rem 0; }
+.sc-dtp .sc-dtp-month button { font-size: .875rem; }
+.sc-dtp table { width: 100%; table-layout: fixed; border-spacing: 2px; }
+.sc-dtp th, .sc-dtp td { padding: 0; text-align: center; }
+.sc-dtp th, .sc-dtp [role="status"] { font-size: .875rem; color: #43566d; padding-block: .45rem; }
+.sc-dtp [role="button"] {
+  display: grid;
+  place-content: center;
+  min-height: 2.25rem;
+  border-radius: .4rem;
+  cursor: pointer;
+}
+.sc-dtp [data-outside-month] { visibility: hidden; }
+.sc-dtp [data-today] { text-decoration: underline; text-underline-offset: .2rem; }
+.sc-dtp :is(button, [role="button"]):hover { background: #e9f0fa; }
+.sc-dtp [role="button"][data-selected], .sc-dtp .sc-dtp-actions button:last-child:enabled {
+  color: #fff;
+  background: var(--sc-dtp-accent, #115698);
+}
+.sc-dtp :is(button:disabled, [aria-disabled="true"]) {
+  color: #58687a;
+  text-decoration: line-through;
+  cursor: not-allowed;
+}
+.sc-dtp :focus-visible, .sc-dtp [data-focus-visible] {
+  outline: 2px solid #993600;
+  outline-offset: 1px;
+  box-shadow: 0 0 0 1px white;
+}
+.sc-dtp .sc-dtp-error { color: #a12524; }
+.sc-dtp input { box-sizing: border-box; display: block; }
