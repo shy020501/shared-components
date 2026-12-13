@@ -1,0 +1,98 @@
+.coast-studio {
+  color: var(--pg-text, CanvasText);
+  background: var(--pg-surface, Canvas);
+  font: 1rem/1.55 system-ui, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+  max-width: 66rem;
+  margin: 1rem auto;
+  border: 1px solid var(--pg-line, #8994a6);
+  border-radius: var(--pg-radius, 12px);
+}
+.coast-studio > header, .coast-studio > footer, .coast-studio > header div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .4rem .8rem;
+}
+.coast-studio > header, .coast-studio > footer {
+  padding: 1rem var(--pg-space, 1rem);
+  justify-content: space-between;
+}
+.coast-studio > header { border-bottom: 1px solid var(--pg-line, #8994a6); }
+.coast-studio h1 { margin: 0; font-size: 1.35rem; letter-spacing: -.04em; }
+.coast-studio > footer {
+  border-top: 1px solid var(--pg-line, #8994a6);
+  font-size: .85rem;
+  color: var(--pg-muted, CanvasText);
+  font-variant-numeric: tabular-nums;
+}
+.coast-studio output { color: var(--pg-accent, CanvasText); font-weight: 650; }
+.coast-studio header button, .coast-studio nav button {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  padding: .6rem;
+  cursor: pointer;
+  text-align: start;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  border-radius: .4rem;
+}
+.coast-studio header button {
+  border: 1px solid var(--pg-line, #8994a6);
+  font-size: .9rem;
+  font-weight: 600;
+}
+.coast-studio header button:first-child { background: var(--sc-panel-grip); color: white; }
+.coast-studio header button:disabled { opacity: .65; cursor: default; }
+.coast-studio :is(header, nav) button:enabled:hover { text-decoration: underline; }
+.coast-studio nav button[aria-current] {
+  color: var(--pg-accent, #334298);
+  background: var(--pg-soft, #ecefff);
+}
+.coast-studio :is(nav, header) button:focus-visible, .coast-studio textarea:focus-visible {
+  outline: 2px solid var(--pg-accent, Highlight);
+  outline-offset: 1px;
+}
+.coast-studio nav {
+  display: grid;
+  padding: .5rem;
+  gap: .3rem;
+  grid-template-columns: minmax(0, 1fr);
+}
+.coast-studio[data-axis="vertical"] nav { grid-template-columns: repeat(auto-fit, minmax(min(100%, 6.2rem), 1fr)); }
+.coast-studio small { display: block; font-size: .8rem; }
+.coast-studio article, .coast-studio aside { padding: 1rem min(6%, 2rem); }
+.coast-studio article small, .coast-studio aside strong { color: var(--pg-muted, CanvasText); }
+.coast-studio h2 { margin: .1rem 0 .6rem; font-size: 1.25rem; }
+.coast-studio p { max-width: 42ch; line-height: 1.8; margin: .5rem 0; }
+.coast-studio textarea {
+  font: inherit;
+  border: 1px solid var(--pg-line, #8994a6);
+  border-radius: .4rem;
+  background: var(--pg-bg, Canvas);
+  color: inherit;
+  padding: .55rem;
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 5rem;
+  resize: vertical;
+}
+.coast-studio[data-edit="true"] article small { float: right; }
+.coast-studio .studio-split b { display: block; font-size: .8rem; line-height: 1.25; }
+.coast-studio .studio-split b[data-axis="horizontal"] { writing-mode: vertical-rl; }
+.coast-studio .studio-split button[aria-expanded] {
+  margin: .4rem .5rem 0;
+  padding: .2rem .65rem;
+  border: 1px solid var(--sc-panel-grip);
+  border-radius: .4rem;
+  color: var(--sc-panel-grip);
+  background: var(--sc-panel-track);
+  font-size: .85rem;
+  font-weight: 600;
+  cursor: pointer;
+  max-width: calc(100% - 1rem);
+}
