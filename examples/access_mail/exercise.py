@@ -2,6 +2,7 @@
 
 import asyncio
 import secrets
+import threading
 from email import policy
 from email.parser import BytesParser
 from pathlib import Path
@@ -13,8 +14,8 @@ from shared_notification_email import MemorySender, RecipientResult, SendResult
 from sqlalchemy import insert, select, update
 
 
-async def login(client, name):
-    credentials = {"email": name + "@example.org", "password": secrets.token_urlsafe()}
+async def login(client, name, *, password=None):
+    credentials = {"email": name + "@example.org", "password": password or secrets.token_urlsafe()}
 
     async def csrf():
         response = await client.get("/auth/csrf")
@@ -84,6 +85,8 @@ async def boundaries(folder, keys):
     sender = MemorySender()
     async with https(folder, keys, sender, extra_policies=[policy_check]) as (engine, client):
         async with client() as first, client() as second:
+            for route in ("/docs", "/redoc", "/docs/oauth2-redirect", "/openapi.json"):
+                assert (await first.get(route)).status_code == 404
             owner = await login(first, "first")
             other = await login(second, "second")
             assert owner != other
@@ -140,6 +143,98 @@ async def boundaries(folder, keys):
             assert replay.status_code == 403
             assert await approvals(engine) == {1: owner, 2: other}
             assert len(sender.messages) == 2 and sender.messages[1].text == "승인 완료 · 문서 <2>"
+
+
+class SessionQueue(asyncio.Lock):
+    """Observe both arrivals before releasing the FIFO lock to the first request."""
+
+    def __init__(self):
+        super().__init__()
+        self.waiting = asyncio.Queue()
+        self.at_release = []
+        self.observe = None
+
+    async def acquire(self):
+        if self.locked():
+            self.waiting.put_nowait(None)
+        return await super().acquire()
+
+    async def __aexit__(self, *exc):
+        try:
+            if self.observe is not None:
+                self.at_release.append(await self.observe())
+        finally:
+            await super().__aexit__(*exc)
+
+
+async def session_race(folder, keys, revoke, approve_first):
+    order = SessionQueue()
+    sender = MemorySender()
+    async with (
+        https(folder, keys, sender, session_lock=order) as (engine, client),
+        client() as user,
+    ):
+        password = secrets.token_urlsafe()
+        owner = await login(user, "race", password=password)
+        await seed(engine, owner, 1)
+        credentials = {"email": "race@example.org", "password": password}
+        discard = user.build_request(
+            "POST", "/auth/" + revoke, json=credentials if revoke == "login" else None
+        )
+        approve = user.build_request("POST", path(1))
+        queue = (approve, discard) if approve_first else (discard, approve)
+        async with asyncio.timeout(10), asyncio.TaskGroup() as group:
+            async with order:
+                tasks = {}
+                for req in queue:
+                    tasks[req] = group.create_task(user.send(req))
+                    await order.waiting.get()
+            # Start observing before yielding control to the two queued requests.
+            order.observe = lambda: approvals(engine)
+        assert tasks[discard].result().status_code == (204 if revoke == "logout" else 200)
+        assert tasks[approve].result().status_code == (200 if approve_first else 403)
+        expected = {1: owner} if approve_first else {}
+        assert order.at_release == [expected, expected]
+        assert await approvals(engine) == expected
+        assert len(sender.messages) == int(approve_first)
+
+
+class BlockingSender(MemorySender):
+    def __init__(self):
+        super().__init__()
+        self.loop = asyncio.get_running_loop()
+        self.started = asyncio.Event()
+        self.resume = threading.Event()
+        self.busy = threading.Lock()
+
+    def send(self, message):
+        if not self.busy.acquire(blocking=False):
+            raise RuntimeError("overlapping submissions")
+        try:
+            self.loop.call_soon_threadsafe(self.started.set)
+            assert self.resume.wait(10)
+            return super().send(message)
+        finally:
+            self.busy.release()
+
+
+async def parallel_approvals(folder, keys):
+    sender = BlockingSender()
+    async with https(folder, keys, sender) as (engine, client), client() as user:
+        owner = await login(user, "multiple")
+        await seed(engine, owner, 2)
+        async with asyncio.timeout(10), asyncio.TaskGroup() as group:
+            first = group.create_task(user.post(path(1)))
+            try:
+                await sender.started.wait()
+                second = group.create_task(user.post(path(2)))
+                while await approvals(engine) != {1: owner, 2: owner}:
+                    await asyncio.sleep(0.01)
+                assert not first.done() and not second.done()
+            finally:
+                sender.resume.set()
+        assert first.result().status_code == second.result().status_code == 200
+        assert [m.text for m in sender.messages] == ["승인 완료 · 문서 <1>", "승인 완료 · 문서 <2>"]
 
 
 class LocalSender:
@@ -241,6 +336,12 @@ async def main():
     with TemporaryDirectory() as temporary:
         root = Path(temporary)
         keys = certificate(root)
+        for revoke in ("logout", "login"):
+            for approve_first in (False, True):
+                folder = root / f"{revoke}-{approve_first}"
+                folder.mkdir()
+                await session_race(folder, keys, revoke, approve_first)
+        await parallel_approvals(root, keys)
         for name in ("permissions", "replacement", "tls", "starttls"):
             folder = root / name
             folder.mkdir()

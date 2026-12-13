@@ -50,4 +50,7 @@ if __name__ == "__main__":
     )
     if result.returncode or result.stdout or result.stderr:
         raise RuntimeError("HTTPS/SMTP checks failed or emitted unexpected output")
-    print("HTTPS approvals 2 | replacement 2 | TLS 6 | STARTTLS 6 | no service output")
+    print(
+        "HTTPS approvals 2 | session races 4 | parallel 2 | replacement 2 | "
+        "TLS 6 | STARTTLS 6 | no service output"
+    )

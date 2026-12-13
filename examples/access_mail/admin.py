@@ -2,13 +2,14 @@
 
 import asyncio
 import math
+import threading
 import time
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from html import escape
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException, Path
+from fastapi import Depends, FastAPI, HTTPException, Path, Request
 from fastapi.responses import JSONResponse
 from shared_authentication import Attempt, User, create_auth, metadata
 from shared_authorization import Authorizer
@@ -95,10 +96,24 @@ def notification(resource, rich):
     )
 
 
-def application(engine, origin: str, sender: Sender, *, rich=False, extra_policies=()):
-    app = FastAPI()
+def application(
+    engine, origin: str, sender: Sender, *, rich=False, extra_policies=(), session_lock=None
+):
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    sessions = asyncio.Lock() if session_lock is None else session_lock
+    submissions = threading.Lock()
+
+    async def ordered_session():
+        async with sessions:
+            yield
+
+    def submit(message):
+        # A cancelled HTTP waiter cannot release the running thread's slot.
+        with submissions:
+            return sender.send(message)
+
     auth = create_auth(async_sessionmaker(engine), origin=origin, limiter=LoginLimiter())
-    app.include_router(auth.router)
+    app.include_router(auth.router, dependencies=[Depends(ordered_session, scope="function")])
     gate = Authorizer(
         grants={"manager": ["approve"]},
         roles=lambda actor: [actor.role],
@@ -111,11 +126,7 @@ def application(engine, origin: str, sender: Sender, *, rich=False, extra_polici
         },
     )
 
-    @app.post("/requests/{request_id}/approve")
-    async def approve(
-        request_id: Annotated[int, Path(gt=0, le=2**63 - 1)],
-        user: Annotated[User, Depends(auth.current_user)],
-    ):
+    async def commit_approval(user, request_id):
         try:
             async with engine.begin() as connection:
                 # Reserve the SQLite writer before reading membership and ownership.
@@ -134,9 +145,17 @@ def application(engine, origin: str, sender: Sender, *, rich=False, extra_polici
         except SQLAlchemyError:
             raise HTTPException(503) from None
 
+        return message
+
+    @app.post("/requests/{request_id}/approve")
+    async def approve(request: Request, request_id: Annotated[int, Path(gt=0, le=2**63 - 1)]):
+        async with sessions:
+            user = await auth.current_user(request)
+            message = await commit_approval(user, request_id)
+
         # The approval is committed. Never retry even if the receipt is lost.
         try:
-            result = await asyncio.to_thread(sender.send, message)
+            result = await asyncio.to_thread(submit, message)
         except Exception:
             raise HTTPException(502, "approval committed, receipt unavailable") from None
         return JSONResponse(asdict(result), headers={"Cache-Control": "no-store"})

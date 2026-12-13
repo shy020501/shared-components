@@ -5,6 +5,7 @@ import hashlib
 import os
 import secrets
 import shutil
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -24,7 +25,14 @@ FILES = (
 
 
 def run(*args, **options):
-    subprocess.run(args, check=True, **options)
+    # Reap the in-flight command before cleaning its inputs, even on SIGTERM.
+    with subprocess.Popen(args, **options) as process:
+        if process.wait():
+            raise subprocess.CalledProcessError(process.returncode, args)
+
+
+def terminate(signum, frame):
+    raise SystemExit(128 + signum)
 
 
 def prepare(work):
@@ -139,6 +147,7 @@ def docker(work, context):
 
 
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, terminate)
     parser = argparse.ArgumentParser()
     parser.add_argument("--docker", action="store_true")
     args = parser.parse_args()
