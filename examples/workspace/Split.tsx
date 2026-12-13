@@ -1,4 +1,4 @@
-import { useState, useSyncExternalStore, type ReactNode } from "react";
+import { useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ResizablePanel, type Sizes } from "@shared-components/resizable-panel";
 
 const key = "studio.split.v1";
@@ -31,7 +31,17 @@ function restore() {
   return fallback;
 }
 
-export function Split({ files, preview }: { files: ReactNode; preview: ReactNode }) {
+export function Split({ files, preview, onResizingChange }: {
+  files: ReactNode;
+  preview: ReactNode;
+  onResizingChange: (active: boolean) => void;
+}) {
+  const pointer = useRef<number | null>(null);
+  function finish(event: { pointerId: number }) {
+    if (event.pointerId !== pointer.current) return;
+    pointer.current = null;
+    onResizingChange(false);
+  }
   const vertical = useSyncExternalStore(subscribe, () => narrow.matches);
   const [{ current, open }, setLayout] = useState<{ current: Sizes; open: Sizes }>(restore);
   const [failed, setFailed] = useState(false);
@@ -45,7 +55,15 @@ export function Split({ files, preview }: { files: ReactNode; preview: ReactNode
       setFailed(true);
     }
   }
-  return <section className="split" aria-label="자료 탐색">
+  return <section className="split" aria-label="자료 탐색"
+    onPointerDownCapture={({ target, pointerId }) => {
+      if (target instanceof Element && target.getAttribute("role") === "separator" &&
+          target.hasPointerCapture(pointerId)) {
+        pointer.current = pointerId;
+        onResizingChange(true);
+      }
+    }}
+    onLostPointerCapture={finish} onPointerUpCapture={finish} onPointerCancelCapture={finish}>
     <div className="tools">
       <button className="action" onClick={() => change(open)}>저장한 비율로 펼치기</button>
       <span>파일 {Math.round(current.files)}% · 미리보기 {Math.round(current.preview)}%</span>

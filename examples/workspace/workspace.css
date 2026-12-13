@@ -37,7 +37,7 @@
   margin-bottom: 1rem;
 }
 .studio .tools { color: #46635e; font-size: .9rem; }
-.studio :is(.action, .card, .explorer input) {
+.studio :is(.action, .explorer input) {
   color: var(--ink);
   font: inherit;
   background: white;
@@ -48,10 +48,15 @@
   max-width: 100%;
   box-sizing: border-box;
 }
-.studio :is(.action, .card) { cursor: pointer; }
-.studio :is(.action, .card):hover { background: #eff5f2; }
-.studio .card[aria-pressed="true"] { background: #d5f2e7; border-color: var(--accent); }
-.studio :is(.action, .card, .explorer input):focus-visible {
+.studio .action { cursor: pointer; }
+.studio .action:hover { background: #eff5f2; }
+.studio .card { padding: .375rem .5rem; border-inline-start: .2rem solid transparent; }
+.studio .card[aria-current="true"] {
+  background: #d5f2e7;
+  border-color: var(--accent);
+  font-weight: bold;
+}
+.studio :is(.action, [data-preview-title], .explorer input):focus-visible {
   outline: 3px solid #205db9;
   outline-offset: 2px;
 }

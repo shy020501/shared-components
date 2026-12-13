@@ -180,25 +180,45 @@ async function exercise(origin, width) {
   };
   const touch = (type, point) => cdp.send("Input.dispatchTouchEvent",
     { type: "touch" + type, touchPoints: point ? [point] : [] });
-  await separator.scrollIntoViewIfNeeded();
-  const grip = await point(separator);
-  if (width === 320) {
-    await touch("Start", grip);
-    await touch("Move", { ...grip, y: grip.y + 30 });
-    await touch("End");
-  } else {
-    await page.mouse.move(grip.x, grip.y);
-    await page.mouse.down();
-    await page.mouse.move(grip.x + 48, grip.y);
-    await page.mouse.up();
+  for (const pointer of ["mouse", "touch"]) {
+    for (const cancel of pointer === "touch" ? [true, false] : [false]) {
+      await separator.scrollIntoViewIfNeeded();
+      const grip = await point(separator);
+      const before = Number(await separator.getAttribute("aria-valuenow"));
+      const end = width === 320
+        ? { ...grip, y: grip.y + (pointer === "touch" && !cancel ? 30 : 22) }
+        : { ...grip, x: grip.x + (pointer === "mouse" ? 48 : 33) };
+      if (pointer === "touch") {
+        await touch("Start", grip);
+        await touch("Move", end);
+      } else {
+        await page.mouse.move(grip.x, grip.y);
+        await page.mouse.down();
+      }
+      await press("Control+k");
+      await frame();
+      assert.equal(await page.getByRole("dialog").count(), 0);
+      await focus(separator);
+      if (pointer === "touch") await touch(cancel ? "Cancel" : "End");
+      else {
+        await page.mouse.move(end.x, end.y);
+        await page.mouse.up();
+      }
+      await frame();
+      await focus(separator);
+      const changed = await separator.getAttribute("aria-valuenow");
+      if (!cancel) assert(Number(changed) > before);
+      await press("Control+k");
+      await command.waitFor();
+      await focus(command);
+      await press("Escape");
+      await focus(separator);
+      await page.reload();
+      await frame();
+      assert.equal(await separator.getAttribute("aria-valuenow"), changed);
+      console.log(width, pointer, cancel ? "cancel" : "end", "command interlock passed", changed);
+    }
   }
-  await frame();
-  await focus(separator);
-  const changed = await separator.getAttribute("aria-valuenow");
-  assert(Number(changed) > 45);
-  await page.reload();
-  await frame();
-  assert.equal(await separator.getAttribute("aria-valuenow"), changed);
   async function drag(input, name, action) {
     const handle = button(name + " 이동");
     const target = action === "sort" ? button(sound + " 이동") : page.getByText("빈 그룹");
@@ -244,6 +264,24 @@ async function exercise(origin, width) {
     await drag(input, cover, "cross");
     await order([sound, memo], [cover]);
     await checkAddress("sound,memo~cover", "sound");
+    // A cross-group re-render replaces the focused button on each navigation.
+    await page.goBack();
+    await order([sound, cover, memo], []);
+    await focus(button(cover + " 이동"));
+    await page.goForward();
+    await order([sound, memo], [cover]);
+    await focus(button(cover + " 이동"));
+    await press("Control+k");
+    await command.waitFor();
+    await page.goBack();
+    await frame();
+    await focus(command);
+    await press("Escape");
+    await order([sound, cover, memo], []);
+    await focus(button(cover + " 이동"));
+    await page.goForward();
+    await order([sound, memo], [cover]);
+    await focus(button(cover + " 이동"));
     const shared = await context.newPage();
     await shared.goto(page.url());
     assert.equal(await shared.getByRole("list", { name: "검토 중" }).textContent(), "이동" + cover);
@@ -263,7 +301,7 @@ async function exercise(origin, width) {
     console.log(width, input, "cancel/deny/sort/empty[0], copied URL/reload/back/forward passed");
   }
 
-  await button(cover).click();
+  await tree(cover).click();
   await status("미리보기 준비 완료");
   await checkAddress(null, null);
   await page.goBack();
@@ -292,6 +330,55 @@ async function exercise(origin, width) {
     await status("미리보기 준비 완료");
   }
   console.log(width, "3 unmounts, listeners", open, "→", closed, "live URLs 0");
+  // Only recover lost focus. Keep the dialog or an unrelated focus target intact.
+  await tree("여름 앨범").press("Enter");
+  await tree(cover).click();
+  await button("확대").focus();
+  await page.goBack();
+  const folderHint = page.getByText("폴더 안에서 미리 볼 파일을 선택하세요.");
+  await folderHint.waitFor();
+  await focus(folderHint);
+  await press("Tab");
+  await focus(button(cover + " 이동"));
+  await folderHint.focus();
+  await page.goForward();
+  await status("미리보기 준비 완료");
+  await focus(role("heading", cover));
+  await search.focus();
+  await page.goBack();
+  await folderHint.waitFor();
+  await focus(search);
+  await page.goForward();
+  await status("미리보기 준비 완료");
+  await focus(search);
+  await button("확대").focus();
+  await button("작업 공간 닫기").focus();
+  await page.goBack();
+  await folderHint.waitFor();
+  await focus(button("작업 공간 닫기"));
+  await page.goForward();
+  await status("미리보기 준비 완료");
+  await focus(button("작업 공간 닫기"));
+  for (const cancel of ["escape", "touch"]) {
+    await tree(memo).click();
+    await tree(cover).click();
+    await button("확대").focus();
+    await press("Control+k");
+    await command.waitFor();
+    await page.goBack();
+    await frame();
+    await focus(command);
+    if (cancel === "escape") await press("Escape");
+    else await button("닫기").tap();
+    await status("지원하지 않습니다");
+    await frame();
+    await focus(role("heading", memo));
+  }
+  const cards = page.getByRole("article");
+  assert.equal(await cards.filter({ hasText: memo }).getAttribute("aria-current"), "true");
+  assert.equal(await cards.count(), 3);
+  assert.equal(await cards.locator("button, input, select, textarea, a, [tabindex]").count(), 0);
+  console.log(width, "noninteractive cards, focus on navigation and modal dismissal passed");
   await page.goto(origin + "/?asset=bad&cards=cover,sound~memo");
   await order([cover, sound, memo], []);
   assert.equal(await tree(cover).getAttribute("aria-selected"), "true");
@@ -322,7 +409,7 @@ async function exercise(origin, width) {
   await page.getByText("실행하지 못했습니다. 다시 시도하세요.").waitFor();
   await press("Escape");
   await focus(button("명령 열기"));
-  console.log(width, "pointer size", changed, "invalid URL, lost opener and denied writes passed");
+  console.log(width, "invalid URL, lost opener and denied writes passed");
   await context.close();
   assert.deepEqual(errors, []);
 }
