@@ -1,0 +1,66 @@
+.desk {
+  padding: var(--pg-space);
+  border-radius: var(--pg-radius);
+  border: 1px solid var(--pg-line);
+  background: var(--pg-surface);
+  word-break: keep-all;
+}
+.desk-bar, .desk-mast, .desk-link, .desk-deadline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .4rem 1rem;
+}
+.desk-bar { border-bottom: 1px solid var(--pg-line); padding-bottom: 1.2rem; }
+.desk-bar strong { display: flex; align-items: center; gap: .65rem; font-size: 1.15rem; }
+.desk-bar strong::before {
+  content: "";
+  flex: none;
+  width: 1.45rem;
+  height: 1.45rem;
+  background: var(--pg-accent);
+  border-radius: 50% 0;
+}
+.desk-bar span, .desk-deadline, .desk-queue article span, .desk-note {
+  font-size: .875rem;
+  color: var(--pg-muted);
+}
+.desk-deadline { margin: 1.25rem .9rem .5rem; border-top: 1px solid var(--pg-line); padding-top: 1rem; }
+.desk-queue { container-type: inline-size; }
+.desk-queue h1 { margin: .25rem 0 .5rem; font-size: 1.375rem; letter-spacing: -.035em; }
+.desk-queue h1 span { color: var(--pg-accent); margin-left: .1rem; }
+.desk-queue article {
+  display: grid;
+  grid-template-columns: min(22%, 5.5rem) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .25rem 1rem;
+  padding: 1rem 0;
+}
+.desk-queue article + article { border-top: 1px solid var(--pg-line); }
+.desk-queue h2 { font-size: 1.05rem; margin: 0 0 .2rem; letter-spacing: -.02em; }
+.desk-cover { display: block; width: 100%; border-radius: 6px; }
+.desk-edition .desk-mast {
+  justify-content: center;
+  flex-direction: column;
+  border-block: 2px solid;
+  padding: .75rem 0;
+}
+.desk-mast strong { font: bold 1.8rem/1.3 "Noto Serif CJK KR", serif; letter-spacing: -.06em; }
+.desk-mast span { font-size: .85rem; letter-spacing: .1em; }
+.desk-link span { font-size: .9rem; font-variant-numeric: tabular-nums; }
+.desk-link[data-current="true"] span { text-decoration: underline; }
+.desk-note { display: flex; gap: .75rem; flex-wrap: wrap; margin: .85rem 0; }
+.desk-note b { color: var(--pg-accent); }
+.desk-queue .desk-feature { grid-template-columns: 38% minmax(0, 1fr); }
+.desk-feature .desk-cover { grid-row: span 2; max-height: 14rem; }
+.desk-feature h2 { font: bold 1.6rem/1.35 "Noto Serif CJK KR", serif; }
+.desk-feature p { font-size: .95rem; margin: .6rem 0; }
+@container (max-width: 26rem) {
+  .desk-queue article { grid-template-columns: 24% minmax(0, 1fr); column-gap: .75rem; }
+  .desk-cover { grid-row: span 2; }
+  .desk-queue .desk-feature { grid-template-columns: 100%; gap: .65rem; }
+}
+@container (max-width: 12rem) {
+  .desk-queue article { grid-template-columns: minmax(0, 1fr); }
+}
