@@ -275,6 +275,25 @@ try {
   assert.deepEqual(await page.locator("#nested").evaluate(el =>
     [getComputedStyle(el).listStyleType, getComputedStyle(el.querySelector("span")).minHeight]),
     ["decimal", "0px"]);
+  // Move focus in the same task, before the engine delivers dragstart.
+  const beforeStart = await listeners();
+  assert(await handle("b").evaluate(el => {
+    el.focus();
+    const accepted = !el.dispatchEvent(new KeyboardEvent("keydown", {
+      key: " ", code: "Space", bubbles: true, cancelable: true, composed: true,
+    }));
+    document.querySelector("input").focus();
+    return accepted;
+  }));
+  await page.evaluate(() => new Promise(resolve =>
+    requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve)))));
+  await press("Space");
+  assert.equal(await search.inputValue(), " ");
+  assert(await search.evaluate(el => el.matches(":focus")));
+  assert.deepEqual(await events(), []);
+  assert.equal(await preview.count(), 0);
+  assert.deepEqual(await listeners(), beforeStart);
+  await search.fill("");
   await start("keyboard", "b");
   await press("ArrowRight");
   await waitStatus("empty 1번째");
@@ -304,23 +323,25 @@ try {
     await focused("other");
   }
 
-  for (const reaction of ["deny", "state", "replace", "unmount"]) {
+  for (const reaction of ["grant", "revoke", "deny", "state", "replace", "unmount"]) {
     await page.goto(url);
     await start("mouse", "b");
     await page.evaluate(reaction => {
       window.config.reaction = reaction;
-      if (reaction === "unmount") window.config.policy = "deny";
+      if (["grant", "revoke", "unmount"].includes(reaction)) window.config.policy = "deny";
     }, reaction);
     await cdp.send("Input.dispatchMouseEvent", {
       type: "mouseReleased", button: "left", ...await point(empty),
     });
     await preview.waitFor({ state: "detached" });
     const reason = reaction === "replace" ? "changed" : "denied";
-    assert.deepEqual(await terminal(), reaction === "unmount" ? [] : [["cancel", { ...origin, reason }]]);
-    if (reaction === "deny" || reaction === "state") {
+    const outcome = reaction === "grant" ? ["drop", proposal] : ["cancel", { ...origin, reason }];
+    assert.deepEqual(await terminal(), reaction === "unmount" ? [] : [outcome]);
+    if (["grant", "revoke", "deny", "state"].includes(reaction)) {
       const visits = (await events()).filter(([name, value]) =>
         name === "move" && value.move.to.groupId === "empty");
-      assert.deepEqual(visits.map(([, value]) => value.allowed), [true, false]);
+      const granting = reaction === "grant" || reaction === "revoke";
+      assert.deepEqual(visits.map(([, value]) => value.allowed), [!granting, granting]);
     }
     assert.deepEqual(await page.evaluate(() => window.original), original);
   }

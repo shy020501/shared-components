@@ -24,6 +24,7 @@ Object.assign(window, { events, config, original, unmount: () => root.unmount() 
 function Harness() {
   const [groups, setGroups] = useState<DragDropProps["groups"]>(original);
   const [blocked, setBlocked] = useState(false);
+  const [granted, setGranted] = useState(false);
   const [english, setEnglish] = useState(false);
   Object.assign(window, { setGroups, setEnglish });
   return <DragDrop groups={groups} className="custom"
@@ -42,14 +43,15 @@ function Harness() {
       events.push(["move", s]);
       if (s.move.to.groupId !== "empty") return;
       if (s.allowed && config.reaction === "deny") config.policy = "deny";
-      if (s.allowed && config.reaction === "state") setBlocked(true);
+      if (!s.allowed && ["grant", "revoke"].includes(config.reaction)) setGranted(true);
+      if (s.allowed && ["state", "revoke"].includes(config.reaction)) setBlocked(true);
       if (s.allowed && config.reaction === "replace") setGroups([original[0]]);
       if (!s.allowed && config.reaction === "unmount") root.unmount();
     }}
     canMove={() => {
       if (config.policy === "throw") throw Error("private");
       if (config.policy === "invalid") return 1 as unknown as boolean;
-      return !blocked && config.policy === "allow";
+      return !blocked && (granted || config.policy === "allow");
     }}
     onDrop={s => events.push(["drop", s])}
     onCancel={s => events.push(["cancel", s])} />;

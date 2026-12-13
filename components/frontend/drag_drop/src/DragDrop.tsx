@@ -111,11 +111,16 @@ export function DragDrop(props: DragDropProps) {
     if (!final || active.current !== session) return;
     if (session.order !== validate(latest.current)) return finish(session, "changed");
     if (same(session.start.from, to)) return finish(session, "unchanged");
-    if (!allowed || !permits(latest.current, move)) {
-      report(session, move, false, true);
-      return finish(session, "denied");
+    let decision = permits(latest.current, move);
+    if (decision !== allowed) {
+      // Report both possible states at most once on release. Even if the
+      // host flips policy again, no notification may follow the final check.
+      report(session, move, decision, true);
+      if (active.current !== session) return;
+      if (session.order !== validate(latest.current)) return finish(session, "changed");
+      decision = permits(latest.current, move);
     }
-    finish(session);
+    finish(session, decision ? undefined : "denied");
   }
 
   function finish(session: Session, reason?: Reason, restoreFocus = true) {
@@ -163,7 +168,12 @@ export function DragDrop(props: DragDropProps) {
       onDragStart={({ operation, nativeEvent }, manager) => {
         const key = operation.source?.id;
         const from = destination(props.groups, key);
-        if (!from || typeof key !== "string") return;
+        // The host may have changed focus since the sensor accepted Space.
+        if (!from || typeof key !== "string" ||
+            (nativeEvent instanceof KeyboardEvent && !operation.source?.handle?.matches(":focus"))) {
+          manager.actions.stop({ canceled: true });
+          return;
+        }
         const start = Object.freeze({ itemId: key.slice("item:".length), from: Object.freeze(from) });
         const session = { manager, start, order };
         active.current = session;
