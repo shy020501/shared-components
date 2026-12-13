@@ -1,6 +1,6 @@
 import { Fragment, useId, useLayoutEffect, useReducer, useRef, useState } from "react";
-import { Group, Panel, Separator, type GroupImperativeHandle, type PanelImperativeHandle } from "react-resizable-panels";
-import { collapse, equalSizes, fits, fromEngine, restore, same, validate,
+import { Group, Panel, Separator, type GroupImperativeHandle } from "react-resizable-panels";
+import { collapse, equalSizes, fits, fromEngine, moveBoundary, restore, same, validate,
   type ResizablePanelProps, type Sizes } from "./layout";
 import { usePointerResize } from "./usePointerResize";
 import "./panels.css";
@@ -27,7 +27,6 @@ function Split({
     : fits(panels, local) ? local : equalSizes(panels);
   const layout = Object.fromEntries(panels.map(({ id }) => [domIds.get(id)!, current[id]]));
   const previous = useRef(current);
-  const engines = useRef(new Map<string, PanelImperativeHandle>());
   const [display, setDisplay] = useState(layout);
   const [zeroPixels, setZeroPixels] = useState<ReadonlySet<string>>(new Set());
   const history = useRef(new Map<string, Sizes>());
@@ -38,14 +37,14 @@ function Split({
 
   const revision = JSON.stringify(panels.map(({ id, min, max, collapsible }) =>
     [id, current[id], min, max, collapsible]));
-  const pointer = usePointerResize(element, revision, horizontal, blocked, (handle, size) => {
-    const engine = engines.current.get(handle.getAttribute("aria-controls")!);
-    if (!engine || !group.current) return;
-    const before = group.current.getLayout();
-    engine.resize(size + "%");
-    const result = group.current.getLayout();
-    if (!same(before, result)) acceptLayout(result);
-  });
+  function project(handle: HTMLDivElement, delta: number, key = false) {
+    const index = panels.findIndex(({ id }) => domIds.get(id) === handle.getAttribute("aria-controls"));
+    if (index < 0) return { sizes: current, offset: 0 };
+    const id = panels[index].id;
+    const next = moveBoundary(panels, current, index, Number(delta.toFixed(3)), key);
+    return { sizes: next, offset: next[id] - current[id] };
+  }
+  const pointer = usePointerResize(element, revision, horizontal, blocked, project, propose);
 
   function acceptLayout(result: Sizes) {
     reconcile();
@@ -67,6 +66,34 @@ function Split({
     observer.observe(node);
     return () => observer.disconnect();
   }, [horizontal, ids.length]);
+
+  // The engine includes borrowing across earlier separators in its bounds.
+  // A collapse gap can make those limits unreachable with the prefix anchored.
+  // Keep the engine's separator, controls, focus and current value. Reconcile
+  // just the two limits when its own layout subscription repaints them.
+  useLayoutEffect(() => {
+    const handles = element.current!.querySelectorAll(":scope > .sc-panel-handle");
+    const limits = Array.from(handles, (handle, i) => {
+      const id = panels[i].id;
+      const low = moveBoundary(panels, current, i, -100, true)[id];
+      const high = moveBoundary(panels, current, i, 100, true)[id];
+      return { handle, low, high };
+    });
+    function sync() {
+      for (const { handle, low, high } of limits) {
+        const now = Number(handle.getAttribute("aria-valuenow"));
+        const min = String(Math.min(now, Number(low.toFixed(3))));
+        const max = String(Math.max(now, Number(high.toFixed(3))));
+        if (handle.getAttribute("aria-valuemin") !== min) handle.setAttribute("aria-valuemin", min);
+        if (handle.getAttribute("aria-valuemax") !== max) handle.setAttribute("aria-valuemax", max);
+      }
+    }
+    const observer = new MutationObserver(sync);
+    for (const handle of handles) observer.observe(handle, { attributes: true,
+      attributeFilter: ["aria-valuemin", "aria-valuemax", "aria-valuenow"] });
+    sync();
+    return () => observer.disconnect();
+  }, [revision, display]);
 
   // Track only committed transitions. A rejected controlled proposal must never
   // replace the last expanded snapshot. Also reconcile after a rejected gesture.
@@ -143,11 +170,6 @@ function Split({
             <Panel id={domIds.get(id)} role="region" aria-label={label}
               minSize={min + "%"} maxSize={max + "%"} collapsible={collapsible}
               className="sc-panel-scroll"
-              panelRef={api => {
-                const key = domIds.get(id)!;
-                if (api) engines.current.set(key, api);
-                else engines.current.delete(key);
-              }}
               onResize={({ inPixels }) => setZeroPixels(previous => {
                 if (previous.has(id) === (inPixels === 0)) return previous;
                 const next = new Set(previous);
@@ -168,6 +190,14 @@ function Split({
                   } else if (event.key === "Enter" && collapsible) {
                     event.preventDefault();
                     toggle(id);
+                  } else {
+                    const delta = event.key === "Home" ? -100 : event.key === "End" ? 100
+                      : event.key === (horizontal ? "ArrowLeft" : "ArrowUp") ? -5
+                      : event.key === (horizontal ? "ArrowRight" : "ArrowDown") ? 5 : 0;
+                    if (delta) {
+                      event.preventDefault();
+                      propose(project(event.currentTarget, delta, true).sizes);
+                    }
                   }
                 }}>
                 <span aria-hidden="true" inert>

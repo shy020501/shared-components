@@ -9,13 +9,14 @@ languages: [TypeScript]
 frameworks: [React]
 features:
   - 분리선을 제외한 축의 퍼센트를 사용하고 균등 기본값을 최소·최대 범위로 재분배한다.
+  - 선택한 분리선 바로 앞 패널과 그 뒤 패널 사이에서만 공간을 옮기고 실제 조절 가능한 범위를 안내한다.
   - 접기 전 전체 배치를 보관하고 호스트 제어값과 실제 조작 이벤트를 구분한다.
   - 기본·맞춤 분리선의 마우스·터치·방향키·Home·End와 접기 버튼, 공간 부족 안내를 제공한다.
 runtime:
   node: ">=24"
 requirements:
   - Node 24 이상, npm 11, React와 DOM 한 쌍, ESM·TSX·CSS를 처리하는 호스트 번들러가 필요하다.
-  - 브라우저 DOM, Flexbox, Grid, ResizeObserver, Pointer Events와 inert가 필요하다.
+  - 브라우저 DOM, Flexbox, Grid, ResizeObserver, MutationObserver, Pointer Events와 inert가 필요하다.
   - 정적 배포에 non-root 읽기 권한이면 충분하다. 추가 OS·CPU 제약, 환경변수, 외부 서비스, 저장소는 없다.
 dependencies:
   external:

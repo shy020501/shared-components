@@ -250,3 +250,67 @@ test("prevents focus on content rounded to zero and reports impossible expansion
   expect(screen.getByRole("status").textContent).toContain("제한");
   expect(change).not.toHaveBeenCalled();
 });
+
+test("anchors the prefix on Home/End and steps across a collapsed sibling in both directions", async () => {
+  const change = vi.fn();
+  render(<ResizablePanel panels={[left, right, { ...left, id: "c", min: 25 }]}
+    initialSizes={{ a: 45, b: 30, c: 25 }} onSizesChange={change} />);
+  const second = screen.getAllByRole("separator")[1];
+  second.focus();
+  await userEvent.setup().keyboard("{ArrowRight}{ArrowLeft}{Home}{Home}{End}{End}");
+  expect(change.mock.calls).toEqual([
+    [{ a: 45, b: 55, c: 0 }], [{ a: 45, b: 30, c: 25 }],
+    [{ a: 45, b: 0, c: 55 }], [{ a: 45, b: 55, c: 0 }],
+  ]);
+  expect(document.activeElement).toBe(second);
+});
+
+test("does not move a fixed separator or send a proposal rejected by the limits", async () => {
+  const change = vi.fn();
+  render(<ResizablePanel panels={[left, { ...right, min: 30, max: 30 }, { ...left, id: "c" }]}
+    sizes={{ a: 40, b: 30, c: 30 }} onSizesChange={change} />);
+  const second = screen.getAllByRole("separator")[1];
+  second.focus();
+  await userEvent.setup().keyboard("{ArrowLeft}{ArrowRight}{Home}{End}");
+  expect(change).not.toHaveBeenCalled();
+  expect(second.getAttribute("aria-valuemin")).toBe("30");
+  expect(second.getAttribute("aria-valuemax")).toBe("30");
+});
+
+test("a constraint on the primary prevents borrowing space from its predecessor", async () => {
+  const change = vi.fn();
+  render(<ResizablePanel panels={[left, { ...right, max: 45 }, { ...left, id: "c", min: 20 }]}
+    sizes={{ a: 50, b: 30, c: 20 }} onSizesChange={change} />);
+  const second = screen.getAllByRole("separator")[1];
+  second.focus();
+  await userEvent.setup().keyboard("{ArrowRight}{End}");
+  expect(change).not.toHaveBeenCalled();
+  expect(second.getAttribute("aria-valuemax")).toBe("30");
+});
+
+test("Home stops at the expanded minimum when the opposite side cannot take a full collapse", async () => {
+  const change = vi.fn();
+  render(<ResizablePanel panels={[{ ...left, min: 30 }, { ...right, max: 80 }]}
+    initialSizes={{ a: 60, b: 40 }} onSizesChange={change} />);
+  const separator = screen.getByRole("separator");
+  expect(separator.getAttribute("aria-valuemin")).toBe("30");
+  separator.focus();
+  await userEvent.setup().keyboard("{Home}{Home}");
+  expect(change.mock.calls).toEqual([[{ a: 30, b: 70 }]]);
+});
+
+test("restores the effective range after the host relaxes the middle panel limit", async () => {
+  const change = vi.fn();
+  const view = (max: number) => <ResizablePanel
+    panels={[left, { ...right, max }, { ...left, id: "c", min: 20 }]}
+    sizes={{ a: 50, b: 30, c: 20 }} onSizesChange={change} />;
+  const ui = render(view(45));
+  const separator = screen.getAllByRole("separator")[1];
+  expect(separator.getAttribute("aria-valuemax")).toBe("30");
+  ui.rerender(view(50));
+  expect(separator.getAttribute("aria-valuemax")).toBe("50");
+  separator.focus();
+  await userEvent.setup().keyboard("{End}");
+  expect(change.mock.calls).toEqual([[{ a: 50, b: 50, c: 0 }]]);
+  expect(separator.getAttribute("aria-valuenow")).toBe("30");
+});

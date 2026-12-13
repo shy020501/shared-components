@@ -1,22 +1,23 @@
 import { useLayoutEffect, useRef, type PointerEvent, type RefObject } from "react";
+import type { Sizes } from "./layout";
 
 type Drag = {
   handle: HTMLDivElement;
   pointerId: number;
   origin: number;
   available: number;
-  initial: number;
-  next: number;
+  next?: Sizes;
 };
 
 // The engine suppresses the next document click even on mid-drag removal.
-// Own capture on our handles only, then use Panel.resize for the actual layout.
+// Own capture on our handles only, and commit exactly the map used to preview.
 export function usePointerResize(
   element: RefObject<HTMLDivElement | null>,
   revision: string,
   horizontal: boolean,
   blocked: boolean,
-  resize: (handle: HTMLDivElement, size: number) => void,
+  project: (handle: HTMLDivElement, delta: number) => { sizes: Sizes; offset: number },
+  commit: (next: Sizes) => void,
 ) {
   const active = useRef<Drag | null>(null);
 
@@ -49,10 +50,9 @@ export function usePointerResize(
       const available = Array.from(group.children).reduce((sum, node) =>
         node.getAttribute("role") === "region" ? sum + node.getBoundingClientRect()[axis] : sum, 0);
       if (!available) return;
-      const initial = Number(handle.getAttribute("aria-valuenow"));
       handle.setPointerCapture(event.pointerId);
-      active.current = { handle, pointerId: event.pointerId, available, initial,
-        origin: horizontal ? event.clientX : event.clientY, next: initial };
+      active.current = { handle, pointerId: event.pointerId, available,
+        origin: horizontal ? event.clientX : event.clientY };
       handle.focus({ preventScroll: true });
     }
     view.addEventListener("pointerdown", start, true);
@@ -68,12 +68,11 @@ export function usePointerResize(
   function move(event: PointerEvent<HTMLDivElement>) {
     const drag = active.current;
     if (!drag || event.pointerId !== drag.pointerId || event.currentTarget !== drag.handle) return;
-    const { handle, available, initial, origin } = drag;
+    const { handle, available, origin } = drag;
     const delta = (horizontal ? event.clientX : event.clientY) - origin;
-    const min = Number(handle.getAttribute("aria-valuemin"));
-    const max = Number(handle.getAttribute("aria-valuemax"));
-    drag.next = Math.min(max, Math.max(min, initial + delta * 100 / available));
-    handle.style.setProperty("--sc-drag-offset", (drag.next - initial) * available / 100 + "px");
+    const { sizes, offset } = project(handle, delta * 100 / available);
+    drag.next = sizes;
+    handle.style.setProperty("--sc-drag-offset", offset * available / 100 + "px");
     handle.setAttribute("data-preview", "");
   }
 
@@ -82,7 +81,7 @@ export function usePointerResize(
     if (!drag || event.pointerId !== drag.pointerId || event.currentTarget !== drag.handle) return;
     if (event.type === "pointerup") move(event);
     discard();
-    if (drag.next !== drag.initial) resize(drag.handle, drag.next);
+    if (drag.next) commit(drag.next);
   }
 
   return { onPointerMove: move, onPointerUp: finish, onPointerCancel: finish,

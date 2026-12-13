@@ -7,6 +7,7 @@ import { chromium } from "playwright-core";
 const { outputFiles } = await build({
   stdin: {
     loader: "tsx", resolveDir: process.cwd(), contents: `
+      import { useState } from "react";
       import { createRoot } from "react-dom/client";
       import { flushSync } from "react-dom";
       import { ResizablePanel } from "@shared-components/resizable-panel";
@@ -19,6 +20,24 @@ const { outputFiles } = await build({
         const root = createRoot(document.querySelector("#root"));
         const log = next => window.events.push(next);
         window.events = [];
+        let sequence = 0;
+        function Trio({ vertical, c, fixed, start, controlled }) {
+          const initial = { a: start[0], b: start[1], c: start[2] };
+          const [sizes, setSizes] = useState(initial);
+          window.restore = () => flushSync(() => setSizes(initial));
+          return <ResizablePanel orientation={vertical ? "vertical" : "horizontal"}
+            panels={[{ id: "a", label: "A", content: "A" },
+              { id: "b", label: "B", content: "B", min: fixed ? 30 : 0, max: fixed ? 30 : 100 },
+              { id: "c", label: "C", content: "C", min: c, collapsible: true }]}
+            initialSizes={initial} sizes={controlled ? sizes : undefined}
+            onSizesChange={next => { log(next); if (controlled) setSizes(next); }}
+            renderHandle={vertical ? ({beforeId}) => beforeId : undefined} />;
+        }
+        window.trio = props => {
+          window.events = [];
+          document.querySelector("#root").dir = props.controlled ? "rtl" : "ltr";
+          flushSync(() => root.render(<Trio key={++sequence} {...props} />));
+        };
         window.fixture = ({ a, vertical, triple, rtl, custom, fixed, limit }) => {
           document.querySelector("#root").dir = rtl ? "rtl" : "ltr";
           const panels = [
@@ -89,6 +108,13 @@ function observeResources() {
     observe(...args) { observers.add(this); return super.observe(...args); }
     disconnect() { observers.delete(this); return super.disconnect(); }
   };
+  window.MutationObserver = class extends MutationObserver {
+    observe(...args) {
+      if (args[0].classList?.contains("sc-panel-handle")) observers.add(this);
+      return super.observe(...args);
+    }
+    disconnect() { observers.delete(this); return super.disconnect(); }
+  };
   const capture = Element.prototype.setPointerCapture;
   Element.prototype.setPointerCapture = function (id) {
     captures.set(id, this);
@@ -123,7 +149,7 @@ async function exercise(page, width, vertical) {
   await show(1);
   await settle();
   const mounted = await resources();
-  assert(mounted.listeners.length > baseline.listeners.length && mounted.observers >= 2);
+  assert(mounted.listeners.length > baseline.listeners.length && mounted.observers >= 3);
   assert(mounted.listeners.includes("pointercancel"));
   const name = vertical ? "개요" : "목록";
   const start = vertical ? 25 : 30;
@@ -492,6 +518,100 @@ async function edges(page) {
   assert.equal(await count(), before + 1);
   assert.deepEqual(await page.evaluate(() => window.events.at(-1)), { a: 35, b: 65 });
   console.log("replacement, RTL, thirds, hidden focus, 72/50/72 passed");
+  // A panel-level resize can borrow from the wrong side of a separator.
+  // Compare both physical boundaries, the preview, and the complete host map.
+  await page.setViewportSize({ width: 516, height: 800 });
+  const separators = page.getByRole("separator");
+  const positions = vertical => separators.evaluateAll((nodes, axis) =>
+    nodes.map(el => el.getBoundingClientRect()[axis]), vertical ? "y" : "x");
+  for (const vertical of [false, true]) {
+    const forward = vertical ? "ArrowDown" : "ArrowRight";
+    const backward = vertical ? "ArrowUp" : "ArrowLeft";
+    for (const [c, fixed, start, expected, key, distance] of [
+      [30, false, [40,30,30], [40,60,0], "End", 0.31],
+      [20, false, [50,30,20], [50,50,0], forward, 0.145],
+      [20, false, [50,50,0], [50,30,20], backward, -0.145],
+      [20, false, [50,30,20], [50,0,50], "Home", -0.31],
+      [25, false, [45,30,25], [45,55,0], "End", 0.25],
+      [25, false, [45,55,0], [45,30,25], backward, -0.25],
+      [25, false, [45,30,25], [45,25,30], backward, -0.05],
+      [0, true, [40,30,30], [70,30,0], "End", 0.31],
+    ]) {
+      const controlled = c === 25;
+      await page.setViewportSize({ width: controlled ? 464 : 516, height: 800 });
+      const pivot = fixed ? 0 : 1;
+      const target = separators.nth(pivot);
+      for (const method of ["mouse", "touch", "key"]) {
+        await page.evaluate(props => window.trio(props), { vertical, c, fixed, start, controlled });
+        if (controlled && vertical) {
+          await page.locator(".sc-resizable").evaluate(el => {
+            const toolbar = el.querySelector(".sc-panel-actions").getBoundingClientRect().height;
+            el.style.height = (400 + 48 + toolbar) + "px";
+          });
+        }
+        await settle();
+        const before = await positions(vertical);
+        const available = await target.evaluate((el, axis) =>
+          el.parentElement.getBoundingClientRect()[axis] - 48, vertical ? "height" : "width");
+        if (controlled) assert.equal(available, 400);
+        const delta = available * (expected[pivot] - start[pivot]) / 100;
+        const edge = delta > 0 ? "aria-valuemax" : "aria-valuemin";
+        assert.equal(Number(await target.getAttribute("aria-valuenow")), start[pivot]);
+        if (key === "Home" || key === "End") {
+          assert.equal(Number(await target.getAttribute(edge)), expected[pivot]);
+        }
+        if (method === "key") {
+          await target.press(key);
+        } else {
+          const from = await center(target);
+          const to = { ...from };
+          to[vertical ? "y" : "x"] += available * distance;
+          if (method === "mouse") {
+            await page.mouse.move(from.x, from.y);
+            await page.mouse.down();
+            if (controlled && Math.abs(distance) === 0.25) {
+              const small = { ...from };
+              small[vertical ? "y" : "x"] += Math.sign(distance) * 20;
+              await page.mouse.move(small.x, small.y);
+              await settle();
+              assert.equal(await target.evaluate(el => el.style.getPropertyValue("--sc-drag-offset")), "0px");
+              assert.equal(await count(), 0);
+            }
+            await page.mouse.move(to.x, to.y, { steps: 3 });
+          } else {
+            await touch("touchStart", from);
+            await touch("touchMove", to);
+          }
+          await settle();
+          const preview = await target.evaluate(el => parseFloat(el.style.getPropertyValue("--sc-drag-offset")));
+          assert(Math.abs(preview - delta) < 1, JSON.stringify({ method, vertical, start, preview, delta }));
+          assert.equal(await count(), 0);
+          if (method === "mouse") await page.mouse.up();
+          else await touch("touchEnd");
+        }
+        await settle();
+        assert.deepEqual(await page.evaluate(() => window.events),
+          [{ a: expected[0], b: expected[1], c: expected[2] }], JSON.stringify({ method, vertical, start }));
+        const after = await positions(vertical);
+        for (let i = 0; i < 2; i++) {
+          const shift = available * (start[2] - expected[2]) / 100;
+          assert(Math.abs(after[i] - before[i] - (i === 0 && !fixed ? 0 : shift)) < 1);
+          assert.equal(await separators.nth(i).getAttribute("aria-valuenow"), String(expected[i]));
+          assert.equal(await separators.nth(i).getAttribute("aria-valuetext"), expected[i] + "%");
+        }
+        assert.equal((await page.evaluate(() => window.resources())).captures, 0);
+        if (controlled) {
+          await page.evaluate(() => window.restore());
+          await settle();
+          assert.deepEqual(await positions(vertical), before);
+          assert.equal(await count(), 1);
+          assert.equal(await target.getAttribute("aria-valuenow"), String(start[pivot]));
+        }
+      }
+    }
+  }
+  console.log("two separator positions, snap preview, host maps and RTL restore: 48 cases passed");
+
 }
 
 let browser;

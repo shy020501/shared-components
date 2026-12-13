@@ -123,3 +123,49 @@ export function fromEngine(panels: readonly Pane[], values: number[]) {
   return distribute(panels, panels.map(({ min = 0, max = 100 }, i) =>
     fixed[i] ? 0 : Math.max(min, Math.min(max, values[i]))), fixed);
 }
+
+// Pointer input crosses a collapsed gap at its midpoint. A single arrow must
+// also be able to cross a gap wider than the keyboard step in either direction.
+function bounded(pane: Pane, before: number, requested: number, key: boolean) {
+  const { min = 0, max = 100, collapsible } = pane;
+  if (collapsible && requested < min - tolerance) {
+    if (key && before === 0 && requested > 0) return min;
+    if (key && before === min) return 0;
+    if (requested < min / 2) return 0;
+  }
+  return Math.min(max, Math.max(min, requested));
+}
+
+// Panel.resize targets a size, not a particular separator. Anchor the prefix
+// and transfer space only across the selected boundary, nearest sibling first.
+export function moveBoundary(panels: readonly Pane[], sizes: Sizes, index: number,
+  delta: number, key: boolean): Sizes {
+  const primary = panels[index];
+  const start = sizes[primary.id];
+  const goal = bounded(primary, start, start + delta, key);
+  if (Math.abs(goal - start) < tolerance) return sizes;
+  const next = { ...sizes };
+  let size = start;
+  for (const pane of panels.slice(index + 1)) {
+    const remaining = goal - size;
+    if ((goal - start) * remaining <= 0 || Math.abs(remaining) < tolerance) break;
+    const before = sizes[pane.id];
+    let after = bounded(pane, before, before - remaining, key);
+    // A snap may require more space than the primary can give or take.
+    // Keep a constrained sibling expanded at its minimum, or leave it closed.
+    if (size + before - after > (primary.max ?? 100) + tolerance) after = pane.min ?? 0;
+    if (size + before - after < (primary.collapsible ? 0 : primary.min ?? 0) - tolerance) after = before;
+    next[pane.id] = after;
+    size += before - after;
+  }
+  if (Math.abs(size - start) < tolerance) return sizes;
+  // If there is room to reach the expanded minimum but not to collapse
+  // completely, stop there instead of rejecting the entire gesture.
+  const min = primary.min ?? 0;
+  if (goal === 0 && size > tolerance && size < min - tolerance && start >= min) {
+    return start === min ? sizes : moveBoundary(panels, sizes, index, min - start, false);
+  }
+  if (size > tolerance && size < min - tolerance) return sizes;
+  next[primary.id] = size < tolerance ? 0 : Math.max(min, Math.min(primary.max ?? 100, size));
+  return fits(panels, next) ? Object.freeze(next) : sizes;
+}
