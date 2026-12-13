@@ -1,0 +1,37 @@
+{
+  "name": "shared-components-playground",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24",
+    "npm": ">=11"
+  },
+  "scripts": {
+    "dev": "storybook dev --ci --no-version-updates --exact-port --disable-telemetry --host 127.0.0.1 -p 6006",
+    "typecheck": "tsc --noEmit",
+    "build": "storybook build --disable-telemetry",
+    "entries": "node scripts/entries.mjs",
+    "test": "node scripts/browser.mjs",
+    "check": "npm run typecheck && npm run entries && npm run build && npm test"
+  },
+  "dependencies": {
+    "@dnd-kit/react": "0.5.4",
+    "@internationalized/date": "3.12.4",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "react": "19.3.1",
+    "react-aria-components": "1.23.0",
+    "react-dom": "19.3.1",
+    "react-hook-form": "7.93.0",
+    "react-resizable-panels": "4.27.3"
+  },
+  "devDependencies": {
+    "@storybook/addon-docs": "11.0.5",
+    "@storybook/react-vite": "11.0.5",
+    "@types/node": "24.19.5",
+    "playwright-core": "1.66.0",
+    "storybook": "11.0.5",
+    "typescript": "6.0.3",
+    "vite": "8.4.2"
+  }
+}
