@@ -6,6 +6,7 @@ from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field, replace
 from email import policy
 from email.parser import BytesParser
+from unittest.mock import Mock
 
 import pytest
 from shared_notification_email import Email, RecipientResult, SendResult, SmtpSender
@@ -39,6 +40,25 @@ def large_reply(code, size):
         return (code + b"-a\r\n") * 128 + code + b" ok\r\n"
     last = 507 if size == "bytes" else 506
     return (code + b"-" + b"a" * 506 + b"\r\n") * 127 + code + b" " + b"b" * last + b"\r\n"
+
+
+def send_over_limit(conn, stream, capture, code, size):
+    assert size in ("lines", "bytes")
+    reply = large_reply(code, size)
+    if size == "bytes":
+        # Keep the limit and the extra byte in the same final TLS write.
+        conn.sendall(reply[:-1024])
+        reply = reply[-1024:]
+    conn.sendall(reply)
+    try:
+        command = stream.readline()
+    except (ConnectionResetError, BrokenPipeError):
+        # A peer closing with unread bytes can reset the TCP connection.
+        # An SSL read can also report a broken pipe during that shutdown.
+        pass
+    else:
+        assert command == b"", "unexpected command after over-limit reply"
+    capture.closed_by_peer = True
 
 
 def authenticate(conn, stream, capture, args, scenario):
@@ -83,12 +103,10 @@ def serve(listener, context, capture, security, scenario, rcpt):
             stream = stack.enter_context(conn.makefile("rb"))
             if scenario == "early_disconnect":
                 return
-            if scenario == "initial_bytes":
-                conn.sendall(large_reply(b"220", "bytes"))
-            elif scenario == "initial":
-                conn.sendall(large_reply(b"220", "lines"))
-            else:
-                conn.sendall(b"220 mail.example.invalid\r\n")
+            if scenario in ("initial", "initial_bytes"):
+                size = "bytes" if scenario == "initial_bytes" else "lines"
+                return send_over_limit(conn, stream, capture, b"220", size)
+            conn.sendall(b"220 mail.example.invalid\r\n")
             recipients = iter(rcpt)
             while line := stream.readline():
                 command, _, args = line.rstrip(b"\r\n").partition(b" ")
@@ -101,8 +119,7 @@ def serve(listener, context, capture, security, scenario, rcpt):
                 capture.commands.append(verb if verb == b"AUTH" else normalized)
                 if verb == b"EHLO":
                     if scenario == "post_tls" and secure or scenario == "before_tls" and not secure:
-                        conn.sendall(large_reply(b"250", "lines"))
-                        continue
+                        return send_over_limit(conn, stream, capture, b"250", "lines")
                     if not secure:
                         flags = b"AUTH PLAIN" if scenario == "no_upgrade" else b"STARTTLS"
                     elif scenario == "no_auth":
@@ -129,8 +146,8 @@ def serve(listener, context, capture, security, scenario, rcpt):
                     conn.sendall(str(code).encode() + b" " + ECHO + b"\r\n")
                 elif verb == b"DATA":
                     if scenario.startswith("prompt-"):
-                        conn.sendall(large_reply(b"354", scenario.split("-")[1]))
-                        continue
+                        size = scenario.removeprefix("prompt-")
+                        return send_over_limit(conn, stream, capture, b"354", size)
                     if scenario == "no_prompt":
                         return
                     if scenario == "refuse_prompt":
@@ -151,8 +168,11 @@ def serve(listener, context, capture, security, scenario, rcpt):
                         return
                     if scenario == "stall":
                         continue
-                    if scenario.startswith("final-"):
-                        conn.sendall(large_reply(b"250", scenario.split("-")[1]))
+                    if scenario == "final-exact":
+                        conn.sendall(large_reply(b"250", "exact"))
+                    elif scenario.startswith("final-"):
+                        size = scenario.removeprefix("final-")
+                        return send_over_limit(conn, stream, capture, b"250", size)
                     elif scenario == "bad_reply":
                         conn.sendall(b"250-incomplete\r\n450 unrelated\r\n")
                     elif scenario == "refuse_body":
@@ -161,29 +181,13 @@ def serve(listener, context, capture, security, scenario, rcpt):
                         conn.sendall(b"250 queued\r\n")
                 elif verb == b"QUIT":
                     if scenario == "large_quit":
-                        conn.sendall(large_reply(b"221", "lines"))
-                        continue
+                        return send_over_limit(conn, stream, capture, b"221", "lines")
                     if scenario == "quit":
                         return
                     conn.sendall(b"221 bye\r\n")
                 else:
                     raise AssertionError("unexpected SMTP command")
             capture.closed_by_peer = True
-    except ConnectionResetError:
-        # Over-limit replies can leave unread bytes in the client's receive queue.
-        if scenario not in (
-            "prompt-bytes",
-            "final-bytes",
-            "initial",
-            "initial_bytes",
-            "before_tls",
-            "post_tls",
-            "prompt-lines",
-            "final-lines",
-            "large_quit",
-        ):
-            raise
-        capture.closed_by_peer = True
     except ssl.SSLError:
         if scenario != "bad_cert":
             raise
@@ -468,6 +472,9 @@ def test_reply_budget(certificates, scenario, status, count, security):
     with smtp(cert, security, scenario, rcpt) as (endpoint, capture):
         result = SmtpSender(*endpoint, security=security, ca_file=cert[0]).send(MESSAGE)
     assert result.status == status
+    assert b"AUTH" not in capture.commands and not capture.authenticated
+    if scenario in ("initial", "initial_bytes"):
+        assert not capture.commands and result.error == "connect"
     assert len(capture.bodies) == count and capture.closed_by_peer
     if scenario.startswith(("prompt-", "final-")) or status == "partial":
         assert result.recipients[0] == RecipientResult(0, "rejected", 550)
@@ -497,3 +504,37 @@ def test_pre_upgrade_reply_limit(certificates):
     assert result.status == "failed" and result.error == "starttls"
     assert capture.commands == [b"ehlo [127.0.0.1]"]
     assert not capture.bodies and capture.closed_by_peer
+
+
+@pytest.mark.parametrize("signal", [BrokenPipeError, ConnectionResetError])
+def test_over_limit_shutdown_signal(signal, check_cleanup_and_secrets):
+    check_cleanup_and_secrets[0] = 0
+    conn, stream, capture = Mock(), Mock(), Capture()
+    stream.readline.side_effect = signal
+    send_over_limit(conn, stream, capture, b"220", "bytes")
+    sent = b"".join(call.args[0] for call in conn.sendall.call_args_list)
+    assert len(sent) == 65537 and sent == large_reply(b"220", "bytes")
+    assert capture.closed_by_peer
+
+
+@pytest.mark.parametrize("signal", [BrokenPipeError, ConnectionResetError])
+def test_over_limit_write_failure_propagates(signal, check_cleanup_and_secrets):
+    check_cleanup_and_secrets[0] = 0
+    conn, stream, capture = Mock(), Mock(), Capture()
+    conn.sendall.side_effect = [None, signal]
+    with pytest.raises(signal):
+        send_over_limit(conn, stream, capture, b"220", "bytes")
+    stream.readline.assert_not_called()
+    assert not capture.closed_by_peer
+
+
+def test_over_limit_requires_disconnect(check_cleanup_and_secrets):
+    check_cleanup_and_secrets[0] = 0
+    conn, stream, capture = Mock(), Mock(), Capture()
+    stream.readline.return_value = b"EHLO [127.0.0.1]\r\n"
+    with pytest.raises(AssertionError, match="unexpected command"):
+        send_over_limit(conn, stream, capture, b"220", "lines")
+    stream.readline.side_effect = TimeoutError
+    with pytest.raises(TimeoutError):
+        send_over_limit(conn, stream, capture, b"220", "lines")
+    assert not capture.closed_by_peer
