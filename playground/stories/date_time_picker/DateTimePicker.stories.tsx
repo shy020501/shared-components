@@ -22,7 +22,7 @@ const meta = {
     earliest: { table: props, if: time, control: 'select', options: [defaults.earliest, '10:00'], description: 'min 시작 시각(포함)' },
     latest: { table: props, if: time, control: 'select', options: [defaults.latest, '16:00'], description: 'max 종료 시각(포함)' },
     closed: { table: { category: '호스트 · isDisabled' }, control: 'boolean',
-      description: '4월 14일 또는 12:00~12:59를 제외합니다. 제약 변경은 편집 중인 초안을 닫습니다.' },
+      description: '4월 14일 또는 12:00~12:59를 제외합니다. 제약을 바꾸면 초안을 닫고, 마지막 적용값이 새 조건을 벗어났는지 표시합니다.' },
     width: { table: { category: '디자인 · 호스트' }, control: { type: 'range', min: 18, max: 24, step: 1 },
       description: '대관 화면의 최대 내용 폭(rem). 숫자를 비우면 이전 값이 남을 수 있습니다. 기본값은 Reset controls로 복원하세요.' },
     layout: { table: { disable: true } },

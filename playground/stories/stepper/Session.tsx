@@ -34,13 +34,19 @@ function ConsoleView(props: StepperProps) {
   const active = props.steps.find(step => step.id === currentId)!
   const heading = useRef<HTMLHeadingElement>(null)
   const alert = useRef<HTMLParagraphElement>(null)
+  const panel = useRef<HTMLElement>(null)
   const mounted = useRef(false)
   useLayoutEffect(() => {
-    if (mounted.current && !pending) (error ? alert : heading).current?.focus()
+    const root = panel.current
+    const doc = root?.ownerDocument
+    if (mounted.current && !pending && doc?.hasFocus() &&
+        (doc.activeElement === doc.body || root?.contains(doc.activeElement))) {
+      (error ? alert : heading).current?.focus()
+    }
     mounted.current = true
   }, [currentId, pending, error, finished])
 
-  return <section className="studio-console" aria-label="녹음 순서">
+  return <section ref={panel} className="studio-console" aria-label="녹음 순서">
     <div className="studio-index">
       <label>단계 이동
         <select disabled={pending || finished} value={currentId ?? ''}
@@ -75,9 +81,14 @@ const options = {
 }
 type Choice = keyof typeof options
 
-export function Session(config: Config) {
+const initial = { slot: '오전 10시', mic: '콘덴서 마이크', rehearsal: '10분', mix: '원본만 받기' }
+
+function Session({ config, values, choose }: {
+  config: Config
+  values: typeof initial
+  choose: (id: Choice, option: string) => void
+}) {
   const { count, rehearsal, delay, result, view, orientation, finish, gap, tone, labels } = config
-  const [values, setValues] = useState({ slot: '오전 10시', mic: '콘덴서 마이크', rehearsal: '10분', mix: '원본만 받기' })
   const [booked, setBooked] = useState('')
   const failed = useRef('')
   const revision = JSON.stringify([values.slot, result, delay])
@@ -118,7 +129,7 @@ export function Session(config: Config) {
         <div className="studio-options" role="group" aria-label={choice.label}>
           {options[choice.id].map(option => <button type="button" key={option}
             aria-pressed={values[choice.id] === option}
-            onClick={() => setValues({ ...values, [choice.id]: option })}>{option}</button>)}
+            onClick={() => choose(choice.id, option)}>{option}</button>)}
         </div>
         {id === 'slot' && <p>모의 조회 {delay}ms · {guidance[result]}</p>}
       </>
@@ -141,12 +152,16 @@ export function Session(config: Config) {
 }
 
 export function Recording(config: Config) {
+  const [values, setValues] = useState(initial)
   const [run, setRun] = useState(0)
+  // 외부에서 단계나 조회 정책을 바꾸면 입력은 보존하고 진행만 다시 시작한다.
+  const session = JSON.stringify([run, config.count, config.rehearsal, config.result, config.delay])
   return <section className="studio">
     <header>
       <h1>녹음실 예약</h1>
-      <button type="button" onClick={() => setRun(n => n + 1)}>처음부터</button>
+      <button type="button" onClick={() => { setValues(initial); setRun(n => n + 1) }}>처음부터</button>
     </header>
-    <Session key={run} {...config} />
+    <Session key={session} config={config} values={values}
+      choose={(id, option) => setValues({ ...values, [id]: option })} />
   </section>
 }

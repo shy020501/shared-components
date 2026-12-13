@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import { Form } from '@shared-components/form-system'
 
 export type Settings = {
@@ -14,6 +14,29 @@ export type Settings = {
 
 type Order = { title: string; copies: string; stock?: string }
 
+function SubmitButton({ busy, pending, retry, status }: {
+  busy: boolean
+  pending: boolean
+  retry: boolean
+  status: RefObject<HTMLDivElement | null>
+}) {
+  const button = useRef<HTMLButtonElement>(null)
+  const submitted = useRef(false)
+  useLayoutEffect(() => {
+    // 실제 요청이 끝나고 Form이 잠금을 해제할 때만 초점을 복구한다.
+    if (pending) submitted.current = true
+    if (busy || pending || !submitted.current) return
+    submitted.current = false
+    const target = retry ? button.current : status.current
+    const doc = target?.ownerDocument
+    if (doc?.hasFocus() && doc.activeElement === doc.body) target?.focus()
+  }, [busy, pending, retry, status])
+
+  return <button ref={button} type="submit">
+    {busy ? '접수 중…' : retry ? '다시 접수' : '인쇄 신청'}
+  </button>
+}
+
 export function PrintOrder(settings: Settings) {
   const { title, stock, minimum, delay, failFirst, columns, gap, custom } = settings
   const [attempts, setAttempts] = useState(0)
@@ -22,6 +45,7 @@ export function PrintOrder(settings: Settings) {
   const [generation, restart] = useState(0)
   const cancel = useRef<(() => void) | null>(null)
   const hint = useId()
+  const status = useRef<HTMLDivElement>(null)
   const first = useRef<HTMLInputElement>(null)
 
   useLayoutEffect(() => () => cancel.current?.(), [])
@@ -97,15 +121,13 @@ export function PrintOrder(settings: Settings) {
               <button type="button" onClick={() => { reset(); clear() }}>초기화</button>
               {custom && errors.title &&
                 <button type="button" onClick={() => first.current?.focus()}>작업명 수정</button>}
-              <button type="submit">
-                {isSubmitting ? '접수 중…' : submitError ? '다시 접수' : '인쇄 신청'}
-              </button>
+              <SubmitButton busy={isSubmitting} pending={pending} retry={!!submitError} status={status} />
             </div>
           </>
         }}
       </Form>
       <footer>
-        <div role="status">
+        <div role="status" tabIndex={-1} ref={status}>
           {pending ? '응답 대기 중' : receipt ? '최근 접수 완료 · ' + receipt :
             failFirst && !attempts ? '첫 요청은 실패합니다. 입력을 유지한 채 다시 접수하세요.' :
             '입력한 내용은 외부로 보내지 않습니다.'}
