@@ -2,13 +2,13 @@
 
 ## search_selection 0.1.0 · 2026-12-13
 
-첫 배포 기준은 `shy020501/shared-components`의 `8e9bb4c4c2fab263baed3db10e5866ca7fc67026`, 경로는 `components/frontend/search_selection`이다. Git에서 재빌드하는 로컬 기준본이며 외부 레지스트리에 발행하지 않았다.
+첫 배포 기준은 `shy020501/shared-components`의 `4eca908c02735c57c9fc35a16366ed4e510fb1d9`, 경로는 `components/frontend/search_selection`이다. Git에서 재빌드하는 로컬 기준본이며 외부 레지스트리에 발행하지 않았다.
 
 | 항목 | 기준 |
 | --- | --- |
 | 기본 소스 복사 | `src/` 전체, Git tree `0f132e78c8471f77f778f31ee2494fce8409f850` |
 | npm 패키지 | `@shared-components/search-selection`, `shared-components-search-selection-0.1.0.tgz` |
-| SHA-256 | `ebd2752b4d457e546a2494a51ceb75160b00358ce2eb5f8f2a2ccb14b2fc08ae` |
+| SHA-256 | `42eae07738abd34a200a50f5effa33d85ad2baf9673ccf9f8d33621b871166d5` |
 | 도구와 잠금 | Ubuntu 22.04.5 x86-64, Node.js 24.23.0, npm 11.21.3, 기준 커밋의 항목·저장소 루트 package.json 및 package-lock.json v3 |
 | 검증 환경 | CPython 3.13.18, React·React DOM 19.3.1, TypeScript 6.0.3, Vitest 5.1.2, esbuild 0.28.2, Playwright Core 1.66.0, Google Chrome 158.0.8127.107 |
 
@@ -27,7 +27,7 @@
   set -eu
   work=$(mktemp -d)
   umask 022
-  revision=8e9bb4c4c2fab263baed3db10e5866ca7fc67026
+  revision=4eca908c02735c57c9fc35a16366ed4e510fb1d9
   component=components/frontend/search_selection
   test "$(git rev-parse "$revision:$component/src")" = 0f132e78c8471f77f778f31ee2494fce8409f850
   git -c tar.umask=0022 archive "$revision:$component" > "$work/source.tar"
@@ -37,9 +37,10 @@
   npm pack --offline --ignore-scripts --pack-destination "$work"
   cd "$work"
   archive=shared-components-search-selection-0.1.0.tgz
-  printf '%s  %s\n' ebd2752b4d457e546a2494a51ceb75160b00358ce2eb5f8f2a2ccb14b2fc08ae "$archive" | sha256sum -c -
+  printf '%s  %s\n' 42eae07738abd34a200a50f5effa33d85ad2baf9673ccf9f8d33621b871166d5 "$archive" | sha256sum -c -
   tar -xzf "$archive"
   diff -r source/src package/src
+  cmp source/README.md package/README.md
   printf '%s\n' "$work"
 )
 ```
