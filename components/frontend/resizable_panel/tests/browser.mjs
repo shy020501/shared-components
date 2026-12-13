@@ -40,6 +40,16 @@ const { outputFiles } = await build({
           document.querySelector("#root").dir = props.controlled ? "rtl" : "ltr";
           flushSync(() => root.render(<Trio key={++sequence} {...props} />));
         };
+        window.large = ({ weights, vertical, sizes }) => {
+          const panels = [{ id: "main", label: "Main", content: "Main" },
+            ...weights.map((size, i) => ({ id: String(i), label: String(i), content: i,
+              collapsible: true, min: size, max: size }))];
+          const t = performance.now();
+          flushSync(() => root.render(<ResizablePanel panels={panels} sizes={sizes}
+            orientation={vertical ? "vertical" : "horizontal"} onSizesChange={log}
+            renderHandle={vertical ? ({ beforeId }) => beforeId : undefined} />));
+          return performance.now() - t;
+        };
         window.fixture = ({ a, vertical, triple, rtl, custom, fixed, limit }) => {
           document.querySelector("#root").dir = rtl ? "rtl" : "ltr";
           const panels = [
@@ -699,6 +709,104 @@ async function edges(page) {
   console.log("overlapping collapse constraints, continuous previews and AX limits: 40 cases passed");
 }
 
+// A controlled main pane followed by closed fixed-size panes. Each distinct
+// subset is legal. Measure the whole mount/update and synchronous DOM input.
+async function largeLayout(page) {
+  await page.setViewportSize({ width: 1280, height: 1280 });
+  const cdp = await page.context().newCDPSession(page);
+  const heap = async () => (await cdp.send("Runtime.getHeapUsage")).usedSize;
+  const retained = async () => { await cdp.send("HeapProfiler.collectGarbage"); return heap(); };
+  for (const [name, weights] of [
+    ["equal", Array(20).fill(1.5)],
+    ["distinct", Array.from({ length: 22 }, (_, i) => 1 + 2 ** i / 2 ** 24)],
+    ["descending", Array.from({ length: 20 }, (_, i) => 1.5 + 2 ** (-i - 2))],
+    ["ascending", Array.from({ length: 21 }, (_, i) => 2 + 2 ** (i - 21))],
+    ["irregular", Array.from({ length: 22 }, (_, i) => 1 + ((i + 7) ** 7 % 1048573) / 1048576)],
+  ]) {
+    for (const vertical of [false, true]) {
+      await page.goto(url + "large");
+      await page.evaluate(() => {
+        document.body.style.setProperty("--sc-panel-height", "1100px");
+        window.inputMs = [];
+        for (const type of ["pointermove", "pointerup", "keydown"]) {
+          let start;
+          addEventListener(type, () => { start = performance.now(); }, true);
+          addEventListener(type, () => window.inputMs.push(performance.now() - start));
+        }
+      });
+      const baseline = await retained();
+      const closed = Object.fromEntries(weights.map((_, i) => [i, 0]));
+      closed.main = 100;
+      const render = sizes => page.evaluate(props => window.large(props), { weights, vertical, sizes });
+      const mountMs = await render(closed);
+      const handle = page.getByRole("separator").first();
+      assert.equal(await page.getByRole("separator").count(), weights.length);
+      const min = 100 - weights.reduce((sum, x) => sum + x, 0);
+      assert.equal(Number(await handle.getAttribute("aria-valuemin")), Number(min.toFixed(3)));
+      let sampledHeap = await heap();
+      const ax = (await cdp.send("Accessibility.getFullAXTree")).nodes.find(
+        node => node.role.value === "separator" && node.name.value === "Main 크기");
+      const axRange = Object.fromEntries(ax.properties.map(p => [p.name, p.value.value]));
+      assert(Math.abs(axRange.valuemin - Number(min.toFixed(3))) < 0.00001);
+      assert.equal(axRange.valuemax, 100);
+      assert.equal(ax.value.value, 100);
+      const liveHeap = await retained();
+      const replaceMs = [];
+      for (const key of ["Home", "End", vertical ? "ArrowUp" : "ArrowLeft"]) {
+        const before = await page.evaluate(() => window.events.length);
+        await handle.press(key);
+        const events = await page.evaluate(() => window.events);
+        assert.equal(events.length, before + 1);
+        const next = events.at(-1);
+        assert(Math.abs(Object.values(next).reduce((s, n) => s + n, 0) - 100) < 1e-8);
+        assert(weights.every((w, i) => next[i] === 0 || next[i] === w));
+        if (key === "Home") assert.equal(next.main, min);
+        else if (key === "End") assert.equal(next.main, 100);
+        else if (name === "distinct") assert.equal(next.main, 95 - 31 / 2 ** 24);
+        else assert(next.main < 100);
+        replaceMs.push(await render(next));
+        const shown = Number(await handle.getAttribute("aria-valuenow"));
+        assert(Math.abs(shown - next.main) <= weights.length * 0.001);
+        assert(await handle.evaluate(el => el === document.activeElement));
+        sampledHeap = Math.max(sampledHeap, await heap());
+        assert.equal(await page.evaluate(() => window.events.length), events.length);
+      }
+      replaceMs.push(await render(closed));
+      const rect = await handle.boundingBox();
+      const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;
+      const available = await page.getByRole("region", { name: "Main" }).evaluate((el, v) =>
+        el.getBoundingClientRect()[v ? "height" : "width"], vertical);
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      let offset = 0;
+      for (const fraction of [0.03, 0.06, 0.09, 0.12]) {
+        const pixels = Math.round(available * fraction);
+        await page.mouse.move(vertical ? x : x - pixels, vertical ? y - pixels : y);
+        const preview = await handle.evaluate(el => parseFloat(el.style.getPropertyValue("--sc-drag-offset")));
+        assert(preview < offset);
+        offset = preview;
+        sampledHeap = Math.max(sampledHeap, await heap());
+      }
+      assert.equal(await page.evaluate(() => window.events.length), 3);
+      await page.mouse.up();
+      const next = await page.evaluate(() => window.events.at(-1));
+      assert.equal(await page.evaluate(() => window.events.length), 4);
+      assert(Math.abs((next.main - 100) * available / 100 - offset) < 1);
+      replaceMs.push(await render(next), await render(closed));
+      assert.equal(await page.evaluate(() => window.events.length), 4);
+      const swapped = await retained();
+      await page.evaluate(() => window.show(0));
+      const cleared = await retained();
+      assert(liveHeap - baseline < 32 * 1024 ** 2 && swapped - baseline < 32 * 1024 ** 2);
+      assert(cleared - baseline < 8 * 1024 ** 2);
+      console.log("large", JSON.stringify({ name, vertical, mountMs, maxReplaceMs: Math.max(...replaceMs),
+        maxInputMs: await page.evaluate(() => Math.max(...window.inputMs)), baseline, liveHeap,
+        sampledHeap, swapped, cleared }));
+    }
+  }
+  await cdp.detach();
+}
+
 let browser;
 try {
   browser = await chromium.launch({ executablePath: process.argv[2] });
@@ -731,6 +839,7 @@ try {
     for (const vertical of [false, true]) await exercise(page, width, vertical);
   }
   await edges(page);
+  await largeLayout(page);
   assert.deepEqual(errors, []);
   console.log("Chrome", browser.version(), "passed");
 } finally {

@@ -132,95 +132,183 @@ function rangeOf({ min = 0, max = 100, collapsible }: Pane): Range[] {
   return collapsible && min > 0 ? [[0, 0], [min, max]] : [[min, max]];
 }
 
-// sums[i] describes exactly what panes i..end can occupy together. Merge
-// overlaps immediately instead of enumerating individual collapse histories.
-function suffixSums(ranges: Range[][]) {
-  const sums: Range[][] = [];
-  sums[ranges.length] = [[0, 0]];
-  const bounds: Range[] = [[0, 0]];
-  ranges.forEach((options, i) => bounds.push([
-    bounds[i][0] + options[0][0], bounds[i][1] + options[options.length - 1][1],
-  ]));
-  for (let i = ranges.length - 1; i > 0; i--) {
-    const candidates: Range[] = [];
-    const [min, max] = bounds[i];
-    for (const [a, b] of ranges[i]) {
-      for (const [c, d] of sums[i + 1]) {
-        if (a + c > 100 - min + tolerance) break;
-        if (b + d >= 100 - max - tolerance) candidates.push([a + c, b + d]);
-      }
+// Merge the closed and open copies in order. When the table would overflow,
+// leave this pane for the exact search. No reachable interval is discarded.
+const intervalBudget = 1024;
+const clamp = (n: number, low: number, high: number) => Math.max(low, Math.min(high, n));
+
+function addOptional(rest: Range[], [min, max]: Range): Range[] | undefined {
+  const merged: Range[] = [];
+  let closed = 0, open = 0;
+  while (closed < rest.length || open < rest.length) {
+    let a: number, b: number;
+    if (open === rest.length || (closed < rest.length && rest[closed][0] <= rest[open][0] + min)) {
+      [a, b] = rest[closed++];
+    } else {
+      [a, b] = rest[open++];
+      a += min;
+      b += max;
     }
-    const merged: Range[] = [];
-    for (const interval of candidates.sort((a, b) => a[0] - b[0])) {
-      const previous = merged[merged.length - 1];
-      if (previous && previous[1] >= interval[0]) previous[1] = Math.max(previous[1], interval[1]);
-      else merged.push(interval);
+    const last = merged[merged.length - 1];
+    if (last && last[1] >= a) last[1] = Math.max(last[1], b);
+    else {
+      if (merged.length === intervalBudget) return;
+      merged.push([a, b]);
     }
-    sums[i] = merged;
   }
-  return sums;
+  return merged;
 }
 
-// Intersect the pane's own domain with the space left by its siblings.
-function possible(options: Range[], total: number, rest: Range[]) {
-  const result: Range[] = [];
-  for (const [min, max] of options) {
-    for (let i = rest.length - 1; i >= 0; i--) {
-      const low = Math.max(min, total - rest[i][1]);
-      const high = Math.min(max, total - rest[i][0]);
-      if (low <= high + tolerance) {
-        result.push([Math.min(low, max), Math.max(high, min)]);
-      }
-    }
-  }
+function partialSums(values: number[]) {
+  const result = [0];
+  for (const value of values) result.push(result.at(-1)! + value);
   return result;
 }
 
-function nearest(options: Range[], desired: number, start: number, key = false) {
-  let best = start;
-  let distance = Infinity;
-  for (const [low, high] of options) {
-    const candidate = Math.max(low, Math.min(high, desired));
-    // A single arrow can cross a gap even if it exceeds the usual step.
-    if (key && (candidate - start) * Math.sign(desired - start) < tolerance) continue;
-    const difference = Math.abs(desired - candidate);
-    if (difference < distance) {
-      best = candidate;
-      distance = difference;
-    }
-  }
-  return best;
-}
-
-// Compute once per committed layout. A separator fixes the prefix, so find
-// the target first and reserve a feasible remainder at every following pane.
 export function prepareBoundaries(panels: readonly Pane[], sizes: Sizes) {
   const ranges = panels.map(rangeOf);
   const initial = panels.map(({ id }) => sizes[id]);
+  const end = panels.length;
   const totals: number[] = [];
-  totals[panels.length] = 0;
-  for (let i = panels.length - 1; i >= 0; i--) totals[i] = totals[i + 1] + initial[i];
-  const sums = suffixSums(ranges);
-  const targets = ranges.map((options, i) => possible(options, totals[i], sums[i + 1]));
+  const mandatory: Range[] = [];
+  const optional: Range[] = []; // reverse panel order, shared by every separator
+  const count: number[] = [];
+  const openMin = [0], openMax = [0];
+  totals[end] = count[end] = 0;
+  mandatory[end] = [0, 0];
+  for (let i = end - 1; i >= 0; i--) {
+    totals[i] = totals[i + 1] + initial[i];
+    const [low, high] = mandatory[i + 1];
+    const [min, max] = ranges[i][0];
+    mandatory[i] = [low + min, high + max];
+    if (ranges[i].length === 2) {
+      const opened = ranges[i][1];
+      optional.push(opened);
+      openMin.push(openMin.at(-1)! + opened[0]);
+      openMax.push(openMax.at(-1)! + opened[1]);
+    }
+    count[i] = optional.length;
+  }
+  // Share one suffix index across handles. Shorter suffixes can use a
+  // temporary index; they are never all retained by the committed layout.
+  const empty = { count: 0, intervals: [[0, 0]] as Range[] };
+  let cached = empty;
+  let overflow = Infinity;
+  function suffix(n: number) {
+    let index = n >= cached.count ? cached : empty;
+    while (index.count < Math.min(n, overflow)) {
+      const intervals = addOptional(index.intervals, optional[index.count]);
+      if (!intervals) { overflow = index.count; break; }
+      index = { count: index.count + 1, intervals };
+    }
+    if (index.count > cached.count) cached = index;
+    return index;
+  }
+
+  function closest(index: number, total: number, desired: number,
+    floor = -Infinity, ceiling = Infinity): number | undefined {
+    const [baseLow, baseHigh] = mandatory[index + 1];
+    const n = count[index + 1];
+    let best: number | undefined;
+    let distance = Infinity;
+    for (const [min, max] of ranges[index]) {
+      if (max < floor || min > ceiling) continue;
+      // Convert a sibling sum back to a size of the selected pane. The
+      // tolerance only bridges arithmetic residue at a feasibility boundary.
+      function candidate(low: number, high: number) {
+        if (total - high > max + tolerance || total - low < min - tolerance) return;
+        const value = clamp(clamp(desired, total - high, total - low), min, max);
+        if (value >= floor && value <= ceiling) return value;
+      }
+      function record(value: number | undefined) {
+        if (value === undefined) return;
+        const d = Math.abs(desired - value);
+        if (d < distance || (d === distance && value < best!)) {
+          best = value;
+          distance = d;
+        }
+      }
+
+      record(candidate(baseLow, baseHigh));
+      record(candidate(baseLow + openMin[n], baseHigh + openMax[n]));
+      const bound = candidate(baseLow, baseHigh + openMax[n]);
+      if (bound === undefined || best === bound) continue;
+      const indexed = suffix(n);
+      const table = indexed.intervals;
+      const goal = total - clamp(desired, min, max);
+      // With a fixed prefix interval both ends of the translated table still
+      // increase. The two neighbors of the goal suffice, including ties.
+      function neighbors(low: number, high: number) {
+        let left = 0, right = table.length;
+        while (left < right) {
+          const mid = Math.floor((left + right) / 2);
+          if (high + table[mid][1] < goal) left = mid + 1;
+          else right = mid;
+        }
+        let result: number | undefined;
+        for (let j = Math.max(0, left - 1); j <= Math.min(left, table.length - 1); j++) {
+          const value = candidate(low + table[j][0], high + table[j][1]);
+          if (value !== undefined && (result === undefined ||
+              Math.abs(value - desired) <= Math.abs(result - desired))) result = value;
+        }
+        return result;
+      }
+
+      // Split the remaining choices by the number opened. For r of the
+      // first k panes, their minimum sum is at least the r smallest minima;
+      // their maximum sum is at most the r largest maxima among those k.
+      const rest = optional.slice(indexed.count, n).sort((a, b) => a[1] - b[1]);
+      const lows = rest.map(([low]) => low);
+      const openLow = partialSums(lows);
+      const smallest = partialSums(lows.sort((a, b) => a - b));
+      const largest = partialSums(rest.map(([, high]) => high));
+      for (let opened = 0; opened <= rest.length && best !== bound; opened++) {
+        const stack = [{ k: rest.length, r: opened, low: baseLow, high: baseHigh }];
+        while (stack.length && best !== bound) {
+          const { k, r, low, high } = stack.pop()!;
+          if (r === 0 || r === k) {
+            const value = neighbors(low + openLow[r], high + largest[r]);
+            if (value !== undefined) record(value);
+            continue;
+          }
+          // Widen the pruning envelope for floating point subtraction.
+          const optimistic = neighbors(low + smallest[r] - tolerance,
+            high + (largest[k] - largest[k - r]) + tolerance);
+          if (optimistic === undefined || Math.abs(optimistic - desired) > distance ||
+              optimistic === best) continue;
+          const [a, b] = rest[k - 1];
+          stack.push({ k: k - 1, r, low, high },
+            { k: k - 1, r: r - 1, low: low + a, high: high + b });
+        }
+      }
+    }
+    return best;
+  }
+
+  function target(index: number, delta: number, key: boolean) {
+    const start = initial[index];
+    return closest(index, totals[index], start + delta,
+      key && delta > 0 ? start + tolerance : -Infinity,
+      key && delta < 0 ? start - tolerance : Infinity) ?? start;
+  }
 
   function move(index: number, delta: number, key: boolean): Sizes {
-    const start = initial[index];
-    const target = nearest(targets[index], start + delta, start, key);
-    if (Math.abs(target - start) < tolerance) return sizes;
-    const next = { ...sizes, [panels[index].id]: target };
-    let remaining = totals[index] - target;
-    for (let i = index + 1; i < panels.length; i++) {
-      const options = possible(ranges[i], remaining, sums[i + 1]);
+    const size = target(index, delta, key);
+    if (Math.abs(size - initial[index]) < tolerance) return sizes;
+    const next = { ...sizes, [panels[index].id]: size };
+    let remaining = totals[index] - size;
+    for (let i = index + 1; i < end; i++) {
       const wanted = remaining - totals[i + 1];
-      // Prefer taking just the requested share. Skip an optional transition
-      // if it would force the remaining siblings to move in reverse.
-      const local = options.filter(([lo, hi]) =>
-        lo <= Math.max(initial[i], wanted) + tolerance && hi >= Math.min(initial[i], wanted) - tolerance);
-      const size = nearest(local.length ? local : options, wanted, initial[i]);
-      next[panels[i].id] = size;
-      remaining -= size;
+      // Prefer a sibling move in the requested direction, reserving a
+      // reachable remainder even when a later pane must cross a collapse gap.
+      const value = closest(i, remaining, wanted,
+        Math.min(initial[i], wanted) - tolerance, Math.max(initial[i], wanted) + tolerance)
+        ?? closest(i, remaining, wanted);
+      if (value === undefined) return sizes;
+      next[panels[i].id] = value;
+      remaining -= value;
     }
     return fits(panels, next) ? Object.freeze(next) : sizes;
   }
-  return move;
+  return { target, move };
 }

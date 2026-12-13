@@ -37,12 +37,12 @@ function Split({
 
   const revision = JSON.stringify(panels.map(({ id, min, max, collapsible }) =>
     [id, current[id], min, max, collapsible]));
-  const move = useMemo(() => prepareBoundaries(panels, current), [revision]);
+  const boundaries = useMemo(() => prepareBoundaries(panels, current), [revision]);
   function project(handle: HTMLDivElement, delta: number, key = false) {
     const index = panels.findIndex(({ id }) => domIds.get(id) === handle.getAttribute("aria-controls"));
     if (index < 0) return { sizes: current, offset: 0 };
     const id = panels[index].id;
-    const next = move(index, Number(delta.toFixed(3)), key);
+    const next = boundaries.move(index, Number(delta.toFixed(3)), key);
     return { sizes: next, offset: next[id] - current[id] };
   }
   const pointer = usePointerResize(element, revision, horizontal, blocked, project, propose);
@@ -75,9 +75,8 @@ function Split({
   useLayoutEffect(() => {
     const handles = element.current!.querySelectorAll(":scope > .sc-panel-handle");
     const limits = Array.from(handles, (handle, i) => {
-      const id = panels[i].id;
-      const low = move(i, -100, true)[id];
-      const high = move(i, 100, true)[id];
+      const low = boundaries.target(i, -100, true);
+      const high = boundaries.target(i, 100, true);
       return { handle, low, high };
     });
     function sync() {
@@ -94,7 +93,7 @@ function Split({
       attributeFilter: ["aria-valuemin", "aria-valuemax", "aria-valuenow"] });
     sync();
     return () => observer.disconnect();
-  }, [move, display]);
+  }, [boundaries, display]);
 
   // Track only committed transitions. A rejected controlled proposal must never
   // replace the last expanded snapshot. Also reconcile after a rejected gesture.

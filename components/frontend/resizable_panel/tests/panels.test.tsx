@@ -378,3 +378,28 @@ test("a decimal rounding residue is not an intervening keyboard position", async
   expect(changes.mock.calls[1][0].a).toBeCloseTo(10.2, 8);
   expect(changes.mock.calls[1][0].b).toBe(89.8);
 });
+
+test("keeps exact controlled sizes across replacement and key input with 22 closed panes", async () => {
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1280);
+  const panels = [right, ...Array.from({ length: 22 }, (_, i) => {
+    const size = 1 + 2 ** i / 2 ** 24;
+    return { ...left, id: String(i), min: size, max: size };
+  })];
+  const change = vi.fn();
+  const closed = Object.fromEntries(panels.map(({ id }) => [id, id === right.id ? 100 : 0]));
+  const view = (sizes: Sizes) => <ResizablePanel panels={panels} sizes={sizes} onSizesChange={change} />;
+  const ui = render(view(closed));
+  const first = screen.getAllByRole("separator")[0];
+  const user = userEvent.setup();
+  first.focus();
+  await user.keyboard("{ArrowLeft}");
+  const next = change.mock.calls[0][0];
+  expect(next.b).toBe(95 - 31 / 2 ** 24);
+  expect(first.getAttribute("aria-valuenow")).toBe("100");
+  ui.rerender(view(next));
+  ui.rerender(view(closed));
+  expect(change).toHaveBeenCalledTimes(1);
+  expect(document.activeElement).toBe(first);
+  await user.keyboard("{ArrowLeft}");
+  expect(change.mock.calls[1][0]).toEqual(next);
+});
