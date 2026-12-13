@@ -50,7 +50,9 @@ public_api:
     signature: "useStepper(options: StepperOptions): StepperState"
     description: >-
       전진 시 목적지 전까지 차례로 검증하고 첫 실패를 안내한다. 순서·ID·세대 변경 시 진행 중 검증을 중단하고
-      동일한 접두사의 통과만 유지한다. 하위 layout effect와 이전에 보관한 메서드도 반영된 최신 구성을 사용한다. 해제 시 취소한다. 직접 그리는 호스트는 상태 안내·조작·초점을 맡는다.
+      동일한 접두사의 통과만 유지한다. 소유자의 layout effect 연결 후에는 보관한 메서드도 최신 구성을 사용한다.
+      연결이 끊기면 대기를 취소한다. 연결 전과 해제 중에는 이동은 false, reset은 무효이며 재연결 때 실행하지 않는다.
+      직접 그리는 호스트는 상태 안내·조작·초점을 맡는다.
   - name: StepperProps
     signature: >-
       interface StepperProps extends StepperOptions { renderStep: (id: string) => ReactNode;
@@ -86,4 +88,4 @@ paths:
 limitations:
   - 브라우저용이다. 입력 보관, 조건부 배열과 revision 갱신, 서버 검증과 완료 후 처리는 호스트 책임이다.
   - 한 번에 한 전환만 처리한다. 중단을 무시하는 외부 작업은 종료할 수 없고 자동 재시도나 영속 실행은 없다.
-  - 100%여도 마지막 명시적 완료가 필요하다. 통지 후에는 단계 변경에도 reset 또는 새 마운트 전까지 잠긴다.
+  - 100%여도 마지막 명시적 완료가 필요하다. 통지 직전에도 연결과 요청이 유효해야 한다. 통지 후에는 단계 변경에도 reset 또는 새 마운트 전까지 잠긴다.

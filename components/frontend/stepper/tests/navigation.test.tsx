@@ -294,17 +294,22 @@ test("the old signal alone is aborted when child layout starts a replacement", a
   const fresh = deferred();
   const validate = vi.fn((_signal: AbortSignal) => fresh.promise).mockReturnValueOnce(old.promise);
   const onComplete = vi.fn();
+  let beforeOwner!: Promise<boolean>;
   let first!: Promise<boolean>;
   let second!: Promise<boolean>;
   function Child({ revision, wizard }: { revision: number; wizard: StepperState }) {
     useLayoutEffect(() => {
-      if (revision === 0) first = wizard.next();
+      if (revision === 0) beforeOwner = wizard.next();
       else second = wizard.next();
     }, [revision]);
     return null;
   }
   function Host({ revision }: { revision: number }) {
     const wizard = useStepper({ steps: [{ ...a, revision, validate }], onComplete });
+    useLayoutEffect(() => {
+      expect(validate).not.toHaveBeenCalled();
+      first = wizard.next();
+    }, []);
     return <Child wizard={wizard} revision={revision} />;
   }
   const { rerender } = render(<Host revision={0} />);
@@ -312,6 +317,7 @@ test("the old signal alone is aborted when child layout starts a replacement", a
   expect(validate).toHaveBeenCalledTimes(2);
   expect(validate.mock.calls[0][0].aborted).toBe(true);
   expect(validate.mock.calls[1][0].aborted).toBe(false);
+  expect(await beforeOwner).toBe(false);
   expect(await first).toBe(false);
   old.resolve(true);
   expect(onComplete).not.toHaveBeenCalled();

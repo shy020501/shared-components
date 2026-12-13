@@ -118,11 +118,12 @@ export function useController(options: StepperOptions) {
     const session = live.current;
     const previous = session.position;
     session.options = options;
-    session.mounted = true;
     session.position = reconcile(previous, order);
-    if (session.position !== previous) superseded.current = previous.request;
+    if (session.position !== previous && previous.request) superseded.current = previous.request;
   });
 
+  // Hidden trees still commit configuration changes. Only a connected
+  // layout may start work, and pre-connection calls must never be replayed.
   useLayoutEffect(() => {
     const session = live.current;
     session.mounted = true;
@@ -178,6 +179,11 @@ export function useController(options: StepperOptions) {
       }
       if (i + 1 < target) publish({ ...session.position, passed: i + 1 });
     }
+
+    // A shortened list can skip the loop. Let a child cleanup's commit
+    // finish replacing the configuration before notifying the host.
+    if (start.passed === target) await Promise.resolve();
+    if (!session.mounted || session.position.request !== request) return false;
 
     const done = { ...start, passed: target, finished: target === size, failure: null };
     publish(done);

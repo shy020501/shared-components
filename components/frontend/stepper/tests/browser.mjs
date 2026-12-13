@@ -168,7 +168,7 @@ async function checkCommitAndFrame(browser) {
       getComputedStyle(el).outlineStyle !== "none"));
     assert.equal(await frame.getByRole("status").textContent(), "1/1 steps passed · Completed");
     assert.deepEqual(errors, []);
-    console.log("revision / insertion / unchanged completion / translated iframe focus passed");
+    console.log("revision / insertion / unchanged completion / cleanup / Activity / translated iframe focus passed");
   } finally {
     await page.close();
   }
