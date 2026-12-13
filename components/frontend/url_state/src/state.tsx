@@ -55,7 +55,12 @@ function createStore(adapter: UrlStateAdapter) {
       generation++;
       const stop = disconnect;
       disconnect = undefined;
-      stop?.();
+      try {
+        stop?.();
+      } catch {
+        // The subscription is already invalid. Never forward router diagnostics
+        // to React or tear down the next adapter's UI.
+      }
     };
   }
 
@@ -107,16 +112,22 @@ export function useUrlState<T>(key: string, codec: Codec<T>, fallback: T):
   const value = useMemo(() => decode(codec, new URLSearchParams(search).getAll(key), fallback),
     [codec, search, key, fallback]);
 
-  const binding = useMemo(() => ({ active: false }), [store, key]);
+  // Delayed setters follow committed policy changes, never speculative renders.
+  // A different key or store gets its own binding and retires the previous one.
+  const binding = useMemo<{ current: { codec: Codec<T>; fallback: T } | null }>(
+    () => ({ current: null }), [store, key],
+  );
   useLayoutEffect(() => {
-    binding.active = true;
-    return () => { binding.active = false; };
-  }, [binding]);
+    binding.current = { codec, fallback };
+    return () => { binding.current = null; };
+  }, [binding, codec, fallback]);
 
   function set(next: T, mode: Mode = "replace") {
-    if (!binding.active || (mode !== "replace" && mode !== "push")) return false;
+    const current = binding.current;
+    if (!current || (mode !== "replace" && mode !== "push")) return false;
     try {
-      store.update(key, codec, encode(codec, next, fallback), mode);
+      const values = encode(current.codec, next, current.fallback);
+      store.update(key, current.codec, values, mode);
       return true;
     } catch {
       return false;

@@ -6,6 +6,8 @@ import { chromium } from "playwright-core";
 
 const bundle = await build({
   stdin: { resolveDir: process.cwd(), loader: "tsx", contents: `
+    import { useLayoutEffect } from "react";
+    import { numberCodec, useUrlState } from "@shared-components/url-state";
     import { flushSync } from "react-dom";
     import { createRoot } from "react-dom/client";
     import { Cards, verify as basic } from "./examples/basic";
@@ -15,21 +17,46 @@ const bundle = await build({
       let url = new URL(initial, location.href);
       const active = new Set();
       const pending = [];
+      let stops = 0;
       return {
         read: () => url,
         write(next) { url = next; },
         subscribe(notify) {
           active.add(notify);
           pending.push(notify);
-          return () => active.delete(notify);
+          return () => {
+            stops++;
+            active.delete(notify);
+            if (window.failCleanup) throw Error("https://example.invalid/private");
+          };
         },
         count: () => active.size,
+        stops: () => stops,
         flush: () => pending.forEach(notify => notify()),
       };
     }
     const [a, b] = [router("?area=sea"), router("?saved=true")];
     window.routers = [a, b];
-    if (location.pathname === "/basic" || location.pathname === "/extended") {
+    function Policy({ max, fallback }) {
+      const [value, set] = useUrlState("page", {
+        ...numberCodec,
+        validate(n) {
+          if (n === 9) throw Error("private diagnostic");
+          return n >= 1 && n <= max;
+        },
+      }, fallback);
+      useLayoutEffect(() => { window.setter = set; });
+      return <output>{value}</output>;
+    }
+    window.errors = [];
+    const options = {
+      onUncaughtError(error) { window.errors.push([error.name, error.message]); },
+    };
+    if (location.pathname === "/policy") {
+      const root = createRoot(document.getElementById("root"), options);
+      window.policy = (max, fallback) =>
+        flushSync(() => root.render(<Policy max={max} fallback={fallback} />));
+    } else if (location.pathname === "/basic" || location.pathname === "/extended") {
       await (location.pathname === "/basic" ? basic() : extended());
       window.verified = true;
     } else {
@@ -93,6 +120,27 @@ async function exercise(browser, width, origin) {
     await status.filter({ hasText: "여행지 " + expected.length + "곳" }).waitFor();
     assert.deepEqual(await page.getByRole("heading", { level: 2 }).allTextContents(), expected);
   }
+
+  await page.goto(origin + "/policy");
+  for (const fallback of [0, 9]) {
+    await page.evaluate(n => window.policy(5, n), fallback);
+    assert.deepEqual(await page.evaluate(() => window.errors.splice(0)),
+      [["TypeError", "Invalid query fallback"]]);
+    assert.equal((await stats()).listeners, 0);
+    assert.deepEqual((await stats()).writes, []);
+  }
+  const start = await stats();
+  const delayed = await page.evaluate(() => {
+    window.policy(5, 1);
+    const set = window.setter;
+    window.policy(2, 2);
+    return [set(5, "push"), set(1)];
+  });
+  assert.deepEqual(delayed, [false, true]);
+  assert.equal(new URL(page.url()).search, "?page=1");
+  assert.equal((await stats()).length, start.length);
+  assert.deepEqual((await stats()).writes, ["replaceState"]);
+  assert.deepEqual(await page.evaluate(() => window.errors), []);
 
   for (const example of ["basic", "extended"]) {
     await page.goto(origin + "/" + example);
@@ -184,23 +232,33 @@ async function exercise(browser, width, origin) {
     await results(["강릉"]);
     assert.equal((await stats()).listeners, 1);
   }
-  await show("a");
-  assert.deepEqual((await stats()).routers, [1, 0]);
-  assert.equal((await stats()).listeners, 0);
-  await results(["강릉", "여수"]);
-  await button("찜한 곳").click();
-  await results(["강릉"]);
-  await show("b");
-  assert.deepEqual((await stats()).routers, [0, 1]);
-  await page.evaluate(() => window.routers[0].flush());
-  await results(["강릉", "전주"]);
-  await show("off");
-  assert.deepEqual((await stats()).routers, [0, 0]);
-  assert.deepEqual((await stats()).writes, []);
-  assert.equal(page.url(), shared);
+  for (const fail of [false, true]) {
+    if (fail) {
+      await page.reload();
+      await results(["강릉"]);
+      await page.evaluate(() => { window.failCleanup = true; });
+    }
+    await show("a");
+    assert.deepEqual((await stats()).routers, [1, 0]);
+    assert.equal((await stats()).listeners, 0);
+    await results(["강릉", "여수"]);
+    await button("찜한 곳").click();
+    await results(["강릉"]);
+    await show("b");
+    assert.deepEqual((await stats()).routers, [0, 1]);
+    await page.evaluate(() => window.routers[0].flush());
+    await results(["강릉", "전주"]);
+    await button("바닷가").click();
+    await results(["강릉"]);
+    await show("off");
+    assert.deepEqual(await page.evaluate(() => window.routers.map(r => r.stops())), [1, 1]);
+    assert.deepEqual((await stats()).routers, [0, 0]);
+    assert.deepEqual((await stats()).writes, []);
+    assert.equal(page.url(), shared);
+  }
   assert.deepEqual(errors, []);
   await page.close();
-  console.log(width, "px: basic, extended, copy/reload/back/forward, +1 history, 3 remounts, 0 listeners");
+  console.log(width, "px: basic, extended, copy/reload/back/forward, +1 history, 3 remounts, valid/invalid defaults, delayed setter, normal/throwing teardown, 0 listeners");
 }
 
 await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));

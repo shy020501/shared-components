@@ -167,3 +167,57 @@ it("ignores delayed callbacks from a previous subscription on the same store", (
   act(adapter.subscribe.mock.lastCall![0]);
   expect(screen.getByText("7")).toBeTruthy();
 });
+
+it("applies the committed inline codec and fallback to delayed writes on the same key", () => {
+  const hook = renderHook(({ max, fallback }) => useUrlState("page", {
+    ...numberCodec, validate: n => n >= 1 && n <= max,
+  }, fallback), { initialProps: { max: 5, fallback: 1 } });
+  const set = hook.result.current[1];
+  const push = vi.spyOn(history, "pushState");
+  hook.rerender({ max: 2, fallback: 1 });
+  expect(set(5, "push")).toBe(false);
+  expect(push).not.toHaveBeenCalled();
+  expect(location.search).toBe("");
+  hook.rerender({ max: 2, fallback: 2 });
+  act(() => { expect(set(1)).toBe(true); });
+  expect(location.search).toBe("?page=1");
+  hook.rerender({ max: 2, fallback: 2 });
+  act(() => { expect(set(2)).toBe(true); });
+  expect(location.search).toBe("");
+  expect(hook.result.current[0]).toBe(2);
+});
+
+it("uses the latest fallback even when the codec object has not changed", () => {
+  const hook = renderHook((fallback: number) => useUrlState("n", numberCodec, fallback),
+    { initialProps: 1 });
+  const set = hook.result.current[1];
+  hook.rerender(2);
+  act(() => { expect(set(1)).toBe(true); });
+  expect(location.search).toBe("?n=1");
+});
+
+it("isolates unsubscribe exceptions during both replacement and final teardown", async () => {
+  const log = vi.spyOn(console, "error");
+  const user = userEvent.setup();
+  const a = router(2);
+  const b = router(3);
+  for (const { stop } of [a, b]) {
+    stop.mockImplementation(() => { throw Error("https://example.invalid/private"); });
+  }
+  const tree = (adapter: UrlStateAdapter) =>
+    <UrlStateProvider adapter={adapter}><Count /><Count /></UrlStateProvider>;
+  const view = render(tree(a.adapter));
+  view.rerender(tree(b.adapter));
+  expect(a.stop).toHaveBeenCalledTimes(1);
+  expect(screen.getAllByText("3")).toHaveLength(2);
+  act(a.notify);
+  await user.click(screen.getAllByRole("button")[0]);
+  expect(screen.getAllByText("4")).toHaveLength(2);
+  expect(b.adapter.write).toHaveBeenCalledTimes(1);
+  view.unmount();
+  expect(b.stop).toHaveBeenCalledTimes(1);
+  b.adapter.read.mockClear();
+  act(b.notify);
+  expect(b.adapter.read).not.toHaveBeenCalled();
+  expect(log).not.toHaveBeenCalled();
+});

@@ -112,7 +112,11 @@ it("contains parser and validator errors and refuses lossy or malformed serializ
   history.replaceState(null, "", "?k=2");
   function fail(): never { throw Error("private diagnostic"); }
   const log = vi.spyOn(console, "error");
-  for (const change of [{ parse: fail }, { validate: fail }, { validate: () => false }]) {
+  for (const change of [
+    { parse: fail },
+    { validate: (n: number) => n === 1 || fail() },
+    { validate: (n: number) => n === 1 },
+  ]) {
     const { result } = renderHook(() => useUrlState("k", { ...numberCodec, ...change }, 1));
     expect(result.current[0]).toBe(1);
     expect(result.current[1](3)).toBe(false);
@@ -135,4 +139,30 @@ it("refuses invalid static configuration before subscribing", () => {
   expect(() => renderHook(() => useUrlState("n", numberCodec, NaN))).toThrow(TypeError);
   expect(() => renderHook(() => useUrlState("k", {} as never, 0))).toThrow(TypeError);
   expect(listen.mock.calls.filter(([key]) => key === "popstate")).toHaveLength(0);
+});
+
+it("rejects custom fallback validation failures before external effects", () => {
+  const listen = vi.spyOn(window, "addEventListener");
+  const write = vi.spyOn(history, "replaceState");
+  const serialize = vi.fn(numberCodec.serialize);
+  for (const validate of [
+    (n: number) => n > 0,
+    () => { throw Error("private diagnostic"); },
+    () => "yes" as never,
+  ]) {
+    expect(() => renderHook(() => useUrlState("k", { ...numberCodec, validate, serialize }, 0)))
+      .toThrow(new TypeError("Invalid query fallback"));
+  }
+  expect(serialize).not.toHaveBeenCalled();
+  expect(write).not.toHaveBeenCalled();
+  expect(listen.mock.calls.filter(([name]) => name === "popstate")).toHaveLength(0);
+});
+
+it("defers serialization to writes when a custom codec has no validator", () => {
+  const serialize = vi.fn(() => { throw Error("private diagnostic"); });
+  const { result } = renderHook(() => useUrlState("k", { parse: numberCodec.parse, serialize }, 4));
+  expect(result.current[0]).toBe(4);
+  expect(serialize).not.toHaveBeenCalled();
+  expect(result.current[1](3, "push")).toBe(false);
+  expect(location.search).toBe("");
 });

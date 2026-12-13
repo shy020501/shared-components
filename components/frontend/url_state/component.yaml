@@ -29,14 +29,14 @@ public_api:
       useUrlState<T>(key: string, codec: Codec<T>, fallback: T):
       [T, (value: T, mode?: "replace" | "push") => boolean]
     description: >-
-      빈 키나 잘못된 정적 구성은 TypeError다. 누락, 파싱·검증 실패와 SSR은 fallback이며 hydration 후 다시 읽는다.
-      최신 URL에서 키만 변경한다. 기본 replace, 선택 push이며 같은 직렬화 결과는 이력을 늘리지 않는다.
+      빈 키와 기본값 검증 실패 등 잘못된 정적 구성은 구독 전 TypeError다. 누락, 파싱·검증 실패와 SSR은 fallback이며 hydration 후 다시 읽는다.
+      같은 키와 저장소에 보관한 set은 마지막으로 반영된 코덱과 기본값을 사용하고 최신 URL에서 키만 변경한다. 키나 저장소 교체 후 이전 set은 false다. 기본 replace, 선택 push이며 같은 직렬화 결과는 이력을 늘리지 않는다.
       기본값은 키를 지운다. 서버, 잘못된 쓰기, 직렬화나 이력 실패는 false, 성공과 무변경은 true다.
   - name: Codec
     signature: >-
       interface Codec<T> { parse(values: readonly string[]): T; serialize(value: T): string[];
       validate?(value: T): boolean }
-    description: 순수 동기 변환과 선택적 검증을 제공한다. 검증의 false나 예외는 실패다. 기본값 비교는 직렬화한 문자열 열을 사용한다.
+    description: 순수 동기 변환과 선택적 검증을 제공한다. 명시한 검증기는 기본값에도 true를 반환해야 한다. 검증 예외도 실패다. 직렬화는 쓸 때만 수행한다. 기본값 비교는 직렬화한 문자열 열을 사용한다.
   - name: stringCodec
     signature: "stringCodec: Codec<string>"
     description: 빈 문자열을 포함하는 단일 문자열이다. 반복 키는 거부한다.
@@ -59,7 +59,7 @@ public_api:
     signature: >-
       interface UrlStateAdapter { read(): URL; write(url: URL, mode: "push" | "replace"): void;
       subscribe(notify: () => void): () => void }
-    description: 현재 URL을 동기 조회·반영한다. 실패하면 예외를 던진다. 외부 변경을 통지하고 마지막 구독 해제 시 정리한다.
+    description: 현재 URL을 동기 조회·반영한다. 실패하면 예외를 던진다. 외부 변경을 통지하고 자체 자원을 회수한다. 마지막 구독은 무효화한 뒤 한 번 해제한다. 동기 해제 예외는 화면이나 오류 보고로 전달하지 않는다.
 integration:
   default: source_copy
   source_copy:

@@ -51,15 +51,18 @@ export function checkConfig<T>(key: string, codec: Codec<T>, fallback: T) {
       (codec.validate !== undefined && typeof codec.validate !== "function")) {
     throw new TypeError("Invalid query key or codec");
   }
-  const scalar = codec === numberCodec || codec === stringCodec || codec === booleanCodec;
-  if ((scalar && !valid(codec, fallback)) ||
+  if (!valid(codec, fallback) ||
       (codec === stringArrayCodec && (!strings(fallback) || fallback.length !== 0))) {
     throw new TypeError("Invalid query fallback");
   }
 }
 
 function valid<T>(codec: Codec<T>, value: T) {
-  return codec.validate === undefined || codec.validate(value) === true;
+  try {
+    return codec.validate === undefined || codec.validate(value) === true;
+  } catch {
+    return false;
+  }
 }
 
 export function decode<T>(codec: Codec<T>, values: string[], fallback: T): T {
