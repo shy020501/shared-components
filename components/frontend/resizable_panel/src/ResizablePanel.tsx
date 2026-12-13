@@ -10,6 +10,19 @@ export function ResizablePanel(props: ResizablePanelProps) {
   return <Split key={JSON.stringify(ids)} {...props} ids={ids} />;
 }
 
+// The observer stays mounted across constraint changes. Keep its callback in
+// a scope that owns only the DOM measurement, independent of the layout index.
+function observeSpace(node: HTMLDivElement, horizontal: boolean, count: number, setBlocked: (value: boolean) => void) {
+  function measure() {
+    const length = horizontal ? node.clientWidth : node.clientHeight;
+    setBlocked(length <= (count - 1) * 24);
+  }
+  measure();
+  const observer = new ResizeObserver(measure);
+  observer.observe(node);
+  return () => observer.disconnect();
+}
+
 function Split({
   ids, panels, sizes, initialSizes, orientation = "horizontal",
   className, renderHandle, onSizesChange,
@@ -37,6 +50,7 @@ function Split({
 
   const constraintKey = JSON.stringify(panels.map(({ id, min, max, collapsible }) => [id, min, max, collapsible]));
   const constraints = useMemo(() => prepareConstraints(panels), [constraintKey]);
+  useLayoutEffect(() => constraints.release, [constraints]);
   const revision = JSON.stringify([constraintKey, panels.map(({ id }) => current[id])]);
   const boundaries = useMemo(() => prepareBoundaries(panels, current, constraints), [revision]);
   const limits = useMemo(() => panels.slice(0, -1).map((_, i) => ({
@@ -60,17 +74,8 @@ function Split({
     return current[id] === 0 || display[domIds.get(id)!] === 0;
   }
 
-  useLayoutEffect(() => {
-    const node = element.current!;
-    function measure() {
-      const length = horizontal ? node.clientWidth : node.clientHeight;
-      setBlocked(length <= (ids.length - 1) * 24);
-    }
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [horizontal, ids.length]);
+  useLayoutEffect(() => observeSpace(element.current!, horizontal, ids.length, setBlocked),
+    [horizontal, ids.length]);
 
   // The engine includes borrowing across earlier separators in its bounds.
   // A collapse gap can make those limits unreachable with the prefix anchored.

@@ -10,16 +10,9 @@ type Drag = {
   next?: Sizes;
 };
 
-// The engine suppresses the next document click even on mid-drag removal.
-// Own capture on our handles only, and commit exactly the map used to preview.
-export function usePointerResize(
-  element: RefObject<HTMLDivElement | null>,
-  revision: string,
-  horizontal: boolean,
-  blocked: boolean,
-  project: (handle: HTMLDivElement, delta: number) => { sizes: Sizes; offset: number },
-  commit: (next: Sizes) => void,
-) {
+// Global listeners live across constraint revisions. Own capture separately
+// from each render's projection and commit callbacks.
+function usePointerCapture(element: RefObject<HTMLDivElement | null>, revision: string, horizontal: boolean, blocked: boolean) {
   const active = useRef<Drag | null>(null);
 
   function discard() {
@@ -65,6 +58,21 @@ export function usePointerResize(
       view.removeEventListener("pagehide", discard);
     };
   }, [element, horizontal, blocked]);
+
+  return { active, discard };
+}
+
+// The engine suppresses the next document click even on mid-drag removal.
+// Own capture on our handles only, and commit exactly the map used to preview.
+export function usePointerResize(
+  element: RefObject<HTMLDivElement | null>,
+  revision: string,
+  horizontal: boolean,
+  blocked: boolean,
+  project: (handle: HTMLDivElement, delta: number) => { sizes: Sizes; offset: number },
+  commit: (next: Sizes) => void,
+) {
+  const { active, discard } = usePointerCapture(element, revision, horizontal, blocked);
 
   function move(event: PointerEvent<HTMLDivElement>) {
     const drag = active.current;

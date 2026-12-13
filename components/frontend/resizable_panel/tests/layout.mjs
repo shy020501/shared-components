@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { performance } from "node:perf_hooks";
-import { fits, prepareBoundaries, validate } from "../src/layout.ts";
+import { fits, prepareBoundaries, prepareConstraints, validate } from "../src/layout.ts";
 
 // Enumerate whole layouts on a small integer grid independently of the solver.
 // Integer bounds and targets mean an interval's closest point is on this grid.
@@ -187,3 +187,14 @@ for (const count of [33, 34, 40, 44, 96]) {
   assert.throws(() => validate({ panels }), { name: "RangeError", message: /32 collapsible panels/ });
 }
 console.log("33, 34, 40, 44 and 96 positive-minimum collapsible panels rejected");
+
+// A repeated effect cleanup can discard the index. Reusing an existing
+// boundary must reconstruct the same exact nearest interval and full layout.
+const reusable = prepareConstraints(group);
+const boundary = prepareBoundaries(group, initial, reusable);
+const expected = solver.move(0, -17.25, false);
+for (let pass = 0; pass < 3; pass++) {
+  reusable.release();
+  reusable.release();
+  assert.deepEqual(boundary.move(0, -17.25, false), expected);
+}

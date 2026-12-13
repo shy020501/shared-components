@@ -1005,6 +1005,59 @@ async function longDrag(page) {
   await cdp.detach();
 }
 
+// Measure while the host still holds the prior size map. An extra render can
+// otherwise hide a stale index retained by a mount-lifetime observer.
+async function constraintReplacements(page) {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  const cdp = await page.context().newCDPSession(page);
+  async function backingBytes() {
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+    await cdp.send("HeapProfiler.collectGarbage");
+    return (await cdp.send("Runtime.getHeapUsage")).backingStorageSize;
+  }
+  for (const kind of ["fixed", "mixed", "narrow"]) {
+    await page.goto(url + "generations");
+    await page.addStyleTag({ content: ".sc-panel-group {width:1192px !important}" });
+    const baseline = await backingBytes();
+    const closed = { prefix: 59.875, main: 40.125, ...Object.fromEntries(Array.from({ length: 32 }, (_, i) => [i, 0])) };
+    const widths = Array.from({ length: 32 }, (_, i) => kind === "narrow" ? 2 ** -38 : kind === "mixed" && i === 4 ? 2 ** -36 : 0);
+    const handle = page.getByRole("separator", { name: "Main 크기" });
+    let first = 0, pending = 0, restored = 0;
+    for (let revision = 1; revision <= 12; revision++) {
+      const weights = widths.map((_, i) => 2 + 2 ** (i - 32) + (i === 1 ? revision * 2 ** -41 : 0));
+      const render = sizes => page.evaluate(props => window.large(props), { weights, widths, sizes, leading: true });
+      await render(closed);
+      if (revision > 1) assert(await handle.evaluate(el => el === document.activeElement));
+      const box = await handle.boundingBox(), x = box.x + box.width / 2, y = box.y + box.height / 2;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x - 135, y);
+      await page.mouse.up();
+      const bytes = await backingBytes() - baseline;
+      if (revision === 1) first = bytes;
+      pending = Math.max(pending, bytes);
+      assert(bytes < (kind === "fixed" ? 5 : 9) * 2 ** 20, kind + " pending: " + bytes);
+      assert(bytes < 2 * first + 2 ** 20, kind + " retained three indexes: " + bytes);
+      const { length, next } = await page.evaluate(() => ({ length: window.events.length, next: window.events.at(-1) }));
+      assert.equal(length, revision);
+      assert.equal(next.prefix, closed.prefix);
+      assert(next.main < closed.main);
+      await render(next);
+      await render(closed);
+      const settled = await backingBytes() - baseline;
+      restored = Math.max(restored, settled);
+      assert(settled < first + 2 ** 20, kind + " obsolete index after restore: " + settled);
+      assert.equal(await page.evaluate(() => window.events.length), revision);
+    }
+    await page.evaluate(() => window.show(0));
+    const cleared = await backingBytes() - baseline;
+    assert(cleared < 2 ** 20);
+    assert.equal((await page.evaluate(() => window.resources())).captures, 0);
+    console.log("generations", JSON.stringify({ kind, first, pending, restored, cleared }));
+  }
+  await cdp.detach();
+}
+
 async function groupLimits(page) {
   await page.goto(url + "limits");
   const render = (count, reset, open) => page.evaluate(props => window.groupLimit(props), { count, reset, open });
@@ -1070,6 +1123,7 @@ try {
   await edges(page);
   await largeLayout(page);
   await longDrag(page);
+  await constraintReplacements(page);
   await groupLimits(page);
   assert.deepEqual(errors, []);
   console.log("Chrome", browser.version(), "passed");

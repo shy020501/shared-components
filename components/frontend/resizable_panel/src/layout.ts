@@ -175,7 +175,6 @@ function append(table: IntervalTable, [min, max]: Range): IntervalTable {
 }
 
 function intervalSums(options: readonly Range[]) {
-  checkDiscontinuousCount(options.length);
   const split = Math.ceil(options.length / 2);
   const halves = [[emptyTable], [emptyTable]];
   function table(side: number, count: number) {
@@ -256,7 +255,8 @@ export function prepareConstraints(panels: readonly Pane[]) {
     }
     count[i] = optional.length;
   }
-  const suffixTables = intervalSums(optional);
+  checkDiscontinuousCount(optional.length);
+  let suffixTables: ReturnType<typeof intervalSums> | undefined;
 
   function closest(index: number, total: number, desired: number,
     floor = -Infinity, ceiling = Infinity): number | undefined {
@@ -286,6 +286,7 @@ export function prepareConstraints(panels: readonly Pane[]) {
       record(candidate(baseLow + openMin[n], baseHigh + openMax[n]));
       const bound = candidate(baseLow, baseHigh + openMax[n]);
       if (bound === undefined || best === bound) continue;
+      suffixTables ??= intervalSums(optional);
       const [small, large] = suffixTables(n);
       const goal = total - clamp(desired, min, max);
       for (const [low, high] of adjacentSums(small, large, goal - baseHigh, goal - baseLow)) {
@@ -295,10 +296,12 @@ export function prepareConstraints(panels: readonly Pane[]) {
     return best;
   }
 
-  return closest;
+  // React or an engine subscription may still reference an older render.
+  // Drop its numeric buffers on commit; a later query can rebuild them.
+  return { closest, release() { suffixTables = undefined; } };
 }
 
-export function prepareBoundaries(panels: readonly Pane[], sizes: Sizes, closest = prepareConstraints(panels)) {
+export function prepareBoundaries(panels: readonly Pane[], sizes: Sizes, { closest } = prepareConstraints(panels)) {
   const initial = panels.map(({ id }) => sizes[id]);
   const end = panels.length;
   const totals: number[] = [];
