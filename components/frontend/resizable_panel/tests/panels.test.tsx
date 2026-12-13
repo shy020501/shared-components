@@ -1,0 +1,208 @@
+import { StrictMode } from "react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { ResizablePanel, type ResizablePanelProps, type Sizes } from "@shared-components/resizable-panel";
+
+const left = { id: "a", label: "목록", content: "목록 내용", collapsible: true };
+const right = { id: "b", label: "본문", content: "본문 내용" };
+const pair = [left, right];
+const folded = { a: 0, b: 100 };
+
+beforeEach(() => {
+  // jsdom has no layout. Real measurements and observer callbacks run in Chrome.
+  vi.stubGlobal("ResizeObserver", class {
+    observe() {}
+    disconnect() {}
+  });
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(400);
+  vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(400);
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(400);
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(400);
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    return new DOMRect(100, 100, this.getAttribute("role") === "separator" ? 24 : 400, 400);
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+const invalid: Partial<ResizablePanelProps>[] = [
+  { panels: [] }, { panels: [left] }, { panels: [left, left] },
+  { panels: [{ ...left, id: "  " }, right] },
+  { panels: [left, { ...right, label: "" }] },
+  { panels: [left, { ...right, min: -1 }] },
+  { panels: [{ ...left, max: Infinity }, right] },
+  { panels: [{ ...left, max: 101 }, right] },
+  { panels: [{ ...left, min: 31, max: 30 }, right] },
+  { panels: [{ ...left, min: 60 }, { ...right, min: 41 }] },
+  { panels: [{ ...left, max: 49 }, { ...right, max: 50 }] },
+  { sizes: { a: 30, b: 69 } }, { initialSizes: { a: 100 } },
+  { sizes: { a: 20, c: 80 } }, { sizes: { a: 100, b: 0, extra: 0 } },
+  { sizes: { a: NaN, b: 100 } }, { sizes: { a: -1, b: 101 } },
+  { panels: [{ ...left, min: 10 }, right], sizes: { a: 5, b: 95 } },
+  { panels: [left, { ...right, min: 10 }], sizes: { a: 100, b: 0 } },
+  { panels: [{ ...left, max: 20 }, right], initialSizes: { a: 21, b: 79 } },
+  { sizes: null }, { initialSizes: { a: "30", b: 70 } },
+  { orientation: "side" }, { className: false }, { renderHandle: 5 },
+  { onSizesChange: false }, { panels: [{ ...left, collapsible: 1 }, right] },
+  { panels: [left, { id: "b", label: "본문" }] },
+] as Partial<ResizablePanelProps>[];
+
+test.each(invalid)("rejects bad configuration before invoking slots %#", props => {
+  const slot = vi.fn();
+  const change = vi.fn();
+  expect(() => render(<ResizablePanel panels={pair} renderHandle={slot}
+    onSizesChange={change} {...props} />)).toThrow(/panel/i);
+  expect(slot).not.toHaveBeenCalled();
+  expect(change).not.toHaveBeenCalled();
+});
+
+test.each([30, 45])("restores %i in place and uses equal shares after remount", async a => {
+  const events: Sizes[] = [];
+  const props = { panels: pair, onSizesChange: (s: Sizes) => events.push(s) };
+  const initial = Object.freeze({ a, b: 100 - a });
+  const user = userEvent.setup();
+  const ui = render(<StrictMode><ResizablePanel {...props} initialSizes={initial} /></StrictMode>);
+  const toggle = screen.getByRole("button", { name: "목록 접기" });
+  await user.click(toggle);
+  expect(screen.queryByText("목록 내용")!.hidden).toBe(true);
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  await user.keyboard("{Enter}");
+  expect(document.activeElement).toBe(toggle);
+  expect(events).toEqual([folded, initial]);
+  ui.unmount();
+  render(<ResizablePanel {...props} initialSizes={events[0]} />);
+  await user.click(screen.getByRole("button", { name: "목록 펼치기" }));
+  expect(events[2]).toEqual({ a: 50, b: 50 });
+  expect(events.every(Object.isFrozen)).toBe(true);
+});
+
+test("controlled proposals wait for confirmation and never echo host changes", async () => {
+  const user = userEvent.setup();
+  const change = vi.fn();
+  const view = (sizes: Sizes) => <ResizablePanel panels={pair} initialSizes={{ invalid: 1 }}
+    sizes={sizes} onSizesChange={change} />;
+  const ui = render(view({ a: 30, b: 70 }));
+  const separator = screen.getByRole("separator", { name: "목록 크기" });
+  separator.focus();
+  await user.keyboard("{ArrowRight}");
+  expect(change.mock.calls).toEqual([[{ a: 35, b: 65 }]]);
+  expect(separator.getAttribute("aria-valuenow")).toBe("30");
+  ui.rerender(view({ a: 45, b: 55 }));
+  expect(separator.getAttribute("aria-valuenow")).toBe("45");
+  await user.keyboard("{Enter}");
+  expect(change).toHaveBeenLastCalledWith(folded);
+  expect(separator.getAttribute("aria-valuenow")).toBe("45");
+  ui.rerender(view(folded));
+  ui.rerender(view({ ...folded }));
+  await user.click(screen.getByRole("button"));
+  expect(change.mock.calls).toEqual([[{ a: 35, b: 65 }], [folded], [{ a: 45, b: 55 }]]);
+});
+
+test("respects constraints, orientation and complete snapshots with three panes", async () => {
+  const panels = [{ ...left, min: 60 }, { ...right, max: 45 }, { ...right, id: "c", max: 80 }];
+  const change = vi.fn();
+  const slot = vi.fn(() => <span>조절</span>);
+  render(<ResizablePanel panels={panels} orientation="vertical" onSizesChange={change} renderHandle={slot} />);
+  const [first, second] = screen.getAllByRole("separator");
+  expect(first.getAttribute("aria-orientation")).toBe("horizontal");
+  expect(second.textContent).toBe("조절");
+  expect(slot).toHaveBeenCalledWith(expect.objectContaining({ beforeId: "b", afterId: "c",
+    orientation: "vertical", sizes: { a: 60, b: 20, c: 20 } }));
+  fireEvent.keyDown(first, { key: "ArrowDown", isComposing: true });
+  expect(change).not.toHaveBeenCalled();
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button"));
+  expect(change).toHaveBeenLastCalledWith({ a: 0, b: 45, c: 55 });
+  await user.click(screen.getByRole("button"));
+  expect(change).toHaveBeenLastCalledWith({ a: 60, b: 20, c: 20 });
+});
+
+test("cannot collapse beyond capacity or restore an obsolete snapshot", async () => {
+  const user = userEvent.setup();
+  const change = vi.fn();
+  const start = { a: 30, b: 70 };
+  const ui = render(<ResizablePanel panels={[left, { ...right, max: 80 }]}
+    initialSizes={start} onSizesChange={change} />);
+  await user.click(screen.getByRole("button"));
+  expect(screen.getByRole("status").textContent).toContain("제한");
+  expect(change).not.toHaveBeenCalled();
+  ui.rerender(<ResizablePanel panels={pair} initialSizes={folded} onSizesChange={change} />);
+  await user.click(screen.getByRole("button"));
+  ui.rerender(<ResizablePanel panels={[{ ...left, min: 40 }, right]} onSizesChange={change} />);
+  await user.click(screen.getByRole("button"));
+  expect(screen.getByRole("status").textContent).toContain("제한");
+  expect(change.mock.calls).toEqual([[folded]]);
+  expect(screen.getByRole("button").getAttribute("aria-expanded")).toBe("false");
+});
+
+test("isolates host IDs from DOM and object prototypes", async () => {
+  const change = vi.fn();
+  const panels = [{ ...left, id: "__proto__", content: "<img src=x>" },
+    { ...right, id: "constructor" }];
+  render(<><ResizablePanel panels={panels} onSizesChange={change} />
+    <ResizablePanel panels={panels} /></>);
+  const ids = screen.getAllByRole("separator").map(el => el.getAttribute("aria-controls"));
+  expect(new Set(ids).size).toBe(2);
+  expect(document.querySelector("img")).toBeNull();
+  await userEvent.setup().click(screen.getAllByRole("button")[0]);
+  expect(change).toHaveBeenCalledWith({ ["__proto__"]: 0, constructor: 100 });
+});
+
+test("balances omitted values at both bounds and rejects an impossible expansion", async () => {
+  const change = vi.fn();
+  const ui = render(<ResizablePanel panels={[{ ...left, max: 0 }, right]}
+    onSizesChange={change} />);
+  await userEvent.setup().click(screen.getByRole("button", { name: "목록 펼치기" }));
+  expect(screen.getByRole("status").textContent).toContain("펼칠 수 없습니다");
+  expect(change).not.toHaveBeenCalled();
+  ui.unmount();
+  render(<ResizablePanel panels={[{ ...left, min: 70 }, right]}
+    initialSizes={folded} onSizesChange={change} />);
+  await userEvent.setup().click(screen.getByRole("button"));
+  expect(change).toHaveBeenCalledWith({ a: 70, b: 30 });
+});
+
+test("retains ID-based history through reordering, and starts fresh for new IDs", async () => {
+  const user = userEvent.setup();
+  const change = vi.fn();
+  const ui = render(<ResizablePanel panels={pair} initialSizes={{ a: 30, b: 70 }} onSizesChange={change} />);
+  await user.click(screen.getByRole("button"));
+  ui.rerender(<ResizablePanel panels={[right, left]} onSizesChange={change} />);
+  await user.click(screen.getByRole("button"));
+  expect(change.mock.calls).toEqual([[folded], [{ a: 30, b: 70 }]]);
+  ui.rerender(<ResizablePanel panels={[left, { ...right, id: "d" }]} onSizesChange={change} />);
+  expect(screen.getByRole("separator").getAttribute("aria-valuenow")).toBe("50");
+  expect(change).toHaveBeenCalledTimes(2);
+});
+
+test("keeps fractional totals valid and responds to new limits without emitting", async () => {
+  const changes: Sizes[] = [];
+  const record = (s: Sizes) => changes.push(s);
+  const panels = [left, right, { ...right, id: "c" }];
+  const ui = render(<ResizablePanel panels={panels} onSizesChange={record} />);
+  const first = screen.getAllByRole("separator")[0];
+  first.focus();
+  await userEvent.setup().keyboard("{ArrowRight}");
+  expect(changes[0].a).toBeCloseTo(100 / 3 + 5, 2);
+  expect(Object.values(changes[0]).reduce((a, b) => a + b)).toBeCloseTo(100, 8);
+  ui.rerender(<ResizablePanel panels={[{ ...left, min: 55 }, right, panels[2]]} onSizesChange={record} />);
+  expect(first.getAttribute("aria-valuenow")).toBe("55");
+  expect(changes).toHaveLength(1);
+});
+
+test("resizes an uncollapsible pair to its ordinary minimum without a toggle", async () => {
+  const user = userEvent.setup();
+  const change = vi.fn();
+  render(<ResizablePanel panels={[{ ...left, collapsible: false, min: 10 }, right]}
+    onSizesChange={change} />);
+  expect(screen.queryByRole("button")).toBeNull();
+  const separator = screen.getByRole("separator");
+  separator.focus();
+  await user.keyboard("{Home}{Home}{Enter}");
+  expect(change.mock.calls).toEqual([[{ a: 10, b: 90 }]]);
+});

@@ -1,0 +1,53 @@
+.sc-resizable {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  height: var(--sc-panel-height, 20rem);
+  min-width: 0;
+  overflow: auto;
+}
+.sc-resizable > .sc-panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .25rem;
+}
+.sc-resizable > .sc-panel-actions > button {
+  min-height: 28px;
+  font: inherit;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.sc-resizable .sc-panel-handle {
+  display: grid;
+  place-items: center;
+  background: var(--sc-panel-track, #e2e8f0);
+  color: var(--sc-panel-grip, #334155);
+  user-select: none;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+.sc-resizable .sc-panel-handle[aria-orientation="vertical"] {
+  width: 24px;
+  cursor: col-resize;
+}
+.sc-resizable .sc-panel-handle[aria-orientation="horizontal"] {
+  height: 24px;
+  cursor: row-resize;
+}
+.sc-resizable .sc-panel-handle[aria-disabled="true"] {
+  cursor: not-allowed;
+}
+.sc-resizable .sc-panel-handle > span {
+  pointer-events: none;
+}
+.sc-resizable .sc-panel-handle:focus-visible,
+.sc-resizable > .sc-panel-actions > button:focus-visible {
+  outline: 3px solid var(--sc-panel-focus, #1d4ed8);
+  outline-offset: -3px;
+}
+.sc-resizable .sc-panel-preview {
+  width: 100%;
+  height: 100%;
+  background: var(--sc-panel-focus, #1d4ed8);
+  opacity: .65;
+}
