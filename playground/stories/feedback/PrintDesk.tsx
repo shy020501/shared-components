@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import {
   Alert, ConfirmDialog, EmptyState, Loading, Modal, ToastProvider, useToast, type Tone,
 } from '@shared-components/feedback'
@@ -63,29 +63,36 @@ type Report = { tone: Tone; message: string }
 function Proof({ tone, message, durationMs, delay, custom, renderer, confirmLabel, emptyTitle }: PrintSettings) {
   const { push } = useToast()
   const [history, setHistory] = useState<Report[]>([])
-  const [pending, setPending] = useState<{ report: Report; delay: number; durationMs: number } | null>(null)
+  const [pending, setPending] = useState<{ retry: boolean; delay: number; durationMs: number } | null>(null)
   const [dialog, setDialog] = useState<'proof' | 'clear' | null>(null)
   const run = useRef<HTMLButtonElement>(null)
   const latest = history[0]
   const retry = latest?.tone === 'error'
   const close = () => setDialog(null)
 
+  // Read the latest committed result without restarting the inspection timer.
+  const result = useRef({ tone, message })
+  useLayoutEffect(() => {
+    result.current = { tone, message }
+  }, [tone, message])
+
   useEffect(() => {
     if (!pending) return
     const timer = window.setTimeout(() => {
-      setHistory(previous => [pending.report, ...previous].slice(0, 5))
+      const { tone, message } = result.current
+      const report: Report = pending.retry
+        ? { tone: 'success', message: '기본 색상 프로필로 검사를 마쳤습니다.' }
+        : { tone, message: message || reports[tone] }
+      setHistory(previous => [report, ...previous].slice(0, 5))
       setPending(null)
-      push({ ...pending.report, durationMs: pending.durationMs })
+      push({ ...report, durationMs: pending.durationMs })
     }, pending.delay)
     return () => window.clearTimeout(timer)
   }, [pending, push])
 
   function inspect() {
     if (pending) return setPending(null)
-    const report: Report = retry
-      ? { tone: 'success', message: '기본 색상 프로필로 검사를 마쳤습니다.' }
-      : { tone, message: message || reports[tone] }
-    setPending({ report, durationMs, delay })
+    setPending({ retry, durationMs, delay })
   }
 
   function sample() {
