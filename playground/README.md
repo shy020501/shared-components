@@ -5,7 +5,8 @@ Storybook 사이드바에서 **화면 구성 → Application Layout → 기본 �
 **맞춤 · 표지 편집**은 헤더와 보조 영역, 첫 원고의 배치, 탐색 링크 내부를 바꾼다. 이 Component에는 공개 Headless Hook이 없다.
 
 - 툴바의 Viewport size에서 모바일 390px, 태블릿 768px, 데스크톱 1280px 또는 원래 크기를 선택한다. 테마는 예제의 라이트·다크 표면을 전환한다.
-- **Code**에서 현재 설정의 공개 import와 JSX를 복사한다. Application Layout은 선택한 공개 CSS 변수를 바깥 div의 style로 적용한다. Code에는 원고 본문의 제목과 맞춤 첫 원고의 소개만 담고 표지 삽화와 편집실 전용 스타일은 생략한다. **사용 문서**는 같은 버전의 README를 로컬에서 읽는다. GitHub 원문과 문서 안의 외부 링크를 직접 열 때만 인터넷이 필요하다.
+- Application Layout은 선택한 공개 CSS 변수를 바깥 div의 style로 적용한다. Code에는 원고 본문의 제목과 맞춤 첫 원고의 소개만 담고 표지 삽화와 편집실 전용 스타일은 생략한다. **사용 문서**는 같은 버전의 README를 로컬에서 읽는다. GitHub 원문과 문서 안의 외부 링크를 직접 열 때만 인터넷이 필요하다.
+- 한글·이모지 등이 포함된 입력값은 Storybook이 URL에 저장하지 않아 새로고침하거나 URL을 공유하면 유지되지 않는다. **Code**에서 복사한 공개 import와 JSX에는 현재 설정이 반영된다.
 - **Reset controls**는 해당 Story의 args를 복구하고 예제를 다시 마운트한다. 화면 폭과 테마는 Storybook의 전역 선택으로 유지된다. 전환 폭은 1 이상의 정수(px)로 입력한다. 숫자 입력란을 비워도 이전 값이 남을 수 있으므로 기본 48rem으로 돌아갈 때는 Reset controls를 누른다.
 
 ## 예제마다 다른 점
