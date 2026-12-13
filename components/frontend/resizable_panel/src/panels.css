@@ -1,0 +1,79 @@
+.sc-resizable {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) 0;
+  grid-template-columns: minmax(0, 1fr);
+  height: var(--sc-panel-height, 20rem);
+  min-width: 0;
+  overflow: auto;
+}
+.sc-resizable > .sc-panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .25rem;
+}
+.sc-resizable > .sc-panel-actions > button {
+  min-height: 28px;
+  font: inherit;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.sc-resizable .sc-panel-handle {
+  display: grid;
+  place-items: center;
+  background: var(--sc-panel-track, #e2e8f0);
+  color: var(--sc-panel-grip, #334155);
+  user-select: none;
+  position: relative;
+  box-sizing: border-box;
+}
+.sc-resizable .sc-panel-handle[aria-orientation="vertical"] {
+  width: 24px;
+  cursor: col-resize;
+}
+.sc-resizable .sc-panel-handle[aria-orientation="horizontal"] {
+  height: 24px;
+  cursor: row-resize;
+}
+.sc-resizable .sc-panel-handle[aria-disabled="true"] {
+  cursor: not-allowed;
+}
+.sc-resizable .sc-panel-handle > span {
+  pointer-events: none;
+  max-width: 100%;
+  max-height: 100%;
+  overflow: hidden;
+}
+.sc-resizable .sc-panel-handle:focus-visible,
+.sc-resizable > .sc-panel-actions > button:focus-visible {
+  outline: 3px solid var(--sc-panel-focus, #1d4ed8);
+  outline-offset: -3px;
+}
+.sc-resizable .sc-panel-handle[data-preview]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: var(--sc-panel-focus, #1d4ed8);
+  opacity: .65;
+  transform: translateX(var(--sc-drag-offset));
+  z-index: 1;
+}
+.sc-resizable .sc-panel-handle[aria-orientation="horizontal"][data-preview]::after {
+  transform: translateY(var(--sc-drag-offset));
+}
+/* The engine sets inline one-axis panning on these two containers. Only
+   the separator itself consumes touch gestures in this component. */
+.sc-resizable > .sc-panel-group,
+.sc-resizable .sc-panel-scroll {
+  touch-action: auto !important;
+}
+.sc-resizable > .sc-panel-group {
+  direction: ltr;
+}
+.sc-resizable:dir(rtl) > .sc-panel-group > * {
+  direction: rtl;
+}
+.sc-resizable > [role="status"] {
+  align-self: start;
+  overflow-wrap: anywhere;
+}
