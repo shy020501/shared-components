@@ -1,3 +1,4 @@
+import { flushSync } from 'react-dom'
 import { addons } from 'storybook/manager-api'
 import { create } from 'storybook/theming/create'
 import { mark } from './mark'
@@ -33,7 +34,33 @@ addons.register(controlsSync, api => {
   }
 
   api.on('updateStoryArgs', begin)
-  api.on('resetStoryArgs', begin)
+  api.on('resetStoryArgs', (change: Change) => {
+    const current = api.getCurrentStoryData()
+    if (current?.type !== 'story' || current.id !== change.storyId || !current.argTypes) return begin(change)
+
+    // In 11.0.5 a text row copies its arg in an effect, which immediate refocus can skip.
+    // Regroup only the reset rows until the second commit, before paint. Removing them
+    // would shrink the table and change the scroll position in a narrow Controls panel.
+    const { id, argTypes } = current
+    const targets = (change.argNames ?? Object.keys(argTypes)).filter(key => argTypes[key]?.control?.type === 'text')
+    if (!targets.length) return begin(change)
+    const regrouped = { ...argTypes }
+    for (const key of targets) {
+      const row = argTypes[key]
+      regrouped[key] = { ...row, table: { ...row.table, subcategory: controlsSync } }
+    }
+    try {
+      flushSync(() => {
+        void api.updateStory(id, { argTypes: regrouped })
+        refresh()
+      })
+    } finally {
+      flushSync(() => {
+        void api.updateStory(id, { argTypes })
+        begin(change)
+      })
+    }
+  })
   // Retain only outstanding counts for a quick round trip to the same story.
   api.on('setCurrentStory', ({ storyId }: { storyId: string }) => {
     for (const [id, edits] of pending) if (id !== storyId) edits.text.clear()

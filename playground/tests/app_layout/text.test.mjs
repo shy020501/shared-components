@@ -76,14 +76,20 @@ export default async function textControls({ page, baseURL, capture }) {
   await page.keyboard.press('Backspace')
   await returnAndAppend('봄', '호', 'publication-repeat')
 
-  await field.fill('초기화 전')
-  await reset.press('Enter')
-  await field.click()
-  await page.keyboard.press('End')
-  await page.keyboard.insertText(' 별책')
-  await page.keyboard.press('Tab')
-  await checkDisplay(initial + ' 별책')
-  await copy(initial + ' 별책')
+  async function appendAfterReset(reenter, suffix) {
+    await field.fill('초기화 전')
+    await reset.press('Enter')
+    // Do not wait for the preview or for the input to display its default.
+    await reenter()
+    await page.keyboard.press('End')
+    await page.keyboard.insertText(suffix)
+    await page.keyboard.press('Tab')
+    assert.equal(await field.inputValue(), initial + suffix)
+    await checkDisplay(initial + suffix)
+    await copy(initial + suffix)
+  }
+  await appendAfterReset(() => field.focus(), ' 별책1')
+  await appendAfterReset(() => field.click(), ' 별책2')
 
   await field.fill('이동 전')
   await page.getByText('맞춤 · 표지 편집', { exact: true }).click()
@@ -123,4 +129,20 @@ export default async function textControls({ page, baseURL, capture }) {
     await page.waitForURL(url => !url.searchParams.has('args'))
     assert.equal(await copy(initial), original)
   }
+
+  // Keep the field and Reset in view together and click without locator actionability waits.
+  await page.setViewportSize({ width: 1500, height: 1600 })
+  await page.goto(baseURL + '?path=/story/app-layout--default&panel=right')
+  await controls.click()
+  await checkDisplay(initial)
+  await field.click()
+  await reset.focus()
+  const box = await field.boundingBox()
+  assert(box)
+  await reset.press('Enter')
+  assert.deepEqual(await field.boundingBox(), box)
+  assert.equal(await controls.getAttribute('aria-selected'), 'true')
+  assert(await reset.evaluate(el => document.activeElement === el))
+  await appendAfterReset(() => page.mouse.click(box.x + box.width / 2, box.y + box.height / 2), ' 별책3')
+  await capture('publication-reset-pointer')
 }
