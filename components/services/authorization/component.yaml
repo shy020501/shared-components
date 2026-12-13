@@ -27,13 +27,16 @@ public_api:
     description: |
       역할별 작업과 작업별 조건 목록을 복사한다. 함수는 참조를 보관한다.
       역할과 작업은 공백만으로 이루어지지 않은 일반 str이며 정확히 비교한다.
-      역할·작업 목록에 문자열이나 Mapping 자체를 받지 않는다. 잘못된 정적 구조는 ValueError다.
+      목록은 문자열·바이트열·Mapping을 제외하고 길이와 순회 항목 수가 일치해야 한다.
+      구성 매핑과 목록에서 Iterator 및 awaitable을 거부한다.
+      잘못된 정적 구조는 원래 오류를 연결하지 않은 ValueError다.
       빈 구성은 허용을 만들지 않는다.
   - name: shared_authorization.Authorizer.check
     signature: "check(actor: Actor, action: str, resource: Resource, context: Context) -> Decision"
     description: |
       작업의 조건이 없으면 거부한다. 역할 전체를 검사해 하나라도 작업을 부여하면
       순서대로 조건을 실행하고 첫 거부나 실패에서 멈춘다. 콜백의 Exception과 잘못된 반환은 거부한다.
+      식별 가능한 코루틴 함수는 호출 전에 거부한다. 잘못 반환된 비동기 객체는 호스트가 정리한다.
       판정을 캐시하거나 보호 작업을 실행하지 않는다.
   - name: shared_authorization.Policy
     signature: "Policy = Callable[[Actor, str, Resource, Context], bool]"

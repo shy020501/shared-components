@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import inspect
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from types import CoroutineType
+from functools import partial
 from typing import Generic, TypeAlias, TypeVar
 
 __all__ = ["Authorizer", "Decision", "Policy"]
@@ -51,25 +51,35 @@ def _valid_id(value: object) -> bool:
     return type(value) is str and bool(value.strip())
 
 
+def _one_shot(value: object) -> bool:
+    # Iterator can also satisfy Collection, Sequence or Mapping.
+    return isinstance(value, Iterator) or inspect.isawaitable(value)
+
+
 def _identifiers(values: object) -> frozenset[str] | None:
     if (
         not isinstance(values, Collection)
         or isinstance(values, (str, bytes, bytearray, memoryview, Mapping))
-        or inspect.isawaitable(values)
+        or _one_shot(values)
     ):
         return None
+    expected = len(values)
     result = set()
+    count = 0
     for value in values:
         if not _valid_id(value):
             return None
         result.add(value)
-    return frozenset(result)
+        count += 1
+    return frozenset(result) if count == expected else None
 
 
-def _discard_coroutine(value: object) -> None:
-    # A mistaken async callback must neither run nor leak an unawaited coroutine.
-    if type(value) is CoroutineType and inspect.getcoroutinestate(value) == inspect.CORO_CREATED:
-        value.close()
+def _async_callback(callback: Callable) -> bool:
+    if isinstance(callback, partial):
+        callback = callback.func
+    return inspect.iscoroutinefunction(callback) or inspect.iscoroutinefunction(
+        type(callback).__call__
+    )
 
 
 class Authorizer(Generic[_Actor, _Resource, _Context]):
@@ -88,6 +98,8 @@ class Authorizer(Generic[_Actor, _Resource, _Context]):
             if (
                 not isinstance(grants, Mapping)
                 or not isinstance(policies, Mapping)
+                or _one_shot(grants)
+                or _one_shot(policies)
                 or not callable(roles)
             ):
                 raise ValueError
@@ -100,15 +112,22 @@ class Authorizer(Generic[_Actor, _Resource, _Context]):
                 if (
                     not _valid_id(action)
                     or not isinstance(conditions, Sequence)
-                    or isinstance(conditions, (str, bytes, bytearray, memoryview))
+                    or isinstance(conditions, (str, bytes, bytearray, memoryview, Mapping))
+                    or _one_shot(conditions)
                 ):
                     raise ValueError
+                expected = len(conditions)
                 snapshot = tuple(conditions)
-                if not all(callable(condition) for condition in snapshot):
+                if len(snapshot) != expected or not all(
+                    callable(condition) for condition in snapshot
+                ):
                     raise ValueError
                 self._policies[action] = snapshot
+            return
         except Exception:
-            raise ValueError("Invalid authorization configuration") from None
+            # Leave the handler before raising so the original is not in __context__.
+            pass
+        raise ValueError("Invalid authorization configuration")
 
     def check(self, actor: _Actor, action: str, resource: _Resource, context: _Context) -> Decision:
         """Evaluate once, stopping on the first failure, without performing the action."""
@@ -117,19 +136,21 @@ class Authorizer(Generic[_Actor, _Resource, _Context]):
             return Decision(False, "missing_policy")
 
         try:
+            if _async_callback(self._roles):
+                return Decision(False, "invalid_roles")
             values = self._roles(actor)
             roles = _identifiers(values)
             if roles is None:
-                _discard_coroutine(values)
                 return Decision(False, "invalid_roles")
             if not any(action in self._grants.get(role, ()) for role in roles):
                 return Decision(False, "not_granted")
             for condition in conditions:
+                if _async_callback(condition):
+                    return Decision(False, "invalid_policy_result")
                 result = condition(actor, action, resource, context)
                 if result is False:
                     return Decision(False, "denied")
                 if result is not True:
-                    _discard_coroutine(result)
                     return Decision(False, "invalid_policy_result")
         except Exception:
             return Decision(False, "callback_error")

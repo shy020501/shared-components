@@ -1,9 +1,14 @@
 """Exercise the public boundary, including failures that must precede a host write."""
 
+import asyncio
 import gc
 import inspect
 import weakref
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import FrozenInstanceError
+from enum import Enum
+from functools import partial
+from unittest.mock import AsyncMock
 
 import pytest
 from shared_authorization import Authorizer, Decision
@@ -133,25 +138,124 @@ def test_only_literal_true_can_grant(invalid):
     assert attempt(gate, None) == (Decision(False, "invalid_policy_result"), [])
 
 
-@pytest.mark.parametrize("role_callback", [True, False])
-def test_coroutine_is_rejected_without_running(role_callback):
-    pending = []
-
-    async def wrong():
-        pytest.fail("must not run")
-
-    def callback(*args):
-        pending.append(wrong())
-        return pending[-1]
-
-    gate = Authorizer(
+def gate_with_callback(role_callback, callback):
+    return Authorizer(
         {"e": ["edit"]},
         {"edit": [allow if role_callback else callback]},
         callback if role_callback else lambda a: ["e"],
     )
+
+
+@pytest.mark.parametrize("role_callback", [True, False])
+def test_async_functions_and_callable_instances_rejected_before_call(role_callback):
+    class AsyncPolicy:
+        async def __call__(self, *args):
+            pytest.fail("must not run")
+
+    async def wrong(*args):
+        pytest.fail("must not run")
+
     reason = "invalid_roles" if role_callback else "invalid_policy_result"
-    assert attempt(gate, None) == (Decision(False, reason), [])
-    assert inspect.getcoroutinestate(pending[0]) == inspect.CORO_CLOSED
+    mock = AsyncMock()
+    for callback in (mock, wrong, AsyncPolicy(), partial(AsyncPolicy())):
+        gate = gate_with_callback(role_callback, callback)
+        assert attempt(gate, None) == (Decision(False, reason), [])
+    mock.assert_not_called()
+
+
+@pytest.mark.parametrize("role_callback", [True, False])
+@pytest.mark.parametrize("scheduled", [True, False])
+def test_borrowed_coroutine_is_still_runnable_after_denial(role_callback, scheduled):
+    async def host_job():
+        return "completed"
+
+    async def host():
+        job = host_job()
+        task = asyncio.create_task(job) if scheduled else None
+        borrowed = task.get_coro() if scheduled else job
+        gate = gate_with_callback(role_callback, lambda *args: borrowed)
+        reason = "invalid_roles" if role_callback else "invalid_policy_result"
+        assert attempt(gate, None) == (Decision(False, reason), [])
+        assert inspect.getcoroutinestate(borrowed) == inspect.CORO_CREATED
+        assert await (task if scheduled else job) == "completed"
+
+    asyncio.run(host())
+
+
+class Cursor(Iterator, Sequence):
+    def __init__(self, *items):
+        self.items = items
+        self.stream = iter(items)
+
+    def __len__(self):
+        return len(self.items)
+
+    def __getitem__(self, key):
+        return self.items[key]
+
+    def __next__(self):
+        return next(self.stream)
+
+
+def test_one_shot_roles_never_grant_or_advance():
+    roles = Cursor("editor")
+    gate = Authorizer({"editor": ["edit"]}, {"edit": [allow]}, lambda a: roles)
+    for _ in range(2):
+        assert attempt(gate, None) == (Decision(False, "invalid_roles"), [])
+    assert next(roles) == "editor"
+
+
+def test_one_shot_configuration_cannot_drop_a_deny():
+    actions = Cursor("edit")
+    conditions = Cursor(lambda *args: False, allow)
+    assert next(conditions) is conditions[0]
+    with pytest.raises(ValueError):
+        Authorizer({"editor": actions}, {"edit": [allow]}, lambda a: ["editor"])
+    with pytest.raises(ValueError):
+        Authorizer({"editor": ["edit"]}, {"edit": conditions}, lambda a: ["editor"])
+    assert next(actions) == "edit"
+    assert next(conditions) is allow
+
+
+def test_one_shot_mapping_rejected_for_both_tables():
+    class Table(Iterator, dict):
+        def __next__(self):
+            pytest.fail("must not consume iterator")
+
+    with pytest.raises(ValueError):
+        Authorizer(Table(editor=["edit"]), {"edit": [allow]}, lambda a: ["editor"])
+    with pytest.raises(ValueError):
+        Authorizer({"editor": ["edit"]}, Table(edit=[allow]), lambda a: ["editor"])
+
+
+def test_collection_cannot_silently_skip_a_condition_or_role():
+    class Truncated(list):
+        def __iter__(self):
+            return iter(self[1:])
+
+    with pytest.raises(ValueError):
+        Authorizer({"e": ["edit"]}, {"edit": Truncated([lambda *args: False, allow])}, allow)
+    with pytest.raises(ValueError):
+        Authorizer({"e": Truncated(["view", "edit"])}, {"edit": [allow]}, allow)
+    gate = Authorizer({"e": ["edit"]}, {"edit": [allow]}, lambda a: Truncated([None, "e"]))
+    assert attempt(gate, None) == (Decision(False, "invalid_roles"), [])
+
+
+def test_mapping_is_not_a_policy_list_even_when_it_is_also_a_sequence():
+    class Ambiguous(list, Mapping):
+        pass
+
+    with pytest.raises(ValueError):
+        Authorizer({"e": ["edit"]}, {"edit": Ambiguous([allow])}, lambda a: ["e"])
+
+
+def test_enum_requires_explicit_string_value():
+    class Action(str, Enum):
+        EDIT = "edit"
+
+    gate = Authorizer({"e": ["edit"]}, {"edit": [allow]}, lambda a: ["e"])
+    assert attempt(gate, None, Action.EDIT) == (Decision(False, "missing_policy"), [])
+    assert attempt(gate, None, Action.EDIT.value) == (Decision(True, "allowed"), [None])
 
 
 class BrokenList(list):
@@ -211,7 +315,9 @@ def test_invalid_configuration_rejected_before_callbacks(bad):
     with pytest.raises(ValueError) as exc:
         Authorizer(**(options | bad))
     assert not calls
-    assert "private-data" not in str(exc.value)
+    assert str(exc.value) == "Invalid authorization configuration"
+    assert exc.value.__context__ is None
+    assert exc.value.__cause__ is None
 
 
 def test_copied_rules_but_live_inputs_and_exact_callback_arguments():
