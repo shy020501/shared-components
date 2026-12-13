@@ -63,6 +63,15 @@ export function readIndex(text) {
   return parse(text, { schema: 'json' }).entries
 }
 
+export function browserTests(stories, files = globSync('tests/*/*.test.mjs')) {
+  const folders = new Set(files.map(file => posix.dirname(normalizePath(file))))
+  for (const { component } of stories.values()) {
+    const folder = 'tests/' + component.id
+    assert(folders.has(folder), `브라우저 검사 누락: ${folder}/*.test.mjs`)
+  }
+  return files.sort()
+}
+
 export function compareIndex(expected, entries) {
   const seen = new Set()
   const stories = Object.values(entries).filter(item => item.type === 'story')

@@ -21,14 +21,15 @@ async function verifyNames(page, name, violations) {
 export async function treeLabel(page, item) {
   assert(await item.getByRole('group').getByRole('treeitem').count(), '펼친 자식 그룹 누락')
   const label = await item.evaluate(el => {
-    const text = []
-    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      const parent = node.parentElement
-      if (parent.closest('[role="treeitem"], [role="group"], [aria-hidden="true"]') !== el) continue
-      if (parent.checkVisibility({ visibilityProperty: true, opacityProperty: true })) text.push(node.data)
+    // A detached clone loses rendered whitespace and includes hidden text.
+    const row = el.cloneNode(true)
+    row.querySelectorAll('[role="group"], [role="treeitem"], [aria-hidden="true"]').forEach(node => node.remove())
+    el.after(row)
+    try {
+      return row.innerText.trim().replace(/\s+/g, ' ')
+    } finally {
+      row.remove()
     }
-    return text.join(' ').trim().replace(/\s+/g, ' ')
   })
   assert(label)
   assert.equal(await item.and(page.getByRole('treeitem', { name: label, exact: true, expanded: true })).count(), 1, label)

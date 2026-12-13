@@ -43,7 +43,7 @@ CI에서는 `PLAYGROUND_URL`을 비워 둔다. `test`가 Vite preview로 `storyb
 
 1. 등록된 React 항목의 `registry.yaml` 경로와 `component.yaml`의 `integration.package.name`, package.json의 이름·exports를 확인한다. 새 패키지는 [tsconfig.json](tsconfig.json)의 `compilerOptions.paths`에 `"@shared-components/sample": ["../components/frontend/sample/src/index.ts"]`처럼 한 번 연결한다. Vite도 이 매핑을 쓴다. 새 런타임 의존성이 필요하면 Playground 패키지와 잠금 파일, 필요한 외부 타입 경로도 함께 확인한다.
 2. `stories/<registry_id>/*.stories.tsx` 한 파일에 CSF 3 메타와 Story를 작성한다. 폴더와 `example`에는 밑줄 ID, 메타 `id`에는 하이픈 ID를 쓴다. `title`은 기존 사이드바 그룹과 Registry의 영문 이름을 `/`로 잇는다. Story의 `name`은 짧은 한국어로 정한다. export 이름이 URL 접미사가 된다.
-3. 화면·소스 생성기와 범위를 제한한 CSS 및 선언 파일은 Story 옆에 둔다. 필요한 데이터·입력 정규화·모의 처리는 `fixtures/<registry_id>/`, 동작 검사는 `tests/<registry_id>/*.test.mjs`에 둔다. 기존 패키지에 시나리오만 추가할 때는 같은 CSF에 고유한 이름으로 내보내고 검사를 보강한다.
+3. 화면·소스 생성기와 범위를 제한한 CSS 및 선언 파일은 Story 옆에 둔다. 필요한 데이터·입력 정규화·모의 처리는 `fixtures/<registry_id>/`에 둔다. 컴포넌트마다 `tests/<registry_id>/*.test.mjs`에 동작 검사를 작성한다. 전용 파일이 빠지면 `catalog`와 `test`가 실패한다. 기존 패키지에 시나리오만 추가할 때는 같은 CSF에 고유한 이름으로 내보내고 검사를 보강한다.
 4. 위의 `check`를 실행한다. 사이드바에서 새 Story를 열고 Controls, Code, 사용 문서와 모바일 화면을 확인한다. 빌드 결과나 별도 Story 목록을 편집할 필요는 없다.
 
 [기준 Story](stories/app_layout/AppLayout.stories.tsx)와 [소스 생성기](stories/app_layout/source.ts)를 참고한다. 아래는 [React 템플릿](../templates/component/react/)을 `sample`로 등록했을 때의 최소 예시다. 주소는 `?path=/story/sample--default`가 된다.
@@ -71,6 +71,16 @@ export const page = <Counter label={${JSON.stringify(label)}} />`),
 }
 ```
 
+`tests/sample/counter.test.mjs`에서 실제 버튼을 눌러 인원 변화를 확인한다.
+
+```js
+export default async function counter({ openStory, page }) {
+  await openStory('sample--default')
+  await page.getByRole('button', { name: '참석 0', exact: true }).click()
+  await page.getByRole('button', { name: '참석 1', exact: true }).waitFor()
+}
+```
+
 - 기본은 원래 공개 API의 기본값과 디자인을 보존하고 소비자 슬롯을 채운다. 맞춤은 `Custom`에서 공개 변수·className·슬롯·렌더러로 구조를 바꾼다. 공개 Hook으로 별도 UI를 구성할 수 있을 때만 `Headless`를 추가한다. 나머지 시나리오는 고유한 영문 export 이름을 쓴다.
 - Controls의 `table.category`에서 공개 Props, 호스트 설정, 디자인, 시뮬레이션을 구분한다. 의미 없는 제어는 숨긴다. 함수·객체는 제한된 프리셋으로 선택하고 잘못된 URL args와 경계를 정규화한다. 렌더와 Code가 같은 정규화 결과를 쓰도록 한다. 사용자 문자열은 코드에 넣기 전에 JSON.stringify로 인용한다.
 - `example`의 첫 인자는 문서 폴더명, 둘째는 한 줄 안내, 셋째는 현재 args로 공개 import와 JSX 또는 Hook 코드를 만드는 함수다. 공통 미리보기가 화면을 반영하는 시점에 같은 args로 기본 Code 패널을 갱신하므로 이 함수는 부수 효과 없이 문자열을 반환해야 한다. 화면 조작을 Controls에 반영할 때는 `storybook/preview-api`의 useArgs를 쓴다.
@@ -81,7 +91,7 @@ export const page = <Counter label={${JSON.stringify(label)}} />`),
 
 `test`는 각 Story의 iframe과 Manager를 새 Chromium 컨텍스트에서 직접 열고 새로고침한다. [문서 검사](tests/integration/guides.mjs)는 원본 README를 Storybook의 Markdown으로 읽고 링크 대상과 파일·디렉터리를 대조한다. 링크 제목이나 코드 블록의 문법 예시는 경로로 세지 않는다. 새 폴더 링크는 끝에 `/`를 붙인다. 390px에서 문서별로 Tab·Shift+Tab을 눌러 링크와 닫기 버튼의 초점이 가려지지 않는지 확인한다. Escape로 닫으면 사용 문서 버튼으로 돌아간다.
 
-예제는 여섯 화면 조건에서 가로 넘침·axe 규칙을 확인한다. 펼친 트리의 부모 이름에 자식 문구까지 합산한 axe 지적은 그대로 출력한 뒤, 자식 그룹과 장식을 제외한 부모 행 전체의 표시 문구와 접근성 이름을 별도로 대조한다. 자동 검사는 키보드·대비·캡처 검토를 보완한다.
+예제는 여섯 화면 조건에서 가로 넘침·axe 규칙을 확인한다. 펼친 트리의 부모 이름에 자식 문구까지 합산한 axe 지적은 그대로 출력한 뒤, 자식 그룹과 장식을 제외한 부모 행 전체의 표시 문구와 접근성 이름을 별도로 대조한다. 여러 태그에 걸친 문구는 브라우저가 표시하는 띄어쓰기를 따른다. 자동 검사는 키보드·대비·캡처 검토를 보완한다.
 
 [공통 검사](tests/integration/manager.mjs)는 표시된 크기·간격 슬라이더, 배치 라디오 또는 화면에 표시되는 문구의 텍스트·드롭다운·라디오 입력을 바꿔 실제 렌더와 Code → Copy, 초기화 결과를 확인한다. 다른 제어를 쓰는 예제라면 해당 동작에 맞게 검사를 확장한다. 초기·변경 코드는 공개 이름과 타입까지 검사한다. 이어서 각 `*.test.mjs`의 기본 함수를 새 컨텍스트에서 실행한다. 페이지 예외, 콘솔 오류, 요청 실패, HTTP 오류와 허용 경로 밖 요청은 실패다. 잘못된 URL args를 넣는 경계 검사 등에서 발생한 경고는 로그로 확인한다.
 

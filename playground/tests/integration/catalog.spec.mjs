@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { basename, dirname } from 'node:path'
 import test from 'node:test'
 import { documentUrl } from '../../shared/documentUrl.ts'
-import { catalog, compareIndex, readIndex } from '../../scripts/catalog.mjs'
+import { browserTests, catalog, compareIndex, readIndex } from '../../scripts/catalog.mjs'
 
 const expected = await catalog()
 const index = readIndex(readFileSync('storybook-static/index.json', 'utf8'))
@@ -11,6 +12,14 @@ const { id } = first
 const count = new Set([...expected.values()].map(s => s.component.id)).size
 test(`Registry ${count}종 ↔ 빌드한 Story ${expected.size}개`, () => {
   assert.equal(compareIndex(expected, index).length, expected.size)
+})
+
+test('다른 검사 파일이 남아 있어도 항목별 브라우저 검사 누락 거부', () => {
+  const files = browserTests(expected)
+  const component = expected.get(id).component.id
+  const remaining = files.filter(file => basename(dirname(file)) !== component)
+  assert(remaining.length && remaining.length < files.length)
+  assert.throws(() => browserTests(expected, remaining), new RegExp('브라우저 검사 누락: tests/' + component + '/'))
 })
 
 for (const [reason, change] of [

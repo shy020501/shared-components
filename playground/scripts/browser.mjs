@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
-import { existsSync, globSync, mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync } from 'node:fs'
 import { delimiter, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { chromium } from 'playwright-core'
-import { catalog, compareIndex, readIndex } from './catalog.mjs'
+import { browserTests, catalog, compareIndex, readIndex } from './catalog.mjs'
 import { checkExample, checkIcon, screens } from '../tests/integration/screens.mjs'
 import { documentLinks, readGuides } from '../tests/integration/guides.mjs'
 import { manager, typecheck } from '../tests/integration/manager.mjs'
@@ -45,6 +45,7 @@ try {
   const expected = await catalog()
   const entries = readIndex(await response.text())
   const stories = compareIndex(expected, entries)
+  const files = browserTests(expected)
   browser = await chromium.launch({ executablePath: browserPath() })
   console.log(`Chromium ${browser.version()} · ${baseURL} · ${stories.length} stories`)
 
@@ -143,8 +144,6 @@ try {
     })
   }
   typecheck(samples)
-  const files = globSync('tests/*/*.test.mjs').sort()
-  assert(files.length)
   for (const file of files) {
     const { default: test } = await import(pathToFileURL(resolve(file)))
     await run(file, test)
