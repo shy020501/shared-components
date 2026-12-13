@@ -1,0 +1,59 @@
+.trip-notes {
+  margin: clamp(.5rem, 4vh, 3rem) auto;
+  background: var(--pg-surface, #fff);
+  color: var(--pg-text, #1b243c);
+  padding: var(--pg-space, 1.5rem);
+  border-radius: var(--pg-radius, 12px);
+  border: 1px solid var(--pg-line, #dde2ee);
+  box-sizing: border-box;
+  font: 1rem/1.55 system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+.trip-notes header, .trip-notes .trip-tools, .trip-notes footer, .trip-notes .trip-action {
+  display: flex;
+  gap: .75rem;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.trip-notes h1 { margin: 0; font-size: 1.55rem; letter-spacing: -.04em; }
+.trip-notes kbd, .trip-notes footer { color: var(--pg-muted, #56617a); font: inherit; font-size: .9rem; }
+.trip-notes ol {
+  margin: 1.75rem 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(10rem, 100%), 1fr));
+  gap: .5rem;
+}
+.trip-notes li {
+  display: flex;
+  flex-direction: column;
+  padding: 1rem;
+  color: var(--pg-muted, #56617a);
+  background: var(--pg-bg, #f6f7fb);
+  border-radius: .55rem;
+}
+.trip-notes li[aria-current] { background: var(--pg-soft, #ededff); color: var(--pg-accent, #4148c6); box-shadow: inset 4px 0; }
+.trip-notes time { font-size: .9rem; font-variant-numeric: tabular-nums; }
+.trip-notes textarea {
+  background: inherit;
+  color: inherit;
+  width: 100%;
+  display: block;
+  box-sizing: border-box;
+  margin: .6rem 0 .9rem;
+  font: inherit;
+  padding: .8rem;
+  border-radius: .5rem;
+  border: 1px solid var(--pg-muted, #56617a);
+  resize: vertical;
+}
+.trip-notes .trip-action small { display: block; font-size: .85rem; font-weight: normal; }
+.trip-notes .trip-action > span:last-child { font-size: .85rem; color: var(--sc-command-accent); }
+.trip-notes [data-vertical="true"] { grid-template-columns: 1fr; }
+.trip-notes [data-vertical="true"] li { flex-flow: row wrap; align-items: center; gap: 1rem; padding: .65rem 1rem; }
+@media (max-width: 36rem) {
+  .trip-notes ol { grid-template-columns: 1fr; margin: 1rem 0; }
+  .trip-notes li { flex-flow: row wrap; align-items: center; gap: .5rem; padding: .65rem 1rem; }
+}
