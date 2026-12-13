@@ -1,0 +1,38 @@
+.issue-tasks {
+  max-width: 76rem;
+  margin: 0 auto;
+  font: 1rem/1.5 system-ui, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  overflow-wrap: anywhere;
+  color: var(--pg-text, CanvasText);
+}
+.issue-tasks[data-single="true"] {
+  max-width: 44rem;
+}
+.issue-tasks > header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .25rem 1rem;
+  margin: 1rem 0;
+}
+.issue-tasks h1 { font-size: 1.5rem; margin: 0; letter-spacing: -.04em; }
+.issue-tasks > header span { font-size: .875rem; color: var(--pg-muted, CanvasText); }
+.issue-tasks .issue-result {
+  padding-block: 1rem;
+  color: var(--pg-accent, CanvasText);
+  font-size: .9rem;
+  font-weight: 600;
+}
+.issue-tasks .issue-board {
+  border-radius: var(--pg-radius, 12px);
+  padding: 1rem;
+  font-size: .9rem;
+}
+.issue-board article { display: grid; gap: .1rem; padding: .4rem .25rem; }
+.issue-board article[data-moving="true"] { color: #495972; }
+.issue-board article strong { font-size: 1.05rem; }
+.issue-board article span { color: #52627a; font-size: .8rem; }
+.issue-board svg { display: block; margin: auto; }
+.issue-tasks small { color: var(--sc-dd-accent); font-weight: 650; font-size: .8rem; }
+.issue-preview { display: grid; gap: .25rem; padding: .25rem; color: #182435; }
