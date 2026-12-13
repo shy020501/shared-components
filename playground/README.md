@@ -24,7 +24,7 @@ npm --prefix playground ci --ignore-scripts --strict-peer-deps
 npm --prefix playground run dev
 ```
 
-개발 주소는 http://127.0.0.1:6006/ 이다. 브라우저 자동 실행과 텔레메트리는 꺼져 있다. 개발 서버를 검사하려면 별도 명령에서 환경 변수 `PLAYGROUND_URL`을 해당 주소(끝에 / 포함)로 지정하고 `npm --prefix playground test`를 실행한다. 같은 작업 폴더에서 정적 빌드와 개발 서버를 동시에 실행하면 Vite가 검사 중에 화면을 다시 불러올 수 있다. Ctrl+C로 서버를 종료한 뒤 빌드한다.
+개발 주소는 `http://127.0.0.1:6006/`이다. 브라우저 자동 실행과 텔레메트리는 꺼져 있다. 개발 서버를 검사하려면 별도 명령에서 환경 변수 `PLAYGROUND_URL`을 해당 주소(끝에 / 포함)로 지정하고 `npm --prefix playground test`를 실행한다. 같은 작업 폴더에서 정적 빌드와 개발 서버를 동시에 실행하면 Vite가 검사 중에 화면을 다시 불러올 수 있다. Ctrl+C로 서버를 종료한 뒤 빌드한다.
 
 ```sh
 npm --prefix playground ci --ignore-scripts --strict-peer-deps
@@ -38,6 +38,20 @@ CI에서는 `PLAYGROUND_URL`을 비워 둔다. `test`가 Vite preview로 `storyb
 `playwright-core`는 브라우저를 다운로드하지 않는다. PATH의 chromium, chromium-browser, google-chrome이나 macOS·Windows의 일반 설치 경로를 사용한다. 다른 경로는 `CHROMIUM_PATH`에 실행 파일을 지정한다. `CAPTURE_DIR`을 지정할 때만 PNG를 저장한다.
 
 [tsconfig.json](tsconfig.json)의 공개 이름과 [Vite 설정](.storybook/packages.ts)은 같은 package.json exports와 src/index.ts를 사용한다. 호스트 잠금으로 런타임과 타입을 고정하고 Vite에서 호스트 의존성을 중복 제거한다. 루트나 개별 Component 설치, npm link, 패키지 발행은 필요 없다. 버전은 [package.json](package.json)에 고정한다.
+
+## GitHub Pages 배포
+
+[Deploy Playground](../.github/workflows/deploy-playground.yml)는 `main` push로 `playground/**`, `components/frontend/**`, `registry.yaml` 또는 워크플로 파일 자체가 바뀌면 실행된다. 수동 실행도 지원한다. PR에서는 실행하지 않는다.
+
+- `build`는 `contents: read`로 소스를 받아 위의 `ci`와 `check`를 실행한다. Chrome으로 검사한 `playground/storybook-static/` 폴더의 내용만 그대로 업로드한다. Pages가 꺼져 있거나 다른 브랜치에서 수동 실행하면 여기서 끝난다. 워크플로는 Pages를 활성화하지 않는다.
+- `deploy`만 `pages: write`와 `id-token: write`를 사용한다. 빌드와 업로드가 모두 성공하면 해당 실행에서 만든 산출물을 `github-pages` 환경에 배포한다. 진행 중인 배포는 취소하지 않는다. 대기 전후에 공개 저장소의 최신 `main`과 실행 커밋을 대조해 서로 다르면 배포를 건너뛴다.
+
+### 승인 후 첫 배포
+
+1. 공개할 예제와 사용 문서의 범위, Pages 활성화와 배포에 대한 승인을 먼저 받는다. 워크플로가 기본 브랜치 `main`에 반영됐고 저장소에서 GitHub Actions와 위 권한을 허용하는지 확인한다. 저장소의 공개 범위와 워크플로 기본 읽기 권한은 유지한다.
+2. 저장소 관리자가 **Settings → Environments**에서 `github-pages` 환경을 만들거나 선택한다. **Deployment branches and tags → Selected branches and tags**에서 Branch `main`만 허용한다. **Settings → Pages → Build and deployment → Source**에서 **GitHub Actions**를 선택한다. 이후 관련 경로를 변경하는 `main` push도 자동 배포 대상이다.
+3. 쓰기 권한이 있는 사용자가 **Actions → Deploy Playground → Run workflow**에서 Branch `main`을 선택해 새로 실행한다. 환경에 승인 규칙이 있으면 배포를 승인한다. 대기 중 경로 필터 밖의 문서만 바뀌어 배포를 건너뛰고 후속 실행이 없다면 최신 `main`에서 같은 절차로 새 실행을 시작한다.
+4. **Deploy to GitHub Pages** 단계가 성공했는지 확인한다. `github-pages` 환경에 연결된 배포 주소(`page_url`)와 **Settings → Pages**에 표시된 주소를 대조한다. 기본 예상 주소는 `https://shy020501.github.io/shared-components/`이다. 실제 주소에서 첫 화면과 Story 새로고침, Controls와 Code가 동작하는지 확인한 뒤 [루트 README의 Frontend](../README.md#frontend)에서 미활성 안내를 검증한 주소의 **Live** 링크로 바꾼다. 로컬 실행 안내는 유지한다.
 
 ## Story 추가
 
