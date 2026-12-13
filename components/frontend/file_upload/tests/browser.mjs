@@ -84,6 +84,7 @@ async function exercise(cards, width) {
   const keyboard = key => page.keyboard.press(key);
   const events = count => page.waitForFunction(n => window.events.length === n, count);
   const read = () => page.evaluate(() => [window.events, window.rejected, window.counts]);
+  const noOuter = async () => assert.deepEqual(await page.evaluate(() => window.outside), []);
   const go = async multi => {
     await page.goto(base + "?" + (cards ? "cards&" : "") + (multi ? "multi" : ""));
     await input.waitFor();
@@ -101,8 +102,8 @@ async function exercise(cards, width) {
   };
   const drop = (...entries) => input.evaluate((node, entries) => {
     const dt = new DataTransfer();
-    for (const [name, data, type = "text/plain"] of entries) {
-      dt.items.add(new File([typeof data === "string" ? data : new Uint8Array(data)], name, { type, lastModified: 1 }));
+    for (const [name, data, type = "text/plain", lastModified = 1] of entries) {
+      dt.items.add(new File([typeof data === "string" ? data : new Uint8Array(data)], name, { type, lastModified }));
     }
     for (const event of ["dragover", "drop"]) {
       if (node.dispatchEvent(new DragEvent(event, { dataTransfer: dt, bubbles: true, cancelable: true }))) {
@@ -130,6 +131,8 @@ async function exercise(cards, width) {
   }
   assert(ax.some(n => n.role.value === "status" && n.properties.some(p => p.name === "live" && p.value.value === "polite")));
   assert(ax.some(n => n.role.value === "alert"));
+  const description = ax.find(n => n.role.value === "button" && n.name.value === "파일 선택").description.value;
+  for (const part of ["3개", "4096 B", "text/plain,image/png"]) assert(description.includes(part));
   if (!cards) {
     assert.equal(ax.filter(n => n.role.value === "progressbar").length, 2);
     await page.locator(".fixture").evaluate(el => el.style.setProperty("--sc-upload-accent", "#aa1122"));
@@ -158,6 +161,40 @@ async function exercise(cards, width) {
     try { await fetch(url); return false; } catch { return true; }
   }, url);
 
+  await noOuter();
+  const alert = page.getByRole("alert");
+  await drop(["collision.txt", "x"]);
+  await alert.getByText(/파일 검사/).waitFor();
+  const changed = await alert.evaluateHandle(el => {
+    const log = { mutations: 0 };
+    const observer = new MutationObserver(() => log.mutations++);
+    observer.observe(el, { subtree: true, childList: true, characterData: true });
+    return { log, observer };
+  });
+  await drop(["collision.txt", "x"]);
+  assert(await changed.evaluate(({ log, observer }) => {
+    observer.disconnect();
+    return log.mutations > 0;
+  }));
+  await changed.dispose();
+  await drop(["markup.txt", "x"]);
+  await alert.getByText(/markup.txt/).waitFor();
+  assert(!(await alert.textContent()).includes("private"));
+  assert.equal(await alert.locator("i").count(), 0);
+  assert.deepEqual((await read())[1].slice(-3), ["count", "count", "<i>private</i>"]);
+  await button("제거 a.txt").click();
+  await drop(["same.txt", "x"], ["same.txt", "y", "text/plain", 2]);
+  await until(() => pending.size === 2);
+  for (const id of [4, 5]) {
+    const label = "same.txt (파일 " + id + ")";
+    await button("취소 " + label).waitFor();
+    await button("제거 " + label).waitFor();
+    assert((await page.locator("#root").innerText()).includes(label));
+  }
+  await finish("y");
+  await finish("x");
+  await events(5);
+  await noOuter();
   await go(false);
   await choose(["one.txt", "one"]);
   await until(() => pending.size === 1);
@@ -190,12 +227,59 @@ async function exercise(cards, width) {
   assert.deepEqual(received.slice(-3).map(r => r.attempt), ["1", "2", "3"]);
   await choose(["last.txt", "last"]);
   await until(() => pending.size === 1);
+  await noOuter();
   await page.evaluate(() => window.closeQueue());
   await until(() => pending.size === 0);
   await page.waitForFunction(() => window.counts.listeners === 0);
   const [final, , cleanup] = await read();
   assert.equal(final.length, 4);
   assert.deepEqual(cleanup, { listeners: 0, aborts: 3 });
+  await cdp.send("HeapProfiler.collectGarbage");
+  assert.equal(await page.evaluate(() => window.refs.filter(ref => ref.deref()).length), 0);
+  // Suspense can remove layout effects without unmounting the queue.
+  await page.goto(base + "?suspend" + (cards ? "&cards" : ""));
+  await input.waitFor();
+  const toggle = async hidden => {
+    await page.evaluate(hidden => window.display(hidden), hidden);
+    await input.waitFor({ state: hidden ? "hidden" : "visible" });
+  };
+  await drop(["a.txt", "a"]);
+  await until(() => pending.size === 1);
+  await toggle(true);
+  await toggle(false);
+  await page.getByRole("status").filter({ hasText: "42%" }).waitFor();
+  assert.deepEqual((await read())[2], { listeners: 1, aborts: 0 });
+  await drop(["b.txt", "bb"]);
+  await page.getByRole("status").filter({ hasText: "대기 중" }).waitFor();
+  assert.deepEqual((await read())[0].map(e => e.reason), ["replace"]);
+  assert.equal(pending.size, 1);
+  await finish("a");
+  await until(() => pending.has(hash("bb")));
+  await toggle(true);
+  await finish("bb");
+  await page.waitForFunction(() => window.counts.listeners === 0);
+  assert.equal((await read())[0].length, 1);
+  await toggle(false);
+  await events(2);
+  await page.getByRole("status").filter({ hasText: "완료" }).waitFor();
+  assert.equal((await read())[0][1].value, hash("bb"));
+  await drop(["c.txt", "ccc"]);
+  await until(() => pending.size === 1);
+  await toggle(true);
+  await page.evaluate(() => window.closeQueue());
+  await finish("ccc");
+  await page.waitForFunction(() => window.counts.listeners === 0);
+  assert.equal((await read())[0].length, 2);
+  assert.equal((await read())[2].aborts, 2);
+  await noOuter();
+  await cdp.send("HeapProfiler.collectGarbage");
+  assert.equal(await page.evaluate(() => window.refs.filter(ref => ref.deref()).length), 0);
+  await page.goto(base + "?retained");
+  await drop(["old.txt", "old"]);
+  await finish("old");
+  await events(1);
+  await page.evaluate(() => window.closeQueue());
+  assert(await page.evaluate(() => typeof window.lastChange === "function"));
   await cdp.send("HeapProfiler.collectGarbage");
   assert.equal(await page.evaluate(() => window.refs.filter(ref => ref.deref()).length), 0);
   page.off("filechooser", countChooser);

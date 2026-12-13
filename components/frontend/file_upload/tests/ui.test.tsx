@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
-import { FileUpload } from "@shared-components/file-upload";
+import { FileUpload, useFileUpload } from "@shared-components/file-upload";
 
 afterEach(cleanup);
 test("native keyboard access, rejection messages, retry, safe rendering and re-selection", async () => {
@@ -85,4 +85,73 @@ test("known progress remains in flight at 100 until the promise succeeds", async
   await act(async () => complete(1));
   expect(screen.queryByRole("progressbar")).toBeNull();
   expect(screen.getByRole("status").textContent).toContain("완료");
+});
+
+test.each(["default", "cards"])("nearest %s drop zone owns accepted and rejected files", async layout => {
+  const outer = vi.fn(async () => "outer");
+  const outerCallback = vi.fn();
+  const upload = vi.fn(async (_file: File, _context: unknown) => "inner");
+  const onResult = vi.fn();
+  const onReject = vi.fn();
+  const options = { upload, maxBytes: 1, onResult, onReject };
+  function Card() {
+    const queue = useFileUpload(options);
+    return <div {...queue.dropProps}><input aria-label="파일 선택" {...queue.inputProps} /></div>;
+  }
+  function Host() {
+    const queue = useFileUpload({ upload: outer, onReject: outerCallback, onResult: outerCallback });
+    return <div {...queue.dropProps}>
+      {layout === "cards" ? <Card /> : <FileUpload {...options} />}
+      <span>외부</span>
+    </div>;
+  }
+  render(<Host />);
+  const input = screen.getByLabelText("파일 선택");
+  const accepted = new File(["a"], "a");
+  await act(async () => {
+    fireEvent.drop(input, { dataTransfer: { files: [accepted] } });
+    fireEvent.drop(input, { dataTransfer: { files: [new File(["xx"], "b")] } });
+    expect(fireEvent.drop(input, { dataTransfer: { types: ["text/plain"], files: [] } })).toBe(true);
+  });
+  expect(upload).toHaveBeenCalledTimes(1);
+  expect(upload).toHaveBeenCalledWith(accepted, expect.anything());
+  expect(onResult).toHaveBeenCalledTimes(1);
+  expect(onReject).toHaveBeenCalledTimes(1);
+  expect(outer).not.toHaveBeenCalled();
+  expect(outerCallback).not.toHaveBeenCalled();
+  await act(async () => { fireEvent.drop(screen.getByText("외부"), { dataTransfer: { files: [accepted] } }); });
+  expect(outer).toHaveBeenCalledTimes(1);
+  expect(upload).toHaveBeenCalledTimes(1);
+});
+
+test("host codes do not impersonate built-in reasons and repeated rejection updates the alert", () => {
+  const onReject = vi.fn();
+  render(<FileUpload maxBytes={1} upload={async () => 0} validate={() => "size"} onReject={onReject} />);
+  const input = screen.getByLabelText("파일 선택");
+  const rejected = new File(["x"], "good.txt");
+  const drop = () => fireEvent.drop(input, { dataTransfer: { files: [rejected] } });
+  drop();
+  const alert = screen.getByRole("alert");
+  const first = alert.firstElementChild;
+  expect(alert.textContent).toContain("파일 검사");
+  expect(alert.textContent).not.toContain("크기 초과");
+  drop();
+  expect(alert.firstElementChild).not.toBe(first);
+  expect(onReject).toHaveBeenCalledTimes(2);
+  expect(onReject).toHaveBeenCalledWith({ file: rejected, code: "size" });
+});
+
+test("same-name files have distinct visible identifiers and action names", () => {
+  const onResult = vi.fn();
+  render(<FileUpload multiple upload={() => new Promise(() => {})} onResult={onResult} />);
+  fireEvent.drop(screen.getByLabelText("파일 선택"), { dataTransfer: {
+    files: [1, 2].map(lastModified => new File(["x"], "same.txt", { lastModified })),
+  } });
+  for (const id of [1, 2]) {
+    const label = `same.txt (파일 ${id})`;
+    expect(screen.getAllByRole("listitem")[id - 1].textContent).toContain(label);
+    expect(screen.getByRole("button", { name: "제거 " + label })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "취소 " + label }));
+  }
+  expect(onResult.mock.calls.map(([e]) => e.id)).toEqual(["1", "2"]);
 });

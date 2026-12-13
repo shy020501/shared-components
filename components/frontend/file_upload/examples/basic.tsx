@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import {
@@ -16,26 +16,38 @@ function Thumbnail({ file }: { file: File }) {
   return url ? <img width={40} height={40} alt="" src={url} /> : null;
 }
 
-export function Cards<R>(options: UploadOptions<R>) {
-  const queue = useFileUpload(options);
+function usePickerFocus() {
   const picker = useRef<HTMLInputElement>(null);
   const trackFocus = useCallback((button: HTMLButtonElement | null) => {
     if (button) return () => {
       if (button.ownerDocument.activeElement === button) picker.current?.focus();
     };
   }, []);
+  return { picker, trackFocus };
+}
+
+export function Cards<R>(options: UploadOptions<R>) {
+  const queue = useFileUpload(options);
+  const help = useId();
+  const names = new Map<string, number>();
+  for (const { file } of queue.items) names.set(file.name, (names.get(file.name) ?? 0) + 1);
+  const { picker, trackFocus } = usePickerFocus();
   return (
     <section aria-label="첨부 카드" style={{ overflowWrap: "anywhere" }}>
       <div {...queue.dropProps} style={{ padding: 12, border: "1px dashed currentColor" }}>
         <label>파일 선택
-          <input {...queue.inputProps} ref={picker} style={{ maxWidth: "100%" }} />
+          <input {...queue.inputProps} ref={picker} aria-describedby={help} style={{ maxWidth: "100%" }} />
         </label>
-        <div>파일을 놓아도 됩니다. 최대 {options.multiple ? options.maxFiles ?? 10 : 1}개</div>
+        <div id={help}>
+          파일을 놓아도 됩니다. {options.multiple ? `최대 ${options.maxFiles ?? 10}개` : "1개, 새 파일로 교체"}
+          {options.maxBytes !== undefined && ` · 파일당 최대 ${options.maxBytes} B`}
+          {options.accept && ` · ${options.accept}`}
+        </div>
       </div>
       <div role="alert">
-        {queue.rejections.map(({ name, code }, i) => (
-          <div key={i}>
-            <bdi>{name}</bdi> · {code === "count" ? "파일 개수 초과" :
+        {queue.rejections.map(({ id, name, code, source }) => (
+          <div key={id}>
+            <bdi>{name}</bdi> · {source === "host" ? "파일 검사 실패" : code === "count" ? "파일 개수 초과" :
               code === "size" ? "파일 크기 초과" : code === "duplicate" ? "이미 추가된 파일" :
               code === "type" ? "허용되지 않은 형식" : "파일 검사 실패"}
           </div>
@@ -45,6 +57,8 @@ export function Cards<R>(options: UploadOptions<R>) {
         gridTemplateColumns: "repeat(auto-fit,minmax(min(100%,14rem),1fr))" }}>
         {queue.items.map(row => {
           const { id, file, progress, status } = row;
+          const suffix = names.get(file.name)! > 1 ? ` (파일 ${id})` : "";
+          const name = file.name + suffix;
           const retry = status === "cancelled" || status === "failed";
           const action = retry ? "재시도" : "취소";
           const message = {
@@ -54,13 +68,13 @@ export function Cards<R>(options: UploadOptions<R>) {
           return (
             <article key={id} style={{ padding: 12, border: "1px solid", borderRadius: 10 }}>
               <Thumbnail file={file} />
-              <div role="status" aria-atomic="true"><bdi>{file.name}</bdi> {message}</div>
+              <div role="status" aria-atomic="true"><bdi>{file.name}</bdi>{suffix} {message}</div>
               <p>{file.size} B · {row.attempt}차</p>
               {status !== "success" && (
-                <button ref={trackFocus} type="button" aria-label={`${action} ${file.name}`}
+                <button ref={trackFocus} type="button" aria-label={`${action} ${name}`}
                   onClick={() => retry ? queue.retry(id) : queue.cancel(id)}>{action}</button>
               )}
-              <button ref={trackFocus} type="button" aria-label={`제거 ${file.name}`}
+              <button ref={trackFocus} type="button" aria-label={`제거 ${name}`}
                 onClick={() => queue.remove(id)}>제거</button>
             </article>
           );

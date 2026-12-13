@@ -169,7 +169,7 @@ test("callback failures stay local and do not leak exception text or block subse
     validate: f => f.name === "bad" ? fail() : null,
   });
   await act(async () => add([file("bad"), file("a"), file("b")]));
-  expect(result.current.rejections).toEqual([{ name: "bad", code: "validation" }]);
+  expect(result.current.rejections).toMatchObject([{ name: "bad", code: "validation" }]);
   expect(onResult).toHaveBeenCalledTimes(2);
   expect(JSON.stringify(onResult.mock.calls)).not.toContain("secret");
   rerender({ ...props, isDuplicate: fail });

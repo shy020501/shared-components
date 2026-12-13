@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useInsertionEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { policy, rejection } from "./policy";
 import type { UploadItem, UploadOptions, UploadQueue, UploadResult } from "./types";
 
@@ -23,10 +23,15 @@ function notify<T>(callback: ((event: T) => void) | undefined, event: T) {
 
 class Queue<R> {
   private options: ReturnType<typeof policy<R>> | undefined;
+  private visible = false;
+  private detached = false;
+  private deferred: UploadResult<R>[] = [];
   private batches: File[][] = [];
   private nextId = 0;
+  private nextRejection = 0;
+  private replacing = false;
   private items: UploadItem<R>[] = [];
-  private rejections: { name: string; code: string }[] = [];
+  private rejections: UploadQueue<R>["rejections"] = [];
   private pending: string[] = [];
   // Cancelled promises still occupy slots, even after removal or retry.
   private running = new Set<Attempt>();
@@ -41,25 +46,62 @@ class Queue<R> {
 
   private publish() {
     this.snapshot = { items: this.items, rejections: this.rejections };
-    this.listener?.();
+    if (this.visible) this.listener?.();
   }
 
   configure(options: ReturnType<typeof policy<R>>) {
+    if (!this.detached) this.options = options;
+  }
+
+  show(options: ReturnType<typeof policy<R>>) {
+    const reconnect = !this.visible;
+    this.detached = false;
     this.options = options;
+    this.visible = true;
+    // A reused Suspense subtree can reconnect without rendering the new snapshot.
+    if (reconnect) this.listener?.();
+    while (this.visible && this.deferred.length) {
+      notify(this.options.onResult, this.deferred.shift()!);
+    }
     this.pump();
   }
 
-  dispose = () => {
+  hide = () => { this.visible = false; };
+
+  // React owns the saved rows. A retained method or a transport ignoring abort
+  // must not keep them alive after the owning component has gone away.
+  detach() {
+    this.visible = false;
+    this.detached = true;
     this.options = undefined;
+    const { pending, rejections, deferred } = this;
+    const items = this.items.map(row => {
+      if (row.status !== "uploading") return row;
+      const event = { id: row.id, attempt: row.attempt, status: "cancelled", reason: "cancel" } as const;
+      deferred.push(event);
+      return { ...row, ...event };
+    });
     this.batches = [];
     this.pending = [];
     this.items = [];
     this.rejections = [];
-    this.snapshot = { items: this.items, rejections: this.rejections };
-    const previous = this.running;
-    this.running = new Set();
-    for (const job of previous) job.controller.abort();
-  };
+    this.deferred = [];
+    this.publish();
+    // Keep only execution slots until their individual promises settle.
+    for (const job of this.running) job.controller.abort();
+    return () => {
+      this.items = items;
+      this.pending = pending;
+      this.rejections = rejections;
+      this.deferred = deferred;
+      this.publish();
+    };
+  }
+
+  private result(event: UploadResult<R>) {
+    if (this.visible) notify(this.options?.onResult, event);
+    else if (!this.detached) this.deferred.push(event);
+  }
 
   add = (files: Iterable<File>) => {
     if (!this.options) return;
@@ -67,6 +109,12 @@ class Queue<R> {
     for (const file of batch) {
       // Use the native getter so files from another window are also accepted.
       Reflect.get(File.prototype, "name", file);
+    }
+    // Child layout effects run before the owning hook's first layout effect.
+    // Wait until the commit (including a StrictMode replay) is complete.
+    if (!this.visible) {
+      queueMicrotask(() => { if (this.visible) this.add(batch); });
+      return;
     }
     // A replacement observer may synchronously submit another selection.
     this.batches.push(batch);
@@ -89,15 +137,14 @@ class Queue<R> {
       if (!this.options) return;
       const full = options.multiple ? this.items.length >= options.maxFiles : !first;
       first = false;
-      const code = full ? "count" : rejection(file, this.items, options);
-      if (code !== null) {
-        rejected.push({ name: file.name, code });
-        notify(options.onReject, { file, code });
+      const issue = full ? { code: "count", source: "builtin" } as const
+        : rejection(file, this.items, options);
+      if (issue) {
+        rejected.push({ id: String(++this.nextRejection), name: file.name, ...issue });
+        notify(options.onReject, { file, code: issue.code });
         continue;
       }
-      if (!options.multiple) {
-        for (const row of this.items) this.stop(row.id, "replace");
-      }
+      if (!options.multiple && this.items.length) this.replace();
       if (!this.options) return;
       const id = String(++this.nextId);
       this.items = [...this.items, { file, id, attempt: 1, progress: null, status: "queued" }];
@@ -114,7 +161,29 @@ class Queue<R> {
     this.publish();
   }
 
-  private stop(id: string, reason: "cancel" | "remove" | "replace") {
+  private replace() {
+    // Invalidate the whole batch before abort listeners or observers can re-enter.
+    this.replacing = true;
+    this.pending = [];
+    const events: UploadResult<R>[] = [];
+    this.items = this.items.map(row => {
+      if (row.status !== "queued" && row.status !== "uploading") return row;
+      const event = { id: row.id, attempt: row.attempt, status: "cancelled", reason: "replace" } as const;
+      events.push(event);
+      return { ...row, ...event };
+    });
+    try {
+      this.publish();
+      for (const job of this.running) job.controller.abort();
+      for (const event of events) this.result(event);
+    } finally {
+      this.items = [];
+      this.replacing = false;
+    }
+  }
+
+  private stop(id: string, reason: "cancel" | "remove") {
+    if (!this.visible || this.replacing) return;
     const row = this.items.find(item => item.id === id);
     if (!row) return;
     const open = row.status === "queued" || row.status === "uploading";
@@ -131,12 +200,13 @@ class Queue<R> {
     for (const job of this.running) {
       if (job.id === id && job.attempt === row.attempt) job.controller.abort();
     }
-    notify(this.options?.onResult, event);
+    this.result(event);
   }
 
   cancel = (id: string) => this.stop(id, "cancel");
   remove = (id: string) => this.stop(id, "remove");
   retry = (id: string) => {
+    if (!this.visible || this.replacing) return;
     const row = this.items.find(item => item.id === id);
     if (!row || (row.status !== "failed" && row.status !== "cancelled")) return;
     this.pending.push(id);
@@ -145,7 +215,7 @@ class Queue<R> {
   };
 
   private pump() {
-    while (this.options && this.pending.length && this.running.size < this.options.concurrency) {
+    while (this.visible && this.options && this.pending.length && this.running.size < this.options.concurrency) {
       const id = this.pending.shift()!;
       const row = this.items.find(item => item.id === id)!;
       const job = { id, attempt: row.attempt, controller: new AbortController() };
@@ -184,7 +254,7 @@ class Queue<R> {
       this.running.delete(job);
       if (row) {
         this.set({ ...event, file: row.file, progress: event.status === "success" ? 100 : row.progress });
-        notify(this.options?.onResult, event);
+        this.result(event);
       }
       this.pump();
     };
@@ -198,15 +268,29 @@ class Queue<R> {
 export function useFileUpload<R>(options: UploadOptions<R>): UploadQueue<R> {
   const config = policy(options);
   const [queue] = useState(() => new Queue<R>());
-  useLayoutEffect(() => queue.configure(config));
-  useLayoutEffect(() => queue.dispose, [queue]);
+  const restore = useRef<(() => void) | null>(null);
+  // Commit options before child layout effects. No work or notification here.
+  useInsertionEffect(() => queue.configure(config));
+  useLayoutEffect(() => {
+    restore.current?.();
+    restore.current = null;
+    queue.show(config);
+  });
+  useLayoutEffect(() => queue.hide, [queue]);
+  useEffect(() => () => { restore.current = queue.detach(); }, [queue]);
   const state = useSyncExternalStore(queue.subscribe, queue.read);
+  return { ...state, ...controls(queue, config.multiple, config.accept) };
+}
+
+// Event handlers can outlive the component. Keep React's saved rows and
+// callbacks out of their closure, including after a hidden tree is removed.
+function controls<R>(queue: Queue<R>, multiple: boolean, accept?: string):
+  Omit<UploadQueue<R>, "items" | "rejections"> {
   return {
-    ...state,
     add: queue.add, cancel: queue.cancel, remove: queue.remove, retry: queue.retry,
     inputProps: {
-      type: "file", multiple: config.multiple,
-      ...(config.accept === undefined ? {} : { accept: config.accept }),
+      type: "file", multiple,
+      ...(accept === undefined ? {} : { accept }),
       onChange(event) {
         const input = event.currentTarget;
         try {
@@ -217,9 +301,15 @@ export function useFileUpload<R>(options: UploadOptions<R>): UploadQueue<R> {
       },
     },
     dropProps: {
-      onDragOver(event) { event.preventDefault(); },
-      onDrop(event) {
+      onDragOver(event) {
+        if (event.dataTransfer?.types && !Array.from(event.dataTransfer.types).includes("Files")) return;
         event.preventDefault();
+        event.stopPropagation();
+      },
+      onDrop(event) {
+        if (event.defaultPrevented || !event.dataTransfer?.files?.length) return;
+        event.preventDefault();
+        event.stopPropagation();
         queue.add(event.dataTransfer.files);
       },
     },

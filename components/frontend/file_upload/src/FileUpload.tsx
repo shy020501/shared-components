@@ -13,11 +13,7 @@ function reason(code: string) {
   }
 }
 
-export function FileUpload<R>({ className, renderFile, ...options }: FileUploadProps<R>) {
-  if (className !== undefined && typeof className !== "string") throw new TypeError("className");
-  if (renderFile !== undefined && typeof renderFile !== "function") throw new TypeError("renderFile");
-  const queue = useFileUpload(options);
-  const help = useId();
+function usePickerFocus() {
   const picker = useRef<HTMLInputElement>(null);
   // A focused action may disappear on asynchronous completion or replacement.
   const trackFocus = useCallback((button: HTMLButtonElement | null) => {
@@ -25,6 +21,17 @@ export function FileUpload<R>({ className, renderFile, ...options }: FileUploadP
       if (button === button.ownerDocument.activeElement) picker.current?.focus();
     };
   }, []);
+  return { picker, trackFocus };
+}
+
+export function FileUpload<R>({ className, renderFile, ...options }: FileUploadProps<R>) {
+  if (className !== undefined && typeof className !== "string") throw new TypeError("className");
+  if (renderFile !== undefined && typeof renderFile !== "function") throw new TypeError("renderFile");
+  const queue = useFileUpload(options);
+  const help = useId();
+  const names = new Map<string, number>();
+  for (const { file } of queue.items) names.set(file.name, (names.get(file.name) ?? 0) + 1);
+  const { picker, trackFocus } = usePickerFocus();
 
   return (
     <div className={className} data-sc-upload="">
@@ -38,13 +45,15 @@ export function FileUpload<R>({ className, renderFile, ...options }: FileUploadP
         <input {...queue.inputProps} ref={picker} aria-label="파일 선택" aria-describedby={help} />
       </div>
       <div role="alert">
-        {queue.rejections.map(({ name, code }, index) => (
-          <div key={index}><bdi>{name}</bdi> · {reason(code)}</div>
+        {queue.rejections.map(({ id, name, code, source }) => (
+          <div key={id}><bdi>{name}</bdi> · {reason(source === "host" ? "validation" : code)}</div>
         ))}
       </div>
       <ul aria-label="파일 대기열">
         {queue.items.map(item => {
           const { id, file, status, progress } = item;
+          const suffix = names.get(file.name)! > 1 ? ` (파일 ${id})` : "";
+          const name = file.name + suffix;
           const active = status === "uploading" || status === "queued";
           const action = active ? "취소" : "재시도";
           const label = {
@@ -54,20 +63,20 @@ export function FileUpload<R>({ className, renderFile, ...options }: FileUploadP
           return (
             <li key={id}>
               <div>
-                <bdi>{file.name}</bdi> · {file.size} B
+                <bdi>{file.name}</bdi>{suffix} · {file.size} B
                 {renderFile && <div>{renderFile(item)}</div>}
                 <div role="status" aria-atomic="true">
-                  <span data-upload-hidden="">{file.name} </span>{label}
+                  <span data-upload-hidden="">{name} </span>{label}
                 </div>
                 {status === "uploading" && (
-                  <progress aria-label={`${file.name} 진행률`} value={progress ?? undefined} max={100} />
+                  <progress aria-label={`${name} 진행률`} value={progress ?? undefined} max={100} />
                 )}
               </div>
               {status !== "success" && (
-                <button ref={trackFocus} type="button" aria-label={`${action} ${file.name}`}
+                <button ref={trackFocus} type="button" aria-label={`${action} ${name}`}
                   onClick={() => active ? queue.cancel(id) : queue.retry(id)}>{action}</button>
               )}
-              <button ref={trackFocus} type="button" aria-label={`제거 ${file.name}`}
+              <button ref={trackFocus} type="button" aria-label={`제거 ${name}`}
                 onClick={() => queue.remove(id)}>제거</button>
             </li>
           );

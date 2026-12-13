@@ -33,7 +33,12 @@ export interface UploadOptions<R> {
 
 export interface UploadQueue<R> {
   items: readonly Readonly<UploadItem<R>>[];
-  rejections: readonly { name: string; code: string }[];
+  rejections: readonly {
+    id: string;
+    name: string;
+    code: string;
+    source: "builtin" | "host";
+  }[];
   add: (files: Iterable<File>) => void;
   cancel: (id: string) => void;
   retry: (id: string) => void;

@@ -21,31 +21,36 @@ export function policy<R>(options: UploadOptions<R>) {
   return { ...options, multiple, maxFiles, concurrency, tokens };
 }
 
+function builtin(code: string) {
+  return { code, source: "builtin" } as const;
+}
+
 export function rejection<R>(
   file: File,
   items: UploadItem<R>[],
   options: ReturnType<typeof policy<R>>,
-): string | null {
+) {
   const { tokens, maxBytes, isDuplicate, validate } = options;
-  if (maxBytes !== undefined && file.size > maxBytes) return "size";
+  if (maxBytes !== undefined && file.size > maxBytes) return builtin("size");
   if (tokens && !tokens.some(token => {
     if (token.startsWith(".")) return file.name.toLowerCase().endsWith(token);
     const type = file.type.toLowerCase();
     return token.endsWith("/*") ? type.startsWith(token.slice(0, -1)) : type === token;
-  })) return "type";
+  })) return builtin("type");
   try {
     for (const { file: existing } of items) {
       const match = isDuplicate
         ? isDuplicate(file, existing)
         : file.name === existing.name && file.size === existing.size &&
           file.lastModified === existing.lastModified;
-      if (typeof match !== "boolean") return "validation";
-      if (match) return "duplicate";
+      if (typeof match !== "boolean") return builtin("validation");
+      if (match) return builtin("duplicate");
     }
     if (!validate) return null;
     const code = validate(file);
-    return code === null || (typeof code === "string" && code.trim()) ? code : "validation";
+    if (code === null) return null;
+    return { code: typeof code === "string" ? code : "validation", source: "host" } as const;
   } catch {
-    return "validation";
+    return builtin("validation");
   }
 }
