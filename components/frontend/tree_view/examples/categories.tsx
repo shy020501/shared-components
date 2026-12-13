@@ -17,6 +17,7 @@ export function Categories({ custom = true }: { custom?: boolean }) {
     <section>
       <label>분류 찾기 <input type="search" value={query} onChange={e => search(e.target.value)} /></label>
       <TreeView className="categories" label="카테고리" nodes={mode === "empty" ? [] : [0, 4]}
+        messages={{ empty: "등록된 분류가 없습니다.", noResults: "일치하는 분류가 없습니다." }}
         getId={String} getLabel={key => titles[key]}
         getChildren={key => key === 1 && mode === "short" ? [] : links[key] ?? []}
         isDisabled={key => key === 3} multiple expanded={expanded} selected={selected}

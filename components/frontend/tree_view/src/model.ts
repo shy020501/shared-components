@@ -15,6 +15,7 @@ export interface TreeViewProps<T> {
   query?: string;
   filter?(node: T, query: string): boolean;
   className?: string;
+  messages?: { empty?: string; noResults?: string; invalid?: string };
   renderNode?(state: {
     node: T;
     level: number;
@@ -33,6 +34,11 @@ function idList(ids: readonly string[]) {
 }
 
 function validate<T>(p: TreeViewProps<T>) {
+  const m = p.messages;
+  if (m !== undefined && (!m || typeof m !== "object" || Array.isArray(m) ||
+      [m.empty, m.noResults, m.invalid].some(value => value !== undefined && !nonBlank(value)))) {
+    throw new TypeError("TreeView messages must be non-blank strings");
+  }
   if (!nonBlank(p.label) || !idList(p.expanded) || !idList(p.selected) ||
       (p.multiple !== undefined && typeof p.multiple !== "boolean") ||
       (!p.multiple && p.selected.length > 1) ||

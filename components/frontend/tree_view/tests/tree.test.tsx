@@ -245,3 +245,55 @@ it("selects a match without dropping hidden selections or requesting expansion",
   expect(selected("e")).toBe("true");
   expect(defaults.onExpandedChange).not.toHaveBeenCalled();
 });
+
+it("updates the first tab stop until entry, then remembers navigation independently of selection", async () => {
+  const user = userEvent.setup();
+  const show = (options: Partial<TreeViewProps<Entry>>) => <><input />{view(options)}</>;
+  const { rerender } = render(show({ nodes: [], selected: ["c"] }));
+  await user.tab();
+  rerender(show({ selected: ["c", "e"], multiple: true }));
+  expect(item("e").tabIndex).toBe(0);
+  rerender(show({ selected: ["e", "c"], multiple: true, expanded: ["a", "b"] }));
+  expect(item("Cat").tabIndex).toBe(0);
+  expect(document.activeElement).toBe(screen.getByRole("textbox"));
+  await user.tab();
+  expect(document.activeElement).toBe(item("Cat"));
+  await user.keyboard("{ArrowDown}");
+  await user.tab({ shift: true });
+  rerender(show({ selected: ["e"], expanded: ["a"] }));
+  await user.tab();
+  expect(document.activeElement).toBe(item("d"));
+});
+
+it("keeps one live region outside the tree and associates empty and invalid messages", () => {
+  const messages = { empty: "Empty", invalid: "<b>Invalid</b>" };
+  const { rerender } = render(view({ messages }));
+  const status = screen.getByRole("status");
+  expect(tree().contains(status)).toBe(false);
+  expect(status.textContent).toBe("");
+  expect(tree().hasAttribute("aria-describedby")).toBe(false);
+  rerender(view({ messages, nodes: [] }));
+  expect(status.textContent).toBe("Empty");
+  expect(tree().getAttribute("aria-describedby")).toBe(status.id);
+  rerender(view({ messages, query: "missing" }));
+  expect(status.textContent).toBe("검색 결과가 없습니다.");
+  rerender(view({ messages: { noResults: "No match" }, query: "missing" }));
+  expect(status.textContent).toBe("No match");
+  rerender(view({ messages, nodes: [cyclic] }));
+  const alert = screen.getByRole("alert");
+  expect(alert.textContent).toBe("<b>Invalid</b>");
+  expect(alert.childElementCount).toBe(0);
+  expect(tree().getAttribute("aria-describedby")).toBe(alert.id);
+  expect(status.textContent).toBe("");
+  rerender(view());
+  expect(screen.getByRole("status")).toBe(status);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(tree().hasAttribute("aria-describedby")).toBe(false);
+});
+
+it.each([null, false, [], "text", { empty: " " }, { invalid: null }, { noResults: 2 }])(
+  "rejects invalid message configuration %# before reading data", messages => {
+    const getId = vi.fn(defaults.getId);
+    expect(() => render(view({ getId, messages: messages as never }))).toThrow(TypeError);
+    expect(getId).not.toHaveBeenCalled();
+  });

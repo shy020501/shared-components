@@ -31,7 +31,27 @@ async function exercise(page, base, category, width) {
 
   async function check(indices, selected, expanded) {
     const { nodes } = await session.send("Accessibility.getFullAXTree");
-    const ax = nodes.filter(n => !n.ignored && n.role.value === "treeitem");
+    const byId = new Map(nodes.map(node => [node.nodeId, node]));
+    const root = nodes.find(n => n.role.value === "tree" && !n.ignored);
+    assert.equal(root.name.value, category ? "카테고리" : "파일 탐색기");
+    assert.equal(root.description?.value ?? "", await status.textContent());
+    const children = (node, role) => node.childIds.map(id => byId.get(id))
+      .filter(child => !child.ignored && child.role.value === role);
+    const ax = [];
+    function branch(parent) {
+      return children(parent, "treeitem").map(item => {
+        ax.push(item);
+        assert.equal(item.parentId, parent.nodeId);
+        const groups = children(item, "group");
+        const index = labels.indexOf(item.name.value);
+        assert.equal(groups.length, expanded[index] ? 1 : 0);
+        if (groups.length) assert.equal(groups[0].parentId, item.nodeId);
+        return [index, groups.length ? branch(groups[0]) : []];
+      });
+    }
+    const expected = parent => indices.filter(i => [null, 0, 1, 0, null][i] === parent)
+      .map(i => [i, expected(i)]);
+    assert.deepEqual(branch(root), expected(null));
     const dom = await tree.getByRole("treeitem").evaluateAll(items => items.map(el => ({
       name: el.getAttribute("aria-label"),
       content: el.firstElementChild.textContent,
@@ -45,8 +65,8 @@ async function exercise(page, base, category, width) {
     assert.equal(ax.length, indices.length);
     for (const [k, i] of indices.entries()) {
       const row = dom[k];
-      const node = ax.find(n => n.name.value === labels[i]);
-      assert(node, "AX name " + labels[i]);
+      const node = ax[k];
+      assert.equal(node.name.value, labels[i]);
       const props = Object.fromEntries(node.properties.map(p => [p.name, p.value.value]));
       assert(row.content.includes(labels[i]));
       if (k) assert(row.y > dom[k - 1].y);
@@ -65,6 +85,13 @@ async function exercise(page, base, category, width) {
   }
 
   await tree.waitFor();
+  const status = await page.locator('[role="status"]').elementHandle();
+  async function announcement(message) {
+    assert(await tree.evaluate((el, live) => live.isConnected && !el.contains(live), status));
+    assert.equal(await status.textContent(), message);
+    assert.equal(await tree.getAttribute("aria-describedby"), message ? await status.getAttribute("id") : null);
+  }
+  await announcement("");
   await check([0, 4], [], [false]);
   await press("Tab");
   await press("Tab");
@@ -113,6 +140,7 @@ async function exercise(page, base, category, width) {
   await events(5);
   await action("비우기");
   await focus(null);
+  await announcement(category ? "등록된 분류가 없습니다." : "항목이 없습니다.");
   await check([], [], []);
   await action("복원");
   await focus(0);
@@ -120,8 +148,11 @@ async function exercise(page, base, category, width) {
   await search.fill(category ? "2" : "TXT");
   await check([0, 1, 2], [2], [true, true]);
   await search.fill("unknown");
+  await announcement(category ? "일치하는 분류가 없습니다." : "검색 결과가 없습니다.");
+  assert(await search.evaluate(el => el === document.activeElement));
   await check([], [], []);
   await search.fill("");
+  await announcement("");
   assert(await search.evaluate(el => el === document.activeElement));
   await check([0, 4], [], [false]);
   await events(5);
@@ -148,10 +179,86 @@ async function exercise(page, base, category, width) {
     assert.equal(await item(1).evaluate(el => getComputedStyle(el.firstElementChild).backgroundColor),
       "rgb(216, 247, 236)");
   }
+  await status.dispose();
   await page.evaluate(() => window.dispose());
   assert.equal(await tree.count(), 0);
   await session.detach();
   return snapshots;
+}
+
+async function exerciseFocus(page, base, width, category, clipped) {
+  await page.setViewportSize({ width, height: 480 });
+  const url = base + "?probe" + (category ? "&category" : "") + (clipped ? "&clip" : "");
+  const show = state => page.evaluate(state => window.probe(state), state);
+  const press = key => page.keyboard.press(key);
+  async function focused(name) {
+    const actual = await page.evaluate(() => {
+      const root = document.getElementById("root").shadowRoot ?? document;
+      const active = root.activeElement;
+      if (!active) return null;
+      const row = active.matches('[role="tree"]') ? active : active.firstElementChild;
+      const { top, bottom } = row.getBoundingClientRect();
+      const viewport = root.getElementById("viewport").getBoundingClientRect();
+      return {
+        name: active.getAttribute("aria-label"),
+        outlined: active.matches(":focus-visible") && getComputedStyle(row).outlineStyle === "solid",
+        visible: bottom > top && top >= Math.max(0, viewport.top) &&
+          bottom <= Math.min(innerHeight, viewport.bottom),
+      };
+    });
+    assert.deepEqual(actual, { name, outlined: true, visible: true });
+  }
+  await page.goto(url);
+  const outside = page.getByRole("textbox", { name: "Outside" });
+  await outside.focus();
+  await press("Tab");
+  await focused("Branch");
+  // Home should also reveal an already focused parent after manual scrolling.
+  await page.evaluate(clipped => {
+    const area = clipped ? document.getElementById("viewport") : document.scrollingElement;
+    area.scrollTop = area.scrollHeight;
+  }, clipped);
+  await press("Home");
+  await focused("Branch");
+  for (const step of ["Home", "ArrowLeft", "remove"]) {
+    await press("End");
+    await focused("Leaf 79");
+    if (step === "remove") await show(step);
+    else await press(step);
+    await focused("Branch");
+  }
+  await page.goto(url);
+  await outside.focus();
+  await show("empty");
+  await show("late");
+  assert(await outside.evaluate(el => el.matches(":focus")));
+  await press("Tab");
+  await focused("Last");
+  await press("Home");
+  await press("Shift+Tab");
+  await show("late");
+  await press("Tab");
+  await focused("Branch");
+
+  await page.goto(url + "&shadow");
+  await outside.focus();
+  for (const step of ["close", "remove", "empty"]) {
+    await show("open");
+    await press("Tab");
+    await press("End");
+    await focused("Leaf 79");
+    await show(step);
+    await focused(step === "empty" ? "Branch list" : "Branch");
+    await outside.focus();
+    await show("close");
+    assert(await outside.evaluate(el => el.matches(":focus")));
+  }
+  await page.evaluate(() => {
+    const input = document.body.appendChild(document.createElement("input"));
+    input.focus();
+    window.probe("empty");
+    if (document.activeElement !== input) throw Error("outer focus changed");
+  });
 }
 
 const output = await mkdtemp(join(tmpdir(), "tree-"));
@@ -174,8 +281,13 @@ try {
     const files = await exercise(page, base, false, width);
     const categories = await exercise(page, base, true, width);
     assert.deepEqual(files, categories);
+    for (const custom of [false, true]) {
+      for (const clipped of [false, true]) {
+        await exerciseFocus(page, base, width, custom, clipped);
+      }
+    }
     assert.deepEqual(errors, []);
-    console.log(`Chrome ${browser.version()} · ${width}px · ${files.length} matching states`);
+    console.log(`Chrome ${browser.version()} · ${width}px · ${files.length} matching states + scroll, first Tab and shadow focus`);
   }
 } finally {
   await browser?.close();

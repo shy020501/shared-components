@@ -1,3 +1,22 @@
+.sc-tree-container {
+  display: grid;
+  min-inline-size: 0;
+}
+.sc-tree-container > [role="status"],
+.sc-tree-container > [role="alert"] {
+  grid-area: 1 / 1;
+  align-self: center;
+  padding-inline: .5rem;
+  pointer-events: none;
+  overflow-wrap: anywhere;
+  color: #1e293b;
+}
+.sc-tree-container > .sc-tree-view {
+  grid-area: 1 / 1;
+}
+.sc-tree-view:empty {
+  min-block-size: 2.25rem;
+}
 .sc-tree-view {
   min-inline-size: 0;
   color: #1e293b;

@@ -1,4 +1,4 @@
-import { Component, createRef, type KeyboardEvent, type ReactNode } from "react";
+import { Component, createRef, useId, type KeyboardEvent, type ReactNode } from "react";
 import { readTree, type Row, type TreeViewProps } from "./model";
 import "./tree.css";
 
@@ -9,16 +9,45 @@ function toggle(ids: readonly string[], id: string) {
 }
 
 export function TreeView<T>(props: TreeViewProps<T>) {
-  return <Tree options={props} model={readTree(props)} />;
+  const id = useId();
+  const model = readTree(props);
+  const {
+    empty = "항목이 없습니다.",
+    noResults = "검색 결과가 없습니다.",
+    invalid = "트리 데이터를 확인하세요.",
+  } = props.messages ?? {};
+  const status = model.invalid || model.roots.length ? "" : props.query ? noResults : empty;
+  return (
+    <div className="sc-tree-container">
+      <Tree options={props} model={model}
+        description={model.invalid ? id + "-error" : status ? id : undefined} />
+      <div role="status" id={id}>{status}</div>
+      {model.invalid && <div role="alert" id={id + "-error"}>{invalid}</div>}
+    </div>
+  );
 }
 
-type View<T> = { options: TreeViewProps<T>; model: ReturnType<typeof readTree<T>> };
+type View<T> = {
+  options: TreeViewProps<T>;
+  model: ReturnType<typeof readTree<T>>;
+  description: string | undefined;
+};
+
+function activeElement(root: HTMLElement) {
+  return (root.getRootNode() as Document | ShadowRoot).activeElement;
+}
+
+// A branch includes its whole subtree. Only the first row carries the focus ring.
+function reveal(item: HTMLElement) {
+  item.firstElementChild?.scrollIntoView?.({ block: "nearest", inline: "nearest", behavior: "instant" });
+}
 
 // Snapshot actual focus before React removes or reorders DOM nodes. A blur
 // listener alone cannot distinguish removal from leaving the tree.
 class Tree<T> extends Component<View<T>> {
   private root = createRef<HTMLDivElement>();
   private items = new Map<string, HTMLDivElement>();
+  private entered = false;
   private cursor: string | undefined;
 
   private tabStop(id?: string) {
@@ -31,16 +60,24 @@ class Tree<T> extends Component<View<T>> {
   }
 
   componentDidMount() {
+    this.initialTabStop();
+  }
+
+  private initialTabStop() {
     const { visible, roots } = this.props.model;
     this.tabStop(Array.from(visible.values()).find(row => row.selected)?.id ?? roots[0]?.id);
   }
 
   getSnapshotBeforeUpdate() {
     const root = this.root.current!;
-    return root.contains(root.ownerDocument.activeElement);
+    return root.contains(activeElement(root));
   }
 
   componentDidUpdate(previous: View<T>, _: unknown, hadFocus: boolean) {
+    if (!this.entered) {
+      this.initialTabStop();
+      return;
+    }
     const { visible, roots, parents } = this.props.model;
     // For a deletion, find the first surviving ancestor. For a move, follow
     // the new path, even when the destination branch is closed.
@@ -48,9 +85,12 @@ class Tree<T> extends Component<View<T>> {
     while (id !== undefined && !parents.has(id)) id = previous.model.parents.get(id);
     while (id !== undefined && !visible.has(id)) id = parents.get(id);
     const target = this.tabStop(id ?? roots[0]?.id);
-    const doc = target.ownerDocument;
-    if (hadFocus && (doc.activeElement === doc.body || doc.activeElement === this.root.current)) {
-      target.focus();
+    if (!hadFocus) return;
+    const active = activeElement(target);
+    if (active === target) {
+      if (target !== this.root.current) reveal(target);
+    } else if (active === this.root.current || target.ownerDocument.activeElement === target.ownerDocument.body) {
+      target.focus({ preventScroll: target !== this.root.current });
     }
   }
 
@@ -91,11 +131,12 @@ class Tree<T> extends Component<View<T>> {
     }
     event.preventDefault();
     event.stopPropagation();
-    if (next) this.items.get(next.id)?.focus();
+    if (next === row) reveal(event.currentTarget);
+    else if (next) this.items.get(next.id)?.focus({ preventScroll: true });
   }
 
   render() {
-    const { options: p, model: { visible, roots, invalid } } = this.props;
+    const { options: p, model: { visible, roots }, description } = this.props;
     const order = Array.from(visible.values());
     const markup = new Map<string, ReactNode>();
     // Build nested ARIA groups bottom up without recursive data traversal.
@@ -113,11 +154,11 @@ class Tree<T> extends Component<View<T>> {
             else this.items.delete(id);
           }}
           onFocus={event => {
-            if (event.target === event.currentTarget) this.tabStop(id);
+            if (event.target === event.currentTarget) reveal(this.tabStop(id));
           }}
           onClick={event => {
             event.stopPropagation();
-            event.currentTarget.focus();
+            event.currentTarget.focus({ preventScroll: true });
             this.select(row);
           }}
           onKeyDown={event => this.keyDown(event, row, order, index)}
@@ -129,7 +170,7 @@ class Tree<T> extends Component<View<T>> {
               data-toggle={branch && !locked || undefined}
               onClick={branch ? event => {
                 event.stopPropagation();
-                this.items.get(id)?.focus();
+                this.items.get(id)?.focus({ preventScroll: true });
                 this.disclose(row);
               } : undefined}
             >{branch && (expanded ? "▾" : "▸")}</span>
@@ -142,11 +183,10 @@ class Tree<T> extends Component<View<T>> {
     return (
       <div ref={this.root} role="tree" aria-label={p.label} tabIndex={-1}
         className={["sc-tree-view", p.className].filter(Boolean).join(" ")}
-        aria-multiselectable={!!p.multiple}
+        aria-multiselectable={!!p.multiple} aria-describedby={description}
+        onFocus={() => { this.entered = true; }}
       >
-        {invalid ? <div role="alert">트리 데이터를 확인하세요.</div>
-          : roots.length ? roots.map(row => markup.get(row.id))
-          : <div role="status">{p.query ? "검색 결과가 없습니다." : "항목이 없습니다."}</div>}
+        {roots.map(row => markup.get(row.id))}
       </div>
     );
   }
