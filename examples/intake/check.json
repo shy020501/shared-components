@@ -1,0 +1,14 @@
+{
+  "compilerOptions": {
+    "strict": true, "noEmit": true, "noUncheckedSideEffectImports": true,
+    "module": "ESNext", "moduleResolution": "Bundler", "jsx": "react-jsx",
+    "target": "ES2022",
+    "paths": {
+      "@shared-components/date-time-picker": ["./copies/date_time_picker/index.ts"],
+      "@shared-components/file-upload": ["./copies/file_upload/index.ts"],
+      "@shared-components/search-selection": ["./copies/search_selection/index.ts"],
+      "@shared-components/stepper": ["./copies/stepper/index.ts"]
+    }
+  },
+  "include": ["*.tsx", "*.d.ts"]
+}
