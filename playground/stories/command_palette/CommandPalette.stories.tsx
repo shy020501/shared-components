@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
+import { useLayoutEffect } from 'react'
 import { defaults, locks, options, runs, shortcuts, type Settings } from '../../fixtures/command_palette/trip'
 import { example } from '../../shared/example'
 import { Notebook } from './Notebook'
@@ -10,6 +11,31 @@ const host = { category: '호스트 · 일정과 명령' }
 const design = { category: '디자인 · 배치와 공개 CSS 변수' }
 const simulation = { category: '시뮬레이션 · 명령 실행' }
 const hidden = { table: { disable: true } }
+
+function PreviewNotebook({ settings }: { settings: ReturnType<typeof options> }) {
+  useLayoutEffect(() => {
+    if (settings.shortcut !== undefined) return
+
+    // 팔레트는 닫힐 때마다 document에 다시 구독한다. 이번 키의 처리 결과를
+    // 그 뒤에 확인해 Storybook의 window.onkeydown으로 중복 전달하지 않는다.
+    function afterPalette(event: KeyboardEvent) {
+      document.removeEventListener('keydown', afterPalette)
+      if (event.defaultPrevented) event.stopPropagation()
+    }
+    function beforePalette(event: KeyboardEvent) {
+      document.removeEventListener('keydown', afterPalette)
+      if (event.key.toLowerCase() === 'k' && event.ctrlKey !== event.metaKey && !event.altKey && !event.shiftKey) {
+        document.addEventListener('keydown', afterPalette)
+      }
+    }
+    window.addEventListener('keydown', beforePalette, true)
+    return () => {
+      window.removeEventListener('keydown', beforePalette, true)
+      document.removeEventListener('keydown', afterPalette)
+    }
+  }, [settings.shortcut])
+  return <Notebook settings={settings} />
+}
 
 const meta = {
   id: 'command-palette',
@@ -48,7 +74,7 @@ const meta = {
   },
   render(args, context) {
     const settings = options(args, context.id === 'command-palette--custom')
-    return <Notebook settings={settings} key={settings.run} />
+    return <PreviewNotebook settings={settings} key={settings.run} />
   },
 } satisfies Meta<Settings>
 export default meta
