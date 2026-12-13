@@ -49,7 +49,7 @@ for dir in . templates/component/react components/frontend/*; do
 done
 ```
 
-[전체 명령](../../README.md#검증)의 `bwrap --unshare-net`은 시험 프로세스와 자식의 외부 연결을 차단한다. Python만 개별 검사할 때는 npm 준비 없이 같은 방식으로 `bwrap --unshare-net --bind / / env PIP_NO_INDEX=1 python scripts/verify_components.py --component notification_email`을 실행한다. 기본 예제는 SMTP에 연결하지 않는다.
+[전체 명령](../../README.md#검증)의 `bwrap --unshare-net`은 시험 프로세스와 자식의 외부 연결을 차단한다. Python만 개별 검사할 때는 npm 준비 없이 같은 방식으로 `bwrap --unshare-net --bind / / --dev /dev --proc /proc env PIP_NO_INDEX=1 python scripts/verify_components.py --component notification_email`을 실행한다. 기본 예제는 SMTP에 연결하지 않는다.
 
 ### Python 버전별 검증
 
@@ -70,7 +70,7 @@ done
   for id in authorization configuration database error_handling http_client logging notification_email storage task_manager; do
     if [ "$id" = notification_email ]; then
       python -m pip download --only-binary=:all: -d "$tools/wheels" 'pytest>=8,<10'
-      bwrap --unshare-net --bind / / env PIP_NO_INDEX=1 PIP_FIND_LINKS="$tools/wheels" \
+      bwrap --unshare-net --bind / / --dev /dev --proc /proc env PIP_NO_INDEX=1 PIP_FIND_LINKS="$tools/wheels" \
         python scripts/verify_components.py --component "$id"
     else
       python scripts/verify_components.py --component "$id"

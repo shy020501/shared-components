@@ -96,7 +96,7 @@ python -m pip check
 
 ```sh
 python scripts/validate_registry.py
-bwrap --unshare-net --bind / / env PIP_NO_INDEX=1 python scripts/verify_components.py --repository
+bwrap --unshare-net --bind / / --dev /dev --proc /proc env PIP_NO_INDEX=1 python scripts/verify_components.py --repository
 python scripts/verify_portability.py
 python scripts/verify_portability.py --compatibility
 python -m ruff check .
