@@ -35,7 +35,21 @@ supply=$(mktemp -d)
   done
   python -m pip download --only-binary=:all: -d "$supply/wheels" "$@"
 )
-export PIP_FIND_LINKS="$supply/wheels"
+# 일부 저장소 시험은 별도의 PIP_FIND_LINKS를 사용하므로 wheel을 로컬 인덱스로 제공한다.
+index=$(python - "$supply" <<'PY'
+from pathlib import Path
+from sys import argv
+
+root = Path(argv[1]).resolve()
+for wheel in (root / "wheels").glob("*.whl"):
+    name = wheel.name.split("-")[0].lower().replace("_", "-")
+    folder = root / "index" / name
+    folder.mkdir(parents=True, exist_ok=True)
+    with (folder / "index.html").open("a") as page:
+        print(f'<a href="{wheel.as_uri()}">{wheel.name}</a>', file=page)
+print((root / "index").as_uri())
+PY
+)
 ```
 
 전체 시험은 같은 셸에서 루트와 React 템플릿, 각 React 항목의 npm 캐시도 채운다. 임시 디렉터리에 명세와 잠금만 복사해 원본에 설치 파일을 남기지 않는다.
@@ -49,7 +63,7 @@ for dir in . templates/component/react components/frontend/*; do
 done
 ```
 
-[전체 명령](../../README.md#검증)의 `bwrap --unshare-net`은 시험 프로세스와 자식의 외부 연결을 차단한다. Python만 개별 검사할 때는 npm 준비 없이 같은 방식으로 `bwrap --unshare-net --bind / / --dev /dev --proc /proc env PIP_NO_INDEX=1 python scripts/verify_components.py --component notification_email`을 실행한다. 기본 예제는 SMTP에 연결하지 않는다.
+[전체 명령](../../README.md#검증)의 `bwrap --unshare-net`은 시험 프로세스와 자식의 외부 연결을 차단한다. Python만 개별 검사할 때는 npm 준비 없이 같은 방식으로 `bwrap --unshare-net --bind / / --dev /dev --proc /proc env PIP_INDEX_URL="$index" python scripts/verify_components.py --component notification_email`을 실행한다. 기본 예제는 SMTP에 연결하지 않는다.
 
 ### Python 버전별 검증
 
