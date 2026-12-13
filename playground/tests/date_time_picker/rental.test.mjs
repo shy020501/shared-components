@@ -230,17 +230,25 @@ export default async function rental({ page, baseURL, openStory, capture }) {
   const label = page.getByRole('row', { name: /^label/ }).getByRole('textbox')
   const exact = '가'.repeat(29) + '😀'
   const prefix = '나'.repeat(29) + '😀'
-  for (const [input, expected] of [[exact, exact], ['  ' + prefix + '초과', prefix], [null, '연속 대관']]) {
+  const toned = '다'.repeat(29) + '👍🏽'
+  const tonedPrefix = '라'.repeat(29) + '👍🏽'
+  for (const [input, expected] of [
+    [exact, exact], ['  ' + prefix + '초과', prefix],
+    [toned, toned], [tonedPrefix + '끝', tonedPrefix], [null, '연속 대관'],
+  ]) {
     if (input === null) await buttonReset()
     else await label.fill(input)
+    assert.equal(await label.inputValue(), input ?? expected)
     await open(root).filter({ hasText: expected + ' · ' }).waitFor()
     assert.equal((await open(root).innerText()).split(' · ')[0], expected)
+    if (input === null) await capture('picker-label-reset-controls')
     await page.getByRole('tab', { name: 'Code' }).click()
     await page.getByRole('tabpanel').getByRole('button', { name: /^Cop(y|ied!)/ }).click()
     const copied = await page.evaluate(() => navigator.clipboard.readText())
     assert(copied.includes(`"label": "${expected}"`))
+    assert.equal(copied.trim(), (await page.getByRole('tabpanel').locator('pre').first().innerText()).trim())
     await controls.click()
     assert.equal(await label.inputValue(), input ?? expected)
   }
-  console.log('  Picker 대관 문구 30자 경계·초과·Reset → 버튼과 복사한 Code 일치')
+  console.log('  Picker 대관 문구 30자 경계·초과·Reset → 😀·👍🏽 버튼과 복사한 Code 일치')
 }

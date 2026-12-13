@@ -1,3 +1,4 @@
+import { limitText } from '../../shared/text'
 import coast from './coast.png?inline'
 import sail from './sail.webm?inline'
 import { colorProof } from './chart'
@@ -73,6 +74,6 @@ export function settings(args: Settings, custom: boolean) {
     },
     download: args.download === true && downloadable,
     above: args.placement === 'above',
-    title: Array.from(title).slice(0, 40).join('') || defaults.title,
+    title: limitText(title, 40) || defaults.title,
   }
 }

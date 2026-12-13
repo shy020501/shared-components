@@ -1,3 +1,4 @@
+import { limitText } from '../../shared/text'
 import type { Config } from '../../stories/date_time_picker/Rental'
 
 export type Args = Omit<Config, 'layout'> & { layout: 'top' | 'bottom'; earliest: string; latest: string }
@@ -17,7 +18,7 @@ export function settings(args: Args, custom: boolean): Config {
   return {
     mode,
     locale: args.locale === 'en-US' ? 'en-US' : 'ko-KR',
-    label: Array.from(label).slice(0, 30).join('') || defaults.label,
+    label: limitText(label, 30) || defaults.label,
     min: mode === 'time' ? earliest : min,
     max: mode === 'time' ? latest : max,
     closed: args.closed !== false,

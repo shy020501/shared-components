@@ -138,18 +138,26 @@ export default async function order({ page, openStory, baseURL, capture }) {
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(baseURL).origin })
   const exact = '가'.repeat(39) + '😀'
   const prefix = ' ' + '나'.repeat(38) + '😀'
-  for (const [input, expected] of [[exact, exact], [prefix + '초과', prefix], [null, '']]) {
+  const joined = '다'.repeat(39) + '👩‍💻'
+  const joinedPrefix = '라'.repeat(39) + '👩‍💻'
+  for (const [input, expected] of [
+    [exact, exact], [prefix + '초과', prefix],
+    [joined, joined], [joinedPrefix + '끝', joinedPrefix], [null, ''],
+  ]) {
     if (input === null) await page.getByRole('button', { name: 'Reset controls' }).click()
     else await titleControl.fill(input)
+    assert.equal(await titleControl.inputValue(), input ?? expected)
     await waitForTitle(expected)
     assert.equal(await title(frame).inputValue(), expected)
     await frame.getByRole('heading', { name: '포스터 인쇄 신청', exact: true }).waitFor()
+    if (input === null) await capture('form-title-reset-controls')
     await page.getByRole('tab', { name: 'Code' }).click()
     await page.getByRole('tabpanel').getByRole('button', { name: /^Cop(y|ied!)/ }).click()
     const copied = await page.evaluate(() => navigator.clipboard.readText())
     assert(copied.includes(`"title": "${expected}"`))
+    assert.equal(copied.trim(), (await page.getByRole('tabpanel').locator('pre').first().innerText()).trim())
     await page.getByRole('tab', { name: /Controls/ }).click()
     assert.equal(await titleControl.inputValue(), input ?? '')
   }
-  console.log('  Form 작업명 40자 경계·초과·Reset → 필드와 복사한 Code 일치')
+  console.log('  Form 작업명 40자 경계·초과·Reset → 😀·👩‍💻 필드와 복사한 Code 일치')
 }

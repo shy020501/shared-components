@@ -1,3 +1,4 @@
+import { limitText } from '../../shared/text'
 import type { Config } from '../../stories/stepper/Session'
 
 export type Args = Omit<Config, 'view'>
@@ -19,7 +20,7 @@ export function settings(args: Args, view: Config['view']): Config {
     rehearsal: args.rehearsal === true,
     result: args.result === 'pass' || args.result === 'block' ? args.result : 'retry',
     delay: limit(args.delay, 250, 3000, defaults.delay),
-    finish: Array.from(finish).slice(0, 24).join('') || defaults.finish,
+    finish: limitText(finish, 24) || defaults.finish,
     tone: args.tone === 'grape' ? 'grape' : 'pine',
     labels: args.labels !== false,
     gap: limit(args.gap, 8, 32, defaults.gap),

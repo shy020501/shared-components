@@ -1,3 +1,5 @@
+import { limitText } from '../../shared/text'
+
 const catalog = [
   ['fiction', '문학', ''],
   ['novel', '소설', 'fiction'],
@@ -63,7 +65,7 @@ export function settings(args: Settings) {
     selected: multiple ? selected : selected.slice(0, 1),
     expanded: ids(args.expanded, branches, defaults.expanded),
     disabled: args.disabled !== false,
-    query: typeof args.query === 'string' ? Array.from(args.query).slice(0, 60).join('') : '',
+    query: typeof args.query === 'string' ? limitText(args.query, 60) : '',
     renderer: args.renderer === 'count' ? 'count' as const : 'path' as const,
     indent: integer(args.indent, 8, 32, defaults.indent),
     padding: integer(args.padding, 4, 16, defaults.padding),

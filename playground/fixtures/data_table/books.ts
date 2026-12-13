@@ -1,3 +1,5 @@
+import { limitText } from '../../shared/text'
+
 export const books = [
   { id: 'B01', title: '바다를 건너는 법', genre: '소설', stock: 8, price: 16800 },
   { id: 'B02', title: '골목의 작은 정원', genre: '생활', stock: 2, price: 21000 },
@@ -49,7 +51,7 @@ export function settings(args: Settings, mode: Mode): Settings {
     rowCount: integer(args.rowCount, 1, books.length, defaults.rowCount),
     pageSize: integer(args.pageSize, 1, books.length, mode === 'default' ? 10 : 6),
     columns: args.columns === 'short' || args.columns === 'full' ? args.columns : 'standard',
-    caption: Array.from(caption).slice(0, 40).join('') || defaults.caption,
+    caption: limitText(caption, 40) || defaults.caption,
     state: ['loading', 'empty', 'error'].includes(args.state) ? args.state : 'ready',
     sortable: args.sortable !== false,
     filters: args.filters !== false,
