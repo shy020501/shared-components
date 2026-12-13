@@ -4,7 +4,14 @@ import { renderConsumer } from '../shared/consumer.mjs'
 const button = (root, name) => root.getByRole('button', { name, exact: true })
 const toast = root => root.getByRole('button', { name: /^알림 닫기/ })
 
+async function checkResult(root, tone, message) {
+  await root.locator(`.print-log [data-tone="${tone}"]`).filter({ hasText: message }).waitFor()
+  await root.locator(`[aria-live="polite"] [data-tone="${tone}"]`).filter({ hasText: message }).waitFor()
+  assert.equal(await toast(root).getAttribute('aria-label'), '알림 닫기 ' + message)
+}
+
 export default async function controls({ page, baseURL, capture }) {
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(baseURL).origin })
   await page.addInitScript(() => {
     const start = window.setTimeout
     const stop = window.clearTimeout
@@ -27,11 +34,13 @@ export default async function controls({ page, baseURL, capture }) {
   const timers = () => frame.locator('.pg-example').evaluate(() => [...window.printTimers.values()])
   const empty = frame.getByText('아직 검사한 기록이 없습니다.')
   const run = button(frame, '검사 시작')
-  const copy = async (expected, custom) => {
+  const copy = async (expected, custom, result) => {
     await page.getByRole('tab', { name: 'Code' }).click()
     const panel = page.getByRole('tabpanel').locator('pre').first()
     await panel.filter({ hasText: expected }).waitFor()
-    const source = await panel.innerText()
+    await page.getByRole('tabpanel').getByRole('button', { name: /^Cop(y|ied!)/ }).click()
+    const source = await page.evaluate(() => navigator.clipboard.readText())
+    assert.equal(source.trim(), (await panel.innerText()).trim())
     assert.match(source, /from '@shared-components\/feedback'/)
     await renderConsumer(page, baseURL, source + `
       import { createRoot } from 'react-dom/client'
@@ -43,6 +52,7 @@ export default async function controls({ page, baseURL, capture }) {
       await consumer.addStyleTag({ content: 'body { color-scheme:dark; background:#101522; color:#f7f8ff }' })
       await button(consumer, '검사 시작').click()
       await toast(consumer).waitFor()
+      if (result) await checkResult(consumer, result.tone, result.message)
       const [plain, print] = await consumer.locator('aside button').evaluateAll(buttons =>
         buttons.map(button => {
           const { padding, borderRadius, fontWeight } = getComputedStyle(button)
@@ -129,5 +139,45 @@ export default async function controls({ page, baseURL, capture }) {
   await page.getByText('맞춤 · 색상 오류 복구', { exact: true }).click()
   await frame.locator('.print-desk[data-layout="top"]').waitFor()
   await empty.waitFor()
+  assert.deepEqual(await timers(), [])
+
+  await page.goto(baseURL + '?path=/story/feedback--default&args=durationMs:0')
+  await empty.waitFor()
+  await controls.click()
+  await frame.getByText(/알림 직접 닫기/).waitFor()
+  const message = page.getByRole('row', { name: /^message/ }).getByRole('textbox')
+  await message.click()
+  for (const part of ['새', '봄', '"', '🌱', '"', '0']) await page.keyboard.insertText(part)
+  await page.keyboard.press('Tab')
+  await run.click()
+  await checkResult(frame, 'info', '새봄"🌱"0')
+  await capture('feedback-immediate')
+  await toast(frame).click()
+
+  // Only the result changes during an inspection. Its timer and toast lifetime stay fixed.
+  await slide('delay', 'End')
+  await slide('durationMs', 'End')
+  await frame.getByText(/다음 알림 10초/).waitFor()
+  await run.click()
+  await button(frame, '검사 중단').waitFor()
+  const timerIds = () => frame.locator('.pg-example').evaluate(() => [...window.printTimers.keys()])
+  const started = await timerIds()
+  assert.deepEqual(await timers(), [3000])
+  await fill(/^message/, '최종 교정 결과')
+  await radio('error')
+  await slide('delay', 'Home')
+  await slide('durationMs', 'Home')
+  await frame.getByText(/알림 직접 닫기/).waitFor()
+  assert.deepEqual(await timerIds(), started)
+  await checkResult(frame, 'error', '최종 교정 결과')
+  assert.deepEqual(await timers(), [10000])
+  await capture('feedback-completed')
+  await toast(frame).click()
+  await copy('"message": "최종 교정 결과"', false, { tone: 'error', message: '최종 교정 결과' })
+  await button(frame, '다시 시도').click()
+  await checkResult(frame, 'success', '기본 색상 프로필로 검사를 마쳤습니다.')
+  await reset.click()
+  await empty.waitFor()
+  assert.equal(await toast(frame).count(), 0)
   assert.deepEqual(await timers(), [])
 }

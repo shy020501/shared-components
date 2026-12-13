@@ -29,6 +29,24 @@ export default async function textControls({ page, baseURL, capture }) {
   await controls.click()
   await checkDisplay(initial)
   const original = await copy(initial)
+  // Leave and return before waiting for the preview to acknowledge the first edit.
+  for (const parts of [['한글0'], ['한', '글', '1']]) {
+    await field.click()
+    await page.keyboard.press('ControlOrMeta+a')
+    for (const part of parts) await page.keyboard.insertText(part)
+    await page.keyboard.press('Tab')
+    await page.keyboard.press('Shift+Tab')
+    await page.keyboard.press('End')
+    await page.keyboard.insertText('호')
+    await page.keyboard.press('Tab')
+    const value = parts.join('') + '호'
+    await checkDisplay(value)
+    await capture('publication-reedit-' + parts.length)
+    await copy(value)
+    await page.getByRole('button', { name: 'Reset controls' }).click()
+    await checkDisplay(initial)
+  }
+
   for (const [name, value] of [['korean', '아침 소식'], ['emoji', '서가 📚'], ['ascii', 'Studio81']]) {
     await field.click()
     await page.keyboard.press('ControlOrMeta+a')

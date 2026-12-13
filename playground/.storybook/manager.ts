@@ -2,14 +2,26 @@ import { addons } from 'storybook/manager-api'
 import { create } from 'storybook/theming/create'
 import { mark } from './mark'
 
-// Storybook 11.0.5 can leave Controls stale on blur or reset when args don't change the URL.
-// Refresh the manager once per active story update without storing the args.
+// Storybook 11.0.5 can blur and refocus a text control before the preview replies.
+// Apply the edit to the active manager story now so the next keystroke keeps its prefix.
 const controlsSync = 'shared-components/controls-sync'
 addons.register(controlsSync, api => {
+  const refresh = () => void api.setAddonState<number>(controlsSync, (revision = 0) => revision + 1)
+  type Edit = { storyId: string; updatedArgs: Record<string, unknown> }
+  api.on('updateStoryArgs', ({ storyId, updatedArgs }: Edit) => {
+    const current = api.getCurrentStoryData()
+    if (current?.type !== 'story' || current.id !== storyId) return
+    const keys = Object.keys(updatedArgs)
+    if (keys.length !== 1 || current.argTypes?.[keys[0]]?.control?.type !== 'text') return
+    void api.updateStory(storyId, { args: { ...current.args, ...updatedArgs } })
+    refresh()
+  })
+
+  // A confirmed edit or reset still needs a refresh when it leaves the URL unchanged.
   api.on('storyArgsUpdated', ({ storyId }: { storyId: string }) => {
     const current = api.getCurrentStoryData()
     if (current?.type !== 'story' || current.id !== storyId) return
-    void api.setAddonState<number>(controlsSync, (revision = 0) => revision + 1)
+    refresh()
   })
 })
 
