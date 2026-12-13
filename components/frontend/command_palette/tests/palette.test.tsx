@@ -280,7 +280,7 @@ test.each([
   expect(screen.queryByRole("button")).toBeNull();
 });
 
-test.each(["throw", "invalid", "async"])("search %s discards partial results and allows correction", async mode => {
+test.each(["throw", "invalid", "async", "catch", "revoked", "constructor", "species"])("search %s discards partial results and allows correction", async mode => {
   const first = item();
   const second = item({ id: "two", label: "Next" });
   const { user } = mount({
@@ -289,6 +289,22 @@ test.each(["throw", "invalid", "async"])("search %s discards partial results and
       if (query === "x" && command === second) {
         if (mode === "throw") throw Error("HIDDEN");
         if (mode === "async") return Promise.reject(Error("HIDDEN")) as unknown as boolean;
+        if (mode === "catch") {
+          return Object.assign(Promise.reject(Error("HIDDEN")), {
+            catch() { throw Error("HIDDEN"); },
+          }) as unknown as boolean;
+        }
+        if (mode === "revoked") {
+          const { proxy, revoke } = Proxy.revocable({}, {});
+          revoke();
+          return proxy as unknown as boolean;
+        }
+        if (mode === "constructor" || mode === "species") {
+          const broken = { get() { throw Error("HIDDEN"); } };
+          const property = mode === "constructor"
+            ? broken : { value: Object.defineProperty({}, Symbol.species, broken) };
+          return Object.defineProperty(Promise.resolve(), "constructor", property) as unknown as boolean;
+        }
         return "HIDDEN" as unknown as boolean;
       }
       return true;

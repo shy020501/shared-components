@@ -95,20 +95,22 @@ export function results(commands: readonly Command[], query: string, search: Com
   const enabled: string[] = [];
   for (const command of commands) {
     if (query) {
-      let match: unknown;
       try {
-        match = search
+        const match: unknown = search
           ? search(command, query)
           : [command.label, ...(command.keywords ?? [])].some(s => s.toLowerCase().includes(needle));
+        if (typeof match !== "boolean") {
+          if (match !== null && typeof match === "object") {
+            // Observe native promises across realms without reading host then/catch.
+            // Non-promises and broken species constructors can throw here.
+            void Promise.prototype.then.call(match, () => {}, () => {});
+          }
+          return { sections: [], enabled: [], searchFailed: true };
+        }
+        if (!match) continue;
       } catch {
         return { sections: [], enabled: [], searchFailed: true };
       }
-      if (typeof match !== "boolean") {
-        // An accidental async filter is invalid too. Consume its rejection privately.
-        if (match instanceof Promise) void match.catch(() => {});
-        return { sections: [], enabled: [], searchFailed: true };
-      }
-      if (!match) continue;
     }
     let section = sections.at(-1);
     if (!section || section.group !== command.group) {

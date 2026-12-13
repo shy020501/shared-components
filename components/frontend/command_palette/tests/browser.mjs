@@ -160,21 +160,6 @@ async function check(width, custom) {
   });
   await option("Locked").click({ force: true });
   assert.deepEqual(await jobs(), []);
-  await page.evaluate(custom => window.show(custom, undefined, 0, "filter"), custom);
-  for (const query of ["throw", "invalid", "async"]) {
-    await box.fill(query);
-    await key("Enter");
-    await focus(box);
-    assert.equal(await dialog.getByRole("option").count(), 0);
-    assert.equal(await box.getAttribute("aria-activedescendant"), null);
-    assert.match(await dialog.getByRole("alert").textContent(), /검색어/);
-    assert(!(await dialog.textContent()).includes("private-filter"));
-    assert.deepEqual(await jobs(), []);
-    await box.fill("corrected");
-    assert.equal(await dialog.getByRole("alert").count(), 0);
-    assert.equal(await dialog.getByRole("option").count(), 1);
-  }
-  await show();
   await box.fill("missing");
   await key("Enter");
   assert.deepEqual(await jobs(), []);
@@ -184,6 +169,55 @@ async function check(width, custom) {
   await key("ArrowDown");
   assert.equal(await box.getAttribute("aria-activedescendant"), await option("Last").getAttribute("id"));
   await key("ArrowUp");
+  assert.equal(await box.getAttribute("aria-activedescendant"), await option("First").getAttribute("id"));
+  const probe = await page.evaluateHandle(custom => {
+    const frame = document.body.appendChild(document.createElement("iframe"));
+    frame.hidden = true;
+    const child = frame.contentWindow;
+    const failures = { unhandled: 0, overridden: 0 };
+    const count = () => { failures.unhandled++; };
+    window.addEventListener("unhandledrejection", count);
+    child.addEventListener("unhandledrejection", count);
+    const sibling = document.getElementById("host-sibling");
+    const fail = () => { throw Error("private-filter-error"); };
+    window.show(custom, undefined, 0, (command, query) => {
+      if (command.id !== "end") return command.id === "start";
+      if (query === "throw") fail();
+      if (query === "invalid") return "private-filter-value";
+      if (query === "async") return Promise.reject(Error("private-filter-async"));
+      if (query === "iframe") return child.Promise.reject(Error("private-filter-frame"));
+      if (query === "catch") {
+        return Object.assign(Promise.resolve(), { catch() { failures.overridden++; fail(); } });
+      }
+      if (query === "revoked") {
+        const { proxy, revoke } = Proxy.revocable({}, {});
+        revoke();
+        return proxy;
+      }
+      if (query === "constructor" || query === "species") {
+        const broken = { get: fail };
+        const property = query === "constructor"
+          ? broken : { value: Object.defineProperty({}, Symbol.species, broken) };
+        return Object.defineProperty(Promise.resolve(), "constructor", property);
+      }
+      return false;
+    });
+    return { failures, sibling, count, frame };
+  }, custom);
+  for (const query of ["throw", "invalid", "async", "iframe", "catch", "revoked", "constructor", "species"]) {
+    await box.fill(query);
+    await key("Enter");
+    await focus(box);
+    assert.equal(await dialog.getByRole("option").count(), 0);
+    assert.equal(await box.getAttribute("aria-activedescendant"), null);
+    assert.match(await dialog.getByRole("alert").textContent(), /검색어/);
+    assert(await probe.evaluate(({ sibling }) => sibling.isConnected));
+    assert(!(await page.locator("body").textContent()).includes("private-filter"));
+    assert.deepEqual(await jobs(), []);
+    await box.fill(custom ? "STA" : "lph");
+    assert.equal(await dialog.getByRole("alert").count(), 0);
+    assert.equal(await dialog.getByRole("option").count(), 1);
+  }
   await key("Enter");
   await key("Enter");
   await show();
@@ -299,6 +333,14 @@ async function check(width, custom) {
   }
   await key("Control+k");
   await closed();
+  const failures = await probe.evaluate(({ failures, count, frame }) => {
+    window.removeEventListener("unhandledrejection", count);
+    frame.contentWindow.removeEventListener("unhandledrejection", count);
+    frame.remove();
+    return failures;
+  });
+  assert.deepEqual(failures, { unhandled: 0, overridden: 0 });
+  await probe.dispose();
   assert.deepEqual(errors, []);
   await page.close();
   console.log(browser.version(), width, custom ? "custom" : "default", "AX, focus, 8 calls, 4 aborts, listener cleanup passed");
