@@ -243,3 +243,33 @@ test("visible labels lead button names and decorative slots keep an action", asy
   expect(button("NEXT Next month")).toBeTruthy();
   expect(button("CANCEL Cancel")).toBeTruthy();
 });
+
+for (const locale of ["ko-KR", "en-US"] as const) {
+  for (const mode of ["date", "range"] as const) {
+    test.each(["0001-01-01", "9999-12-31"])(locale + " " + mode + " filters padding at %s", async date => {
+      const seen = new Set<string>();
+      const shown = new Set<string>();
+      const record = (set: Set<string>, field: string) => {
+        if (field < "0001-01-01" || field > "9999-12-31") throw Error("Outside calendar");
+        set.add(field);
+      };
+      const user = userEvent.setup();
+      const save = vi.fn();
+      const selection = mode === "range"
+        ? { mode, value: { start: date, end: date } } as const
+        : { mode, value: date } as const;
+      render(<DateTimePicker {...selection} label={label} locale={locale} onChange={save}
+        isDisabled={field => { record(seen, field); return false; }}
+        renderDay={day => { record(shown, day.date); return day.date.slice(-2); }} />);
+      await user.click(button(/^Trip ·/));
+      expect(seen.has(date)).toBe(true);
+      expect(shown.has(date)).toBe(true);
+      expect(document.activeElement?.textContent).toBe(date.slice(-2));
+      expect((document.activeElement?.parentElement as HTMLTableCellElement).cellIndex)
+        .toBe(date === "0001-01-01" ? 1 : 5);
+      await user.keyboard(mode === "range" ? "{Enter}{Enter}" : "{Enter}");
+      await user.click(button(locale === "ko-KR" ? "적용" : "Apply"));
+      expect(save.mock.calls).toEqual([[selection.value]]);
+    });
+  }
+}

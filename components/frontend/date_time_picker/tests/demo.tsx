@@ -7,7 +7,12 @@ const root = createRoot(document.getElementById("root")!);
 function show(props: DateTimePickerProps | null, extended = false) {
   const calls: unknown[] = [];
   const save = (value: unknown) => calls.push(value);
-  const block = (date: string) => date === "2024-03-10";
+  const block = (date: string) => {
+    if (props?.mode !== "time" && (date < "0001-01-01" || date > "9999-12-31")) {
+      throw Error("Disabled predicate received a date outside the supported calendar");
+    }
+    return date === "2024-03-10";
+  };
   flushSync(() => root.render(props && (
     <DateTimePicker {...props} {...(extended ? custom : {})} onChange={save} isDisabled={block} />
   )));

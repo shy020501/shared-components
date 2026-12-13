@@ -2,8 +2,10 @@ import type { DateTimePickerProps } from "@shared-components/date-time-picker";
 
 export const custom = {
   className: "trip",
-  renderDay: ({ date, selected, disabled, today }) =>
-    <strong data-blocked={disabled} data-current={today}>{date.slice(-2)}{selected && "·"}</strong>,
+  renderDay: ({ date, selected, disabled, today }) => {
+    if (date < "0001-01-01" || date > "9999-12-31") throw Error("Unsupported calendar cell");
+    return <strong data-blocked={disabled} data-current={today}>{date.slice(-2)}{selected && "·"}</strong>;
+  },
   renderButton: ({ action }) => {
     if (action === "apply") return <b>Confirm trip</b>;
     if (action === "clear") return (

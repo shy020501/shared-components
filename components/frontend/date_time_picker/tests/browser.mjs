@@ -121,6 +121,19 @@ async function exercise(timezoneId, locale, extended) {
     await commit(range ? period : end);
   }
 
+  for (const boundary of ["0001-01-01", "9999-12-31"]) {
+    for (const mode of ["date", "range"]) {
+      const value = mode === "range" ? { start: boundary, end: boundary } : boundary;
+      await open(mode, value);
+      const cell = root.locator('[role="grid"] [role="button"]:focus');
+      assert.equal(await cell.evaluate(el => el.parentElement.cellIndex), boundary === "0001-01-01" ? 1 : 5);
+      assert.equal(parseInt(await cell.innerText(), 10), Number(boundary.slice(-2)));
+      await press("Enter");
+      if (mode === "range") await press("Enter");
+      await commit(value);
+    }
+  }
+
   await open("date", "2024-02-29");
   await press("ArrowRight");
   assert(await focused(day([2024, 2, 1])));
@@ -207,6 +220,19 @@ async function exercise(timezoneId, locale, extended) {
   assert.equal(await clock.getAttribute("aria-invalid"), "false");
   assert(await apply.isEnabled());
   await clock.focus();
+  await press("1");
+  assert(await apply.isDisabled());
+  for (let field = 0; field < 3 && !await clock.inputValue(); field++) {
+    await press("ArrowUp");
+    if (!await clock.inputValue()) await press("ArrowRight");
+  }
+  const completed = await clock.inputValue();
+  assert.match(completed, /^\d{2}:\d{2}$/);
+  assert(await apply.isEnabled());
+  assert.equal(await clock.getAttribute("aria-invalid"), "false");
+  await commit(completed);
+
+  await open("time", null);
   await press("1");
   assert(await apply.isDisabled());
   await clock.fill("12:34");

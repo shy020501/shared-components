@@ -1,7 +1,14 @@
-import { getLocalTimeZone, parseDate, toCalendarDate, today, toZoned } from "@internationalized/date";
+import { type CalendarDate, getLocalTimeZone, parseDate, toCalendarDate, today, toZoned } from "@internationalized/date";
 import { Button, Calendar, CalendarCell, CalendarGrid, Heading, I18nProvider } from "react-aria-components";
 import type { ReactNode } from "react";
 import { disabled, readDate, type DateTimePickerProps, type Locale, type Value } from "./values";
+
+const first = parseDate("0001-01-01");
+const last = parseDate("9999-12-31");
+
+function supported(day: CalendarDate) {
+  return day.compare(first) >= 0 && day.compare(last) <= 0;
+}
 
 type Props = {
   options: DateTimePickerProps;
@@ -25,9 +32,12 @@ export function CalendarView({ options, locale, selection, initial, choose, butt
         aria-label={options.label}
         autoFocus
         defaultFocusedValue={readDate(initial) ?? undefined}
-        minValue={parseDate(options.min ?? "0001-01-01")}
-        maxValue={parseDate(options.max ?? "9999-12-31")}
-        isDateUnavailable={day => disabled(options, day.toString())}
+        minValue={options.min ? parseDate(options.min) : first}
+        maxValue={options.max ? parseDate(options.max) : last}
+        isDateUnavailable={value => {
+          const day = toCalendarDate(value);
+          return !supported(day) || disabled(options, day.toString());
+        }}
         value={single && toZoned(single, "UTC")}
         onChange={day => choose(toCalendarDate(day).toString())}
       >
@@ -40,6 +50,8 @@ export function CalendarView({ options, locale, selection, initial, choose, butt
         </div>
         <CalendarGrid>
           {day => {
+            // Leading/trailing week cells can lie outside the public year range.
+            if (!supported(day)) return <td role="gridcell" aria-disabled="true" />;
             const date = day.toString();
             const selected = typeof selection === "string" ? date === selection
               : !!selection && date >= selection.start && date <= selection.end;
