@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import { build, normalizePath } from 'vite'
 import { entries, resolution, root } from '../.storybook/packages.ts'
+import { registry } from './catalog.mjs'
 
-assert.equal(entries.length, 14)
+registry()
 const imports = entries.map(({ name }, i) => `export * as entry${i} from "${name}"`)
 const modules = new Set()
 await build({

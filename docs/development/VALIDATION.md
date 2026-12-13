@@ -215,6 +215,8 @@ Registry 검사는 Component 코드를 실행하지 않는다. 실행 도구는 
 
 ### React Web 규약
 
+Frontend React 항목을 추가하거나 예제 동작을 변경할 때는 [Playground Story 추가 절차](../../playground/README.md#story-추가)에 따라 공개 진입점·Story·브라우저 검사를 함께 갱신하고 Playground의 `check`를 실행한다.
+
 Linux의 기존 격리 도구에 Node.js 24, npm 11과 Chromium 계열 브라우저를 추가한다. `chromium`, `chromium-browser`, `google-chrome` 순으로 찾는다. 다른 실행 파일은 `CHROMIUM_PATH`로 지정한다. 시스템 브라우저 버전과 OS를 결과에 남긴다. 브라우저나 격리가 없으면 실행에 실패한다.
 
 1. [템플릿](../../templates/component/react/README.md)을 복사해 [패키지 계약](COMPONENT_SPEC.md#react-web-패키지)에 맞춘다. `npm install --package-lock-only --ignore-scripts`로 잠금을 갱신한다. 공개 Registry tarball의 SHA-512를 포함해야 한다. 설치 스크립트에 의존하는 패키지는 지원하지 않는다.

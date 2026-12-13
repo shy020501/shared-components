@@ -5,8 +5,15 @@ Storybook 사이드바에서 **화면 구성 → Application Layout → 기본 �
 **맞춤 · 표지 편집**은 헤더와 보조 영역, 첫 원고의 배치, 탐색 링크 내부를 바꾼다. 이 Component에는 공개 Headless Hook이 없다.
 
 - 툴바의 Viewport size에서 모바일 390px, 태블릿 768px, 데스크톱 1280px 또는 원래 크기를 선택한다. 테마는 예제의 라이트·다크 표면을 전환한다.
-- **Code**에서 현재 설정의 공개 import와 JSX를 복사한다. Application Layout은 선택한 공개 CSS 변수를 바깥 div의 style로 적용한다. Code에는 원고 본문의 제목과 맞춤 첫 원고의 소개만 담고 표지 삽화와 편집실 전용 스타일은 생략한다. **사용 문서**는 같은 버전의 README를 로컬에서 읽는다. GitHub 원문과 문서 안의 저장소 링크를 직접 열 때만 인터넷이 필요하다.
+- **Code**에서 현재 설정의 공개 import와 JSX를 복사한다. Application Layout은 선택한 공개 CSS 변수를 바깥 div의 style로 적용한다. Code에는 원고 본문의 제목과 맞춤 첫 원고의 소개만 담고 표지 삽화와 편집실 전용 스타일은 생략한다. **사용 문서**는 같은 버전의 README를 로컬에서 읽는다. GitHub 원문과 문서 안의 외부 링크를 직접 열 때만 인터넷이 필요하다.
 - **Reset controls**는 해당 Story의 args를 복구하고 예제를 다시 마운트한다. 화면 폭과 테마는 Storybook의 전역 선택으로 유지된다. 전환 폭은 1 이상의 정수(px)로 입력한다. 숫자 입력란을 비워도 이전 값이 남을 수 있으므로 기본 48rem으로 돌아갈 때는 Reset controls를 누른다.
+
+## 예제마다 다른 점
+
+- **Controls**의 공개 Props·Hook 그룹은 소비자가 전달하는 값이다. 호스트·디자인은 화면 구성과 CSS, 시뮬레이션은 지연·실패 등 로컬 동작을 정한다. 현재 선택에 필요한 항목만 보인다. Date & Time Picker에서 `mode`를 `time`으로 바꾸면 날짜 대신 `earliest`와 `latest`가 나타난다.
+- URL State는 **Headless** 하나로 시작한다. `useUrlState`의 지역·인원·태그를 바꿔도 예제 안의 이력만 바뀐다. Form System은 `Form`의 `children`으로 필드와 오류 표시를 배치한다. Feedback의 `useToast`는 Provider 안에서 알림을 요청할 때 쓴다.
+- File Preview의 Code는 선택한 파일을 포함하고 자료 선택 메뉴는 생략한다. 복사한 예제의 호스트용 CSS 클래스와 변수는 프로젝트 이름에 맞춰 JSX와 스타일에서 함께 바꾼다. 공개 CSS 변수 이름은 사용 문서의 계약을 따른다.
+- Drag & Drop은 끄는 동안 자동으로 스크롤하지 않는다. 화면 밖으로 옮길 때는 이동 버튼에서 Space로 시작하고 방향키로 위치를 고른다. 파일 전송과 검색 재시도는 로컬 모의 동작이다.
 
 ## 실행과 CI
 
@@ -17,7 +24,7 @@ npm --prefix playground ci --ignore-scripts --strict-peer-deps
 npm --prefix playground run dev
 ```
 
-개발 주소는 http://127.0.0.1:6006/ 이다. 브라우저 자동 실행과 텔레메트리는 꺼져 있다. 개발 서버를 검사하려면 별도 명령에서 환경 변수 `PLAYGROUND_URL`을 해당 주소(끝에 / 포함)로 지정하고 `npm --prefix playground test`를 실행한다. 종료는 Ctrl+C로 한다.
+개발 주소는 http://127.0.0.1:6006/ 이다. 브라우저 자동 실행과 텔레메트리는 꺼져 있다. 개발 서버를 검사하려면 별도 명령에서 환경 변수 `PLAYGROUND_URL`을 해당 주소(끝에 / 포함)로 지정하고 `npm --prefix playground test`를 실행한다. 같은 작업 폴더에서 정적 빌드와 개발 서버를 동시에 실행하면 Vite가 검사 중에 화면을 다시 불러올 수 있다. Ctrl+C로 서버를 종료한 뒤 빌드한다.
 
 ```sh
 npm --prefix playground ci --ignore-scripts --strict-peer-deps
@@ -25,7 +32,7 @@ npm --prefix playground ls react react-dom --all
 npm --prefix playground run check
 ```
 
-`check`는 `typecheck`(strict, noEmit), `entries`(14개 공개 이름과 React·DOM 경로 대조), `build`(정적 Storybook), `test`(Chromium)를 실행한다.
+`check`는 `typecheck`(strict, noEmit), `entries`(Registry의 React 항목과 공개 진입점·React·DOM 경로 대조), `build`(정적 Storybook), `catalog`(CSF와 빌드 인덱스 양방향 대조 및 음성 테스트), `test`(Chromium)를 실행한다.
 CI에서는 `PLAYGROUND_URL`을 비워 둔다. `test`가 Vite preview로 `storybook-static/`을 임시 로컬 포트의 `/shared-components/` 아래에 서빙하고 종료한다. 배포할 때는 해당 폴더의 **내용**을 프로젝트 하위 경로에 그대로 놓는다. 이 명령은 발행하지 않는다. 예제 전용 호스트를 공개 Component로 잘못 기재하지 않도록 Storybook의 componentsManifest는 생성하지 않는다.
 
 `playwright-core`는 브라우저를 다운로드하지 않는다. PATH의 chromium, chromium-browser, google-chrome이나 macOS·Windows의 일반 설치 경로를 사용한다. 다른 경로는 `CHROMIUM_PATH`에 실행 파일을 지정한다. `CAPTURE_DIR`을 지정할 때만 PNG를 저장한다.
@@ -34,47 +41,43 @@ CI에서는 `PLAYGROUND_URL`을 비워 둔다. `test`가 Vite preview로 `storyb
 
 ## Story 추가
 
-공통 설정과 Component를 수정하지 않고 아래 세 곳에만 추가한다. registry ID는 밑줄, CSF meta.id는 하이픈을 쓴다.
+1. 등록된 React 항목의 `registry.yaml` 경로와 `component.yaml`의 `integration.package.name`, package.json의 이름·exports를 확인한다. 새 패키지는 [tsconfig.json](tsconfig.json)의 `compilerOptions.paths`에 `"@shared-components/sample": ["../components/frontend/sample/src/index.ts"]`처럼 한 번 연결한다. Vite도 이 매핑을 쓴다. 새 런타임 의존성이 필요하면 Playground 패키지와 잠금 파일, 필요한 외부 타입 경로도 함께 확인한다.
+2. `stories/<registry_id>/*.stories.tsx` 한 파일에 CSF 3 메타와 Story를 작성한다. 폴더와 `example`에는 밑줄 ID, 메타 `id`에는 하이픈 ID를 쓴다. `title`은 기존 사이드바 그룹과 Registry의 영문 이름을 `/`로 잇는다. Story의 `name`은 짧은 한국어로 정한다. export 이름이 URL 접미사가 된다.
+3. 화면·소스 생성기와 범위를 제한한 CSS 및 선언 파일은 Story 옆에 둔다. 필요한 데이터·입력 정규화·모의 처리는 `fixtures/<registry_id>/`에 둔다. 컴포넌트마다 `tests/<registry_id>/*.test.mjs`에 동작 검사를 작성한다. 전용 파일이 빠지면 `catalog`와 `test`가 실패한다. 기존 패키지에 시나리오만 추가할 때는 같은 CSF에 고유한 이름으로 내보내고 검사를 보강한다.
+4. 위의 `check`를 실행한다. 사이드바에서 새 Story를 열고 Controls, Code, 사용 문서와 모바일 화면을 확인한다. 빌드 결과나 별도 Story 목록을 편집할 필요는 없다.
 
-| 경로 | 내용 |
-| --- | --- |
-| `stories/<registry_id>/*.stories.tsx` | CSF 3 파일 하나, 같은 폴더에 화면·코드 생성기·범위 제한 CSS와 해당 CSS의 .d.ts |
-| `fixtures/<registry_id>/` | 로컬 데이터와 호스트 프리셋, 입력 정규화, 모의 처리 |
-| `tests/<registry_id>/*.test.mjs` | 아래 형식의 Playwright 검사 |
-
-`title`은 그룹명/영문 Component 이름으로 쓴다. 기본 Story를 먼저 내보낸다. export 이름이 URL의 접미사가 된다. 예를 들어 `id: 'app-layout'`과 `Default`는 `app-layout--default`다. `name`은 한국어로 짧게 쓴다.
-
-| 그룹 | registry ID |
-| --- | --- |
-| 화면 구성 | app_layout, resizable_panel |
-| 탐색 | command_palette, tree_view, url_state |
-| 입력 | form_system, date_time_picker, search_selection, stepper |
-| 데이터 | data_table, drag_drop |
-| 파일 | file_upload, file_preview |
-| 피드백 | feedback |
-
-[기준 Story](stories/app_layout/AppLayout.stories.tsx)와 [소스 생성기](stories/app_layout/source.ts)를 참고한다. 아래는 공개 Props 하나를 쓰는 최소 예시다.
+[기준 Story](stories/app_layout/AppLayout.stories.tsx)와 [소스 생성기](stories/app_layout/source.ts)를 참고한다. 아래는 [React 템플릿](../templates/component/react/)을 `sample`로 등록했을 때의 최소 예시다. 주소는 `?path=/story/sample--default`가 된다.
 
 ```tsx
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import { AppLayout } from '@shared-components/app-layout'
+import { Counter } from '@shared-components/sample'
 import { example } from '../../shared/example'
 
-type Args = { header: string }
+type Args = { label: string }
 const meta = {
-  id: 'app-layout',
-  title: '화면 구성/Application Layout',
-  args: { header: '편집실' },
-  argTypes: { header: { control: 'text', table: { category: '공개 Props' } } },
-  render: ({ header }) => <AppLayout header={header}>오늘의 원고</AppLayout>,
+  id: 'sample',
+  title: '입력/Sample',
+  args: { label: '참석' },
+  argTypes: { label: { control: 'text', table: { category: '공개 Props' } } },
+  render: ({ label }) => <Counter label={label} />,
 } satisfies Meta<Args>
 export default meta
 
 export const Default: StoryObj<typeof meta> = {
-  name: '기본 · 원고 관리',
-  parameters: example<Args>('app_layout', '편집실 이름을 바꿔 보세요.', ({ header }) =>
-    `import { AppLayout } from "@shared-components/app-layout"
-export const page = <AppLayout header={${JSON.stringify(header)}}>오늘의 원고</AppLayout>`),
+  name: '기본 · 참석 인원',
+  parameters: example<Args>('sample', '버튼을 눌러 참석 인원을 늘리세요.', ({ label }) =>
+    `import { Counter } from "@shared-components/sample"
+export const page = <Counter label={${JSON.stringify(label)}} />`),
+}
+```
+
+`tests/sample/counter.test.mjs`에서 실제 버튼을 눌러 인원 변화를 확인한다.
+
+```js
+export default async function counter({ openStory, page }) {
+  await openStory('sample--default')
+  await page.getByRole('button', { name: '참석 0', exact: true }).click()
+  await page.getByRole('button', { name: '참석 1', exact: true }).waitFor()
 }
 ```
 
@@ -86,7 +89,11 @@ export const page = <AppLayout header={${JSON.stringify(header)}}>오늘의 원�
 
 ## 검사 추가
 
-`test`는 index.json에 등록된 모든 Story를 각각 새 Chromium 컨텍스트로 열고 화면과 문서 ID를 확인한다. 이어서 각 검사 파일의 기본 함수를 새 컨텍스트에서 한 번씩 실행한다. 브라우저 오류와 로컬 경로 밖 요청은 실패다.
+`test`는 각 Story의 iframe과 Manager를 새 Chromium 컨텍스트에서 직접 열고 새로고침한다. [문서 검사](tests/integration/guides.mjs)는 원본 README를 Storybook의 Markdown으로 읽고 링크 대상과 파일·디렉터리를 대조한다. 링크 제목이나 코드 블록의 문법 예시는 경로로 세지 않는다. 새 폴더 링크는 끝에 `/`를 붙인다. 390px에서 문서별로 Tab·Shift+Tab을 눌러 링크와 닫기 버튼의 초점이 가려지지 않는지 확인한다. Escape로 닫으면 사용 문서 버튼으로 돌아간다.
+
+예제는 여섯 화면 조건에서 가로 넘침·axe 규칙을 확인한다. 펼친 트리의 부모 이름에 자식 문구까지 합산한 axe 지적은 그대로 출력한 뒤, 자식 그룹과 장식을 제외한 부모 행 전체의 표시 문구와 접근성 이름을 별도로 대조한다. 여러 태그에 걸친 문구는 브라우저가 표시하는 띄어쓰기를 따른다. 자동 검사는 키보드·대비·캡처 검토를 보완한다.
+
+[공통 검사](tests/integration/manager.mjs)는 표시된 크기·간격 슬라이더, 배치 라디오 또는 화면에 표시되는 문구의 텍스트·드롭다운·라디오 입력을 바꿔 실제 렌더와 Code → Copy, 초기화 결과를 확인한다. 다른 제어를 쓰는 예제라면 해당 동작에 맞게 검사를 확장한다. 초기·변경 코드는 공개 이름과 타입까지 검사한다. 이어서 각 `*.test.mjs`의 기본 함수를 새 컨텍스트에서 실행한다. 페이지 예외, 콘솔 오류, 요청 실패, HTTP 오류와 허용 경로 밖 요청은 실패다. 잘못된 URL args를 넣는 경계 검사 등에서 발생한 경고는 로그로 확인한다.
 
 ```js
 import assert from 'node:assert/strict'
