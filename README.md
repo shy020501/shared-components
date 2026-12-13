@@ -22,10 +22,22 @@
 | Core | [Storage Manager](components/core/storage/README.md) | 로컬 저장소에 바이트와 파일을 원자적으로 저장하고 조회·삭제합니다. |
 | Services | [Authentication](components/services/authentication/README.md) | FastAPI에 회원가입, 세션 쿠키 기반 로그인·로그아웃과 CSRF 방어를 제공합니다. |
 | Services | [Local Task Manager](components/services/task_manager/README.md) | 단일 asyncio 루프에서 작업의 동시 실행 수, 진행률, 취소와 재시도를 관리합니다. |
+| Services | [Authorization](components/services/authorization/README.md) | 역할별 허용 목록과 리소스 조건을 모두 확인하고 명시적인 허용이 없으면 작업을 거부합니다. |
+| Services | [Notification Email](components/services/notification_email/README.md) | TLS로 이메일 한 건을 제출하고 수신자별 SMTP 접수 여부와 미확정 결과를 알려 줍니다. |
 | Frontend | [Application Layout](components/frontend/app_layout/README.md) | 헤더, 사이드바, 탐색 메뉴와 본문을 화면 폭에 맞춰 배치합니다. |
 | Frontend | [Data Table](components/frontend/data_table/README.md) | 검색·필터·정렬·페이지 이동 기능을 기본 표나 직접 만든 카드 목록에 적용합니다. |
 | Frontend | [Form System](components/frontend/form_system/README.md) | 폼 입력을 검증하고 오류를 표시하며 비동기 제출 중 중복 요청을 막습니다. |
 | Frontend | [Feedback System](components/frontend/feedback/README.md) | 알림, 모달, 확인 대화상자와 로딩·빈 상태를 표시합니다. |
+| Frontend | [Command Palette](components/frontend/command_palette/README.md) | 단축키로 명령 검색 창을 열고 선택한 명령의 실행을 호스트에 요청합니다. |
+| Frontend | [Date & Time Picker](components/frontend/date_time_picker/README.md) | 달력에서 날짜나 기간을 선택하거나 분 단위 시각을 입력하고 적용 전에 검증합니다. |
+| Frontend | [Drag & Drop](components/frontend/drag_drop/README.md) | 마우스·터치·키보드로 목록 순서 변경이나 그룹 간 이동을 호스트에 제안합니다. |
+| Frontend | [File Preview](components/frontend/file_preview/README.md) | 로컬 파일과 승인된 주소의 미디어를 표시하고 파일 교체 시 재생과 객체 URL을 정리합니다. |
+| Frontend | [File Upload](components/frontend/file_upload/README.md) | 파일을 검증한 뒤 동시 업로드 수와 파일별 진행률, 취소와 재시도를 관리합니다. |
+| Frontend | [Resizable Panel](components/frontend/resizable_panel/README.md) | 가로·세로로 나눈 패널의 크기를 조절하고 ID별 비율을 복원합니다. |
+| Frontend | [Search & Selection](components/frontend/search_selection/README.md) | 로컬 또는 비동기 검색으로 항목을 찾아 하나 이상 선택하고 태그로 제거합니다. |
+| Frontend | [Stepper](components/frontend/stepper/README.md) | 조건에 따라 달라지는 단계를 순서대로 검증하고 현재 위치와 진행률을 표시합니다. |
+| Frontend | [Tree View](components/frontend/tree_view/README.md) | 계층 데이터를 검색하고 항목 펼침과 단일·다중 선택을 호스트에서 제어합니다. |
+| Frontend | [URL State](components/frontend/url_state/README.md) | 여러 위젯의 상태를 URL 쿼리와 동기화하고 뒤로 가기와 앞으로 가기에서 복원합니다. |
 
 ### 통합 가이드
 
@@ -70,7 +82,7 @@
 
 ### 검증
 
-전체 검증은 Linux에서 CPython 3.13과 venv, bubblewrap, Node.js 24, npm 11, Chromium 또는 Google Chrome으로 실행한다. [Python 버전별 검증](docs/development/VALIDATION.md#python-버전별-검증)에서는 관리 도구와 Python 항목 7종을 3.10에서, Authentication을 3.11에서 확인한다. 준비 단계에서 PyPI 또는 로컬 wheel 공급원과 npm 공개 Registry가 필요하다. 저장소 루트에서 실행한다.
+전체 검증은 Linux에서 CPython 3.13과 venv, bubblewrap, OpenSSL CLI, Node.js 24, npm 11, Chromium 또는 Google Chrome으로 실행한다. [Python 버전별 검증](docs/development/VALIDATION.md#python-버전별-검증)에서는 관리 도구와 Python 항목 9종을 3.10에서, Authentication을 3.11에서 확인한다. 준비 단계에서 PyPI 또는 로컬 wheel 공급원과 npm 공개 Registry가 필요하다. 저장소 루트에서 실행한다.
 
 ```sh
 tools=$(mktemp -d)
@@ -78,8 +90,13 @@ python3.13 -m venv "$tools/venv"
 . "$tools/venv/bin/activate"
 python -m pip install -r requirements-dev.txt
 python -m pip check
+```
+
+[SMTP 시험 준비](docs/development/VALIDATION.md#smtp-시험-준비)를 마친 같은 셸에서 계속한다.
+
+```sh
 python scripts/validate_registry.py
-python scripts/verify_components.py --repository
+bwrap --unshare-net --bind / / env PIP_NO_INDEX=1 python scripts/verify_components.py --repository
 python scripts/verify_portability.py
 python scripts/verify_portability.py --compatibility
 python -m ruff check .

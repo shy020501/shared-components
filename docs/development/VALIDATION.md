@@ -19,11 +19,43 @@
 
 기본 `python -m pytest -q`는 저장소의 `tests/`만 수집한다. `--repository`도 이 경로를 명시하고 이어서 각 항목을 별도로 한 번씩 시험한다. 개별 항목의 설치를 생략하고 루트 테스트만 통과한 상태는 전체 검증으로 인정하지 않는다.
 
+### SMTP 시험 준비
+
+[Notification Email](../../components/services/notification_email/README.md)의 시험은 `openssl req -addext`를 지원하는 OpenSSL CLI로 임시 인증서를 만들고 루프백의 동적 포트와 가상 주소를 사용한다. 실제 메일 계정이나 공급자에 연결하지 않는다. 이 시험을 포함하는 `verify_components.py` 실행은 외부망을 차단한다. 준비 단계에서만 패키지를 내려받는다.
+
+전체 시험용 Python 3.13 환경을 활성화한 뒤 저장소 밖에 공통 잠금과 항목별 시험 의존성의 wheel을 준비한다. 하한 시험은 [버전별 명령](#python-버전별-검증)을 따른다.
+
+```sh
+supply=$(mktemp -d)
+(
+  set -eu
+  set -- -r requirements-dev.txt
+  for file in components/core/*/tests/requirements.txt components/services/*/tests/requirements.txt; do
+    set -- "$@" -r "$file"
+  done
+  python -m pip download --only-binary=:all: -d "$supply/wheels" "$@"
+)
+export PIP_FIND_LINKS="$supply/wheels"
+```
+
+전체 시험은 같은 셸에서 루트와 React 템플릿, 각 React 항목의 npm 캐시도 채운다. 임시 디렉터리에 명세와 잠금만 복사해 원본에 설치 파일을 남기지 않는다.
+
+```sh
+export SC_NPM_CACHE="$supply/npm"
+mkdir "$supply/input"
+for dir in . templates/component/react components/frontend/*; do
+  cp "$dir/package.json" "$dir/package-lock.json" "$supply/input/"
+  (cd "$supply/input" && npm ci --cache "$SC_NPM_CACHE" --ignore-scripts --strict-peer-deps --no-audit --no-fund)
+done
+```
+
+[전체 명령](../../README.md#검증)의 `bwrap --unshare-net`은 시험 프로세스와 자식의 외부 연결을 차단한다. Python만 개별 검사할 때는 npm 준비 없이 같은 방식으로 `bwrap --unshare-net --bind / / env PIP_NO_INDEX=1 python scripts/verify_components.py --component notification_email`을 실행한다. 기본 예제는 SMTP에 연결하지 않는다.
+
 ### Python 버전별 검증
 
 [전체 명령](../../README.md#검증)은 CPython 3.13에서 실행한다. [Authentication의 지원 하한](../../components/services/authentication/SECURITY.md)은 FastAPI 수정판에 맞춘 3.11이다. [Storage](../../components/core/storage/component.yaml)는 Python 3.10 이상과 디렉터리 FD 등 지정된 POSIX 기능을 요구한다. 잠금 파일의 조건은 패키지 해석에만 적용한다. 선택한 항목이 실행 중인 Python을 지원하지 않으면 검증이 오류로 종료된다.
 
-3.10에서는 별도 환경으로 도구와 지원 항목 7종을 확인한다. 3.10에서 전체 `--compatibility`는 Authentication의 `unsupported Python` 오류로 끝난다. 인증 하한은 아래와 같은 순서로 새 `python3.11` 가상환경을 만들고 반복문의 ID 목록을 `authentication` 하나로 바꿔 확인한다.
+3.10에서는 별도 환경으로 도구와 지원 항목 9종을 확인한다. 3.10에서 전체 `--compatibility`는 Authentication의 `unsupported Python` 오류로 끝난다. 인증 하한은 아래와 같은 순서로 새 `python3.11` 가상환경을 만들고 반복문의 ID 목록을 `authentication` 하나로 바꿔 확인한다.
 
 ```sh
 (
@@ -35,8 +67,14 @@
   python -m pip check
   python scripts/validate_registry.py
   python -m pytest -q tests/test_reference_contract.py tests/test_validation.py
-  for id in configuration database error_handling http_client logging storage task_manager; do
-    python scripts/verify_components.py --component "$id"
+  for id in authorization configuration database error_handling http_client logging notification_email storage task_manager; do
+    if [ "$id" = notification_email ]; then
+      python -m pip download --only-binary=:all: -d "$tools/wheels" 'pytest>=8,<10'
+      bwrap --unshare-net --bind / / env PIP_NO_INDEX=1 PIP_FIND_LINKS="$tools/wheels" \
+        python scripts/verify_components.py --component "$id"
+    else
+      python scripts/verify_components.py --component "$id"
+    fi
     python scripts/verify_portability.py --component "$id"
   done
 )
@@ -44,7 +82,7 @@
 
 ## Component 담당자
 
-중앙 Registry를 편집하지 않고 다음 명령을 실행한다. `configuration`을 담당 ID로 바꾼다.
+중앙 Registry를 편집하지 않고 다음 명령을 실행한다. 메일 항목은 [SMTP 시험 준비](#smtp-시험-준비)의 격리 명령을 사용한다. `configuration`을 담당 ID로 바꾼다.
 
 ```sh
 python scripts/validate_registry.py --component configuration
