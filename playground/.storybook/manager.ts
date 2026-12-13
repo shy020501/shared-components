@@ -2,25 +2,52 @@ import { addons } from 'storybook/manager-api'
 import { create } from 'storybook/theming/create'
 import { mark } from './mark'
 
-// Storybook 11.0.5 can blur and refocus a text control before the preview replies.
-// Apply the edit to the active manager story now so the next keystroke keeps its prefix.
+// Storybook 11.0.5 replies once per update/reset with a full snapshot, without a request ID.
+// An earlier reply can contain the same text as the last edit (A → AB → A).
 const controlsSync = 'shared-components/controls-sync'
 addons.register(controlsSync, api => {
+  const pending = new Map<string, { count: number; text: Map<string, string> }>()
   const refresh = () => void api.setAddonState<number>(controlsSync, (revision = 0) => revision + 1)
-  type Edit = { storyId: string; updatedArgs: Record<string, unknown> }
-  api.on('updateStoryArgs', ({ storyId, updatedArgs }: Edit) => {
+
+  type Change = { storyId: string; updatedArgs?: Record<string, unknown>; argNames?: string[] }
+  function begin({ storyId, updatedArgs, argNames }: Change) {
+    const edits = pending.get(storyId) ?? { count: 0, text: new Map<string, string>() }
+    edits.count++
+    pending.set(storyId, edits)
+
     const current = api.getCurrentStoryData()
     if (current?.type !== 'story' || current.id !== storyId) return
-    const keys = Object.keys(updatedArgs)
-    if (keys.length !== 1 || current.argTypes?.[keys[0]]?.control?.type !== 'text') return
-    void api.updateStory(storyId, { args: { ...current.args, ...updatedArgs } })
+
+    // Reset has no updatedArgs. Restore initial text before the user can type again.
+    if (!updatedArgs && !argNames) edits.text.clear()
+    const values = updatedArgs ?? current.initialArgs ?? {}
+    for (const key of argNames ?? Object.keys(values)) {
+      if (current.argTypes?.[key]?.control?.type !== 'text') continue
+      const value = values[key]
+      if (typeof value === 'string') edits.text.set(key, value)
+      else edits.text.delete(key)
+    }
+    if (!edits.text.size) return
+    void api.updateStory(storyId, { args: { ...current.args, ...Object.fromEntries(edits.text) } })
     refresh()
+  }
+
+  api.on('updateStoryArgs', begin)
+  api.on('resetStoryArgs', begin)
+  // Retain only outstanding counts for a quick round trip to the same story.
+  api.on('setCurrentStory', ({ storyId }: { storyId: string }) => {
+    for (const [id, edits] of pending) if (id !== storyId) edits.text.clear()
   })
 
-  // A confirmed edit or reset still needs a refresh when it leaves the URL unchanged.
-  api.on('storyArgsUpdated', ({ storyId }: { storyId: string }) => {
+  // Keep newer edits visible across blur/refocus, but accept all other fields from the preview.
+  api.on('storyArgsUpdated', ({ storyId, args }: { storyId: string; args: Record<string, unknown> }) => {
+    const edits = pending.get(storyId)
+    if (edits && --edits.count === 0) pending.delete(storyId)
     const current = api.getCurrentStoryData()
     if (current?.type !== 'story' || current.id !== storyId) return
+    const text = pending.get(storyId)?.text
+    if (text?.size) void api.updateStory(storyId, { args: { ...args, ...Object.fromEntries(text) } })
+    // Controls also need a refresh when the URL is unchanged.
     refresh()
   })
 })
