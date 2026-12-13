@@ -1,5 +1,5 @@
 import { useEffect, useInsertionEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { policy, rejection } from "./policy";
+import { policy, rejection, sameMetadata } from "./policy";
 import type { UploadItem, UploadOptions, UploadQueue, UploadResult } from "./types";
 
 type Attempt = { id: string; attempt: number; controller: AbortController };
@@ -32,6 +32,8 @@ class Queue<R> {
   private deferred: UploadResult<R>[] = [];
   private batches: File[][] = [];
   private waiting = false;
+  private layoutStart: number | undefined;
+  private replay: { previous: File[][]; metadata: boolean } | undefined;
   private nextId = 0;
   private nextRejection = 0;
   private replacing = false;
@@ -55,6 +57,9 @@ class Queue<R> {
   }
 
   configure(options: ReturnType<typeof policy<R>>) {
+    // Insertion effects run for a new render, not for StrictMode effect replay.
+    this.layoutStart = undefined;
+    this.replay = undefined;
     if (!this.detached) this.options = options;
   }
 
@@ -63,8 +68,14 @@ class Queue<R> {
     this.detached = false;
     this.options = options;
     this.visible = true;
-    // A reused Suspense subtree can reconnect without rendering the new snapshot.
-    if (reconnect) this.listener?.();
+    // Publish the pending commit even if the host is reused on the next reveal.
+    // The store subscription will refresh it after any StrictMode effect replay.
+    if (reconnect && this.waiting) {
+      this.layoutStart ??= this.batches.length;
+      this.publish();
+    } else if (reconnect) {
+      this.listener?.();
+    }
     while (this.visible && this.deferred.length) {
       notify(this.options.onResult, this.deferred.shift()!);
     }
@@ -73,10 +84,17 @@ class Queue<R> {
 
   hide = () => { this.visible = false; };
 
+  connected() {
+    this.replay = undefined;
+  }
+
   // React owns the saved rows. A retained method or a transport ignoring abort
   // must not keep them alive after the owning component has gone away.
   detach() {
     this.visible = false;
+    if (this.waiting && this.layoutStart !== undefined) {
+      this.replay = { previous: this.batches.slice(this.layoutStart), metadata: !this.options?.isDuplicate };
+    }
     this.detached = true;
     this.options = undefined;
     const { pending, rejections, deferred } = this;
@@ -86,9 +104,7 @@ class Queue<R> {
       deferred.push(event);
       return { ...row, ...event };
     });
-    const staged = this.waiting ? this.batches : undefined;
-    this.waiting = false;
-    this.batches = [];
+    if (!this.waiting) this.batches = [];
     this.pending = [];
     this.items = [];
     this.rejections = [];
@@ -97,11 +113,6 @@ class Queue<R> {
     // Keep only execution slots until their individual promises settle.
     for (const job of this.running) job.controller.abort(abortReason);
     return () => {
-      // A guarded child may skip the second setup in a StrictMode replay.
-      if (staged?.length && !this.batches.length) {
-        this.batches = staged;
-        this.waiting = true;
-      }
       this.items = items;
       this.pending = pending;
       this.rejections = rejections;
@@ -121,8 +132,19 @@ class Queue<R> {
       // Use the native getter so files from another window are also accepted.
       Reflect.get(File.prototype, "name", file);
     }
+    // Consume only matching batches, once each. One-shot effects need not replay.
+    const replay = this.replay;
+    if (replay) {
+      const match = replay.previous.findIndex(previous => previous.length === batch.length &&
+        previous.every((f, i) => f === batch[i] || (replay.metadata && sameMetadata(f, batch[i]!))));
+      if (match !== -1) {
+        replay.previous.splice(match, 1);
+        return;
+      }
+    }
     // One FIFO covers child and parent effects, as well as observer re-entry.
     const batches = this.batches;
+    if (!this.visible) this.layoutStart ??= batches.length;
     batches.push(batch);
     if (batches.length > 1) return;
     if (this.visible) {
@@ -133,7 +155,9 @@ class Queue<R> {
     // The owner must commit before this turn ends, or the additions expire.
     this.waiting = true;
     queueMicrotask(() => {
-      if (this.batches === batches) this.waiting = false;
+      this.waiting = false;
+      this.layoutStart = undefined;
+      this.replay = undefined;
       this.drain(batches);
     });
   };
@@ -298,7 +322,10 @@ export function useFileUpload<R>(options: UploadOptions<R>): UploadQueue<R> {
     queue.show(config);
   });
   useLayoutEffect(() => queue.hide, [queue]);
-  useEffect(() => () => { restore.current = queue.detach(); }, [queue]);
+  useEffect(() => {
+    queue.connected();
+    return () => { restore.current = queue.detach(); };
+  }, [queue]);
   const state = useSyncExternalStore(queue.subscribe, queue.read);
   return { ...state, ...controls(queue, config.multiple, config.accept) };
 }

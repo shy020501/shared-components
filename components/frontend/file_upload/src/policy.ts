@@ -25,6 +25,10 @@ function builtin(code: string) {
   return { code, source: "builtin" } as const;
 }
 
+export function sameMetadata(a: File, b: File) {
+  return a.name === b.name && a.size === b.size && a.lastModified === b.lastModified;
+}
+
 export function rejection<R>(
   file: File,
   items: UploadItem<R>[],
@@ -41,8 +45,7 @@ export function rejection<R>(
     for (const { file: existing } of items) {
       const match = isDuplicate
         ? isDuplicate(file, existing)
-        : file.name === existing.name && file.size === existing.size &&
-          file.lastModified === existing.lastModified;
+        : sameMetadata(file, existing);
       if (typeof match !== "boolean") return builtin("validation");
       if (match) return builtin("duplicate");
     }

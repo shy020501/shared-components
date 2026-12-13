@@ -326,3 +326,222 @@ test("a guarded child addition survives StrictMode replay", async () => {
   await act(async () => {});
   expect(upload).toHaveBeenCalledTimes(1);
 });
+
+function mixedLayout(multiple: boolean, mode: "parent-once" | "sibling-once" | "activity") {
+  const calls: string[] = [];
+  const starts: File[] = [];
+  const results: string[] = [];
+  const rejects: string[] = [];
+  const a = file("A");
+  const b = file("B");
+  let queue!: UploadQueue<number>;
+  function add(input: File) {
+    calls.push(input.name);
+    queue.add([input]);
+  }
+  function Child({ input, once = false }: { input: File; once?: boolean }) {
+    const submitted = useRef(false);
+    useLayoutEffect(() => {
+      if (!once || !submitted.current) add(input);
+      submitted.current = true;
+    }, [input, once]);
+    return null;
+  }
+  function Sibling() {
+    useLayoutEffect(() => add(file("B")), []);
+    return null;
+  }
+  function Host({ next }: { next: boolean }) {
+    queue = useFileUpload<number>({
+      multiple,
+      upload: async f => starts.push(f),
+      onResult: e => results.push(e.id + ":" + (e.status === "cancelled" ? e.reason : e.status)),
+      onReject: e => rejects.push(e.code),
+    });
+    const submitted = useRef(false);
+    useLayoutEffect(() => {
+      if (mode === "parent-once" && !submitted.current) add(b);
+      submitted.current = true;
+    }, []);
+    return <>
+      <Child input={next ? b : a} once={mode === "sibling-once"} />
+      {mode === "sibling-once" && <Sibling />}
+    </>;
+  }
+
+  function view(hidden: boolean, next: boolean) {
+    return mode === "activity"
+      ? <Activity mode={hidden ? "hidden" : "visible"}><Host next={next} /></Activity>
+      : <StrictMode><Host next={next} /></StrictMode>;
+  }
+  const { rerender, unmount } = render(view(false, false));
+  if (mode === "activity") {
+    flushSync(() => rerender(view(true, false)));
+    flushSync(() => rerender(view(false, true)));
+  }
+  return { calls, starts, results, rejects, unmount, a, b,
+    names: () => queue.items.map(row => row.file.name) };
+}
+
+for (const mode of ["parent-once", "sibling-once", "activity"] as const) {
+  test.each([false, true])(mode + " preserves distinct inputs before the first microtask, multiple=%s",
+    async multiple => {
+      const probe = mixedLayout(multiple, mode);
+      expect(probe.calls).toEqual(mode === "activity" ? ["A", "B"]
+        : ["A", "B", mode === "parent-once" ? "A" : "B"]);
+      await act(async () => {});
+      expect(probe.starts.map(f => f.name)).toEqual(["A", "B"]);
+      expect(probe.starts[0]).toBe(probe.a);
+      if (mode !== "sibling-once") expect(probe.starts[1]).toBe(probe.b);
+      expect(probe.names()).toEqual(multiple ? ["A", "B"] : ["B"]);
+      expect(probe.results).toEqual([multiple ? "1:success" : "1:replace", "2:success"]);
+      expect(probe.rejects).toEqual([]);
+    });
+
+  test(mode + " drops all staged inputs on removal before the first microtask", async () => {
+    const probe = mixedLayout(true, mode);
+    probe.unmount();
+    await act(async () => {});
+    expect(probe.starts).toEqual([]);
+    expect(probe.results).toEqual([]);
+    expect(probe.rejects).toEqual([]);
+  });
+}
+
+test.each([true, false])("a genuine Activity reveal may replace B with a new A, reused host=%s",
+  async reused => {
+    const files = [file("A"), file("B"), file("A")];
+    const starts: File[] = [];
+    const results: string[] = [];
+    let queue!: UploadQueue<number>;
+    function Child() {
+      const mounted = useRef(false);
+      useLayoutEffect(() => {
+        if (mounted.current) queue.add([files[2]]);
+        else {
+          queue.add([files[0]]);
+          queue.add([files[1]]);
+        }
+        mounted.current = true;
+      }, []);
+      return null;
+    }
+    function Host() {
+      queue = useFileUpload({
+        upload: async f => starts.push(f),
+        onResult: e => results.push(e.status === "cancelled" ? e.reason : e.status),
+      });
+      return <Child />;
+    }
+    const host = <Host />;
+    const view = (hidden: boolean) => <Activity mode={hidden ? "hidden" : "visible"}>
+      {reused ? host : <Host />}
+    </Activity>;
+    const { rerender } = render(view(false));
+    rerender(view(true));
+    rerender(view(false));
+    await act(async () => {});
+    expect(starts.map(f => files.indexOf(f))).toEqual([0, 1, 2]);
+    expect(queue.items[0].file).toBe(files[2]);
+    expect(results).toEqual(["replace", "replace", "success"]);
+  });
+
+test("only one matching replay per batch, subsequent calls still use the duplicate policy", async () => {
+  const rejected: string[] = [];
+  const upload = vi.fn(async () => 1);
+  let queue!: UploadQueue<number>;
+  function Child() {
+    const replay = useRef(false);
+    useLayoutEffect(() => {
+      queue.add([file("A")]);
+      if (replay.current) queue.add([file("A")]);
+      replay.current = true;
+    }, []);
+    return null;
+  }
+  function Host() {
+    queue = useFileUpload({ upload, multiple: true, onReject: e => rejected.push(e.code) });
+    return <Child />;
+  }
+  render(<StrictMode><Host /></StrictMode>);
+  queue.add([file("A")]);
+  await act(async () => {});
+  expect(rejected).toEqual(["duplicate", "duplicate"]);
+  act(() => queue.add([file("A")]));
+  expect(rejected).toEqual(["duplicate", "duplicate", "duplicate"]);
+  expect(upload).toHaveBeenCalledTimes(1);
+});
+
+test("a custom duplicate policy owns distinct references even with equal metadata", async () => {
+  const starts: File[] = [];
+  const calls: File[] = [];
+  const retained = file("same");
+  function Child({ add }: { add: UploadQueue<number>["add"] }) {
+    useLayoutEffect(() => {
+      const input = file("same");
+      calls.push(input);
+      add([retained]);
+      add([input]);
+    }, [add]);
+    return null;
+  }
+  function Host() {
+    const { add } = useFileUpload({
+      multiple: true, isDuplicate: () => false, upload: async f => starts.push(f),
+    });
+    return <Child add={add} />;
+  }
+  render(<StrictMode><Host /></StrictMode>);
+  await act(async () => {});
+  expect(starts).toHaveLength(3);
+  expect(starts[0]).toBe(retained);
+  expect(starts[1]).toBe(calls[0]);
+  expect(starts[2]).toBe(calls[1]);
+});
+
+test("each StrictMode commit can replay its own layouts before the first microtask", async () => {
+  const starts: string[] = [];
+  const rejected: string[] = [];
+  function Child({ add, name }: { add: UploadQueue<number>["add"]; name: string }) {
+    useLayoutEffect(() => add([file(name)]), [add, name]);
+    return null;
+  }
+  function Host({ name }: { name: string }) {
+    const { add } = useFileUpload({
+      multiple: true, upload: async f => starts.push(f.name), onReject: e => rejected.push(e.code),
+    });
+    return <Child add={add} name={name} />;
+  }
+  const view = (hidden: boolean, name: string) => <StrictMode>
+    <Activity mode={hidden ? "hidden" : "visible"}><Host name={name} /></Activity>
+  </StrictMode>;
+  const { rerender } = render(view(false, "A"));
+  rerender(view(true, "A"));
+  rerender(view(false, "B"));
+  await act(async () => {});
+  expect(starts).toEqual(["A", "B"]);
+  expect(rejected).toEqual([]);
+});
+
+test("unmatched one-shot batches never consume an ordinary add after setup", async () => {
+  const rejected: string[] = [];
+  const upload = vi.fn(async () => 1);
+  let queue!: UploadQueue<number>;
+  function Child() {
+    const submitted = useRef(false);
+    useLayoutEffect(() => {
+      if (!submitted.current) queue.add([file("A"), file("B")]);
+      submitted.current = true;
+    }, []);
+    return null;
+  }
+  function Host() {
+    queue = useFileUpload({ multiple: true, upload, onReject: e => rejected.push(e.code) });
+    return <Child />;
+  }
+  render(<StrictMode><Host /></StrictMode>);
+  queue.add([file("A"), file("B")]);
+  await act(async () => {});
+  expect(upload).toHaveBeenCalledTimes(2);
+  expect(rejected).toEqual(["duplicate", "duplicate"]);
+});
