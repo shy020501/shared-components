@@ -23,6 +23,11 @@
 [data-sc-selection] > .sc-selection-tags {
   display: flex;
   flex-wrap: wrap;
+  max-height: 20dvh;
+  overflow: auto;
+  padding: 4px;
+  margin: -4px;
+  scroll-padding: 4px;
   gap: var(--sc-selection-gap, .5rem);
 }
 
@@ -41,7 +46,7 @@
   list-style: none;
   padding: 0;
   margin: 0;
-  max-height: 16rem;
+  max-height: min(16rem, 25dvh);
   overflow: auto;
 }
 

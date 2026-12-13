@@ -69,6 +69,9 @@ const server = createServer((req, res) => {
     res.setHeader("content-type", "application/json");
     const reply = data => res.end(JSON.stringify(data));
     if (pending.has(query)) pending.get(query)(reply);
+    else if (query === "many") reply(Array.from({ length: 40 }, (_, i) => ({
+      id: String(i), name: "Team " + i,
+    })));
     else if (query === "empty") reply([]);
     else if (query === "error") reply({ error: "private" });
     else reply(rows);
@@ -86,11 +89,95 @@ const server = createServer((req, res) => {
   }
 });
 
+async function checkEditing(page, input) {
+  // Compare to the browser's native input instead of hardcoding OS-specific caret rules.
+  const native = await page.evaluateHandle(() => {
+    const control = document.createElement("input");
+    document.body.prepend(control);
+    return control;
+  });
+  async function ranges(control) {
+    const result = [];
+    if (control === native) await control.fill("Alpha");
+    for (const key of ["Shift+ArrowDown", "Shift+ArrowUp", "Control+ArrowUp", "Control+ArrowDown"]) {
+      await control.evaluate(el => el.setSelectionRange(2, 2));
+      await control.press(key);
+      result.push(await control.evaluate(el => [
+        el.value, el.selectionStart, el.selectionEnd, el.getAttribute("aria-activedescendant"),
+      ]));
+    }
+    return result;
+  }
+  const expected = await ranges(native);
+  await native.evaluate(el => el.remove());
+  await native.dispose();
+  await input.fill("Alpha");
+  await page.getByRole("option", { name: "기획" }).waitFor();
+  assert.deepEqual(await ranges(input), expected);
+}
+
+async function shortViewport(page, url, mode) {
+  await page.goto(url + "?" + mode);
+  const input = page.getByRole("combobox");
+  const press = key => page.keyboard.press(key);
+  await input.fill("many");
+  await page.getByRole("option", { name: "Team 39" }).waitFor();
+  const initial = await page.evaluate(() => window.scrollY);
+  for (const [key, name] of [["ArrowUp", "Team 39"], ["ArrowDown", "Team 0"]]) {
+    await press(key);
+    const actual = await input.evaluate(el => {
+      const rect = el.getBoundingClientRect();
+      const style = getComputedStyle(el);
+      const edge = parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth);
+      const list = document.getElementById(el.getAttribute("aria-controls"));
+      const option = document.getElementById(el.getAttribute("aria-activedescendant"));
+      const bounds = option.getBoundingClientRect();
+      const top = list.getBoundingClientRect().top + list.clientTop;
+      return {
+        name: option.getAttribute("aria-label"), scrollY,
+        focused: el.matches(":focus-visible") && style.outlineStyle !== "none",
+        inputVisible: rect.top >= edge && rect.bottom + edge <= innerHeight,
+        optionVisible: bounds.top >= Math.max(0, top) &&
+          bounds.bottom <= Math.min(innerHeight, top + list.clientHeight),
+      };
+    });
+    assert.deepEqual(actual, { name, scrollY: initial, focused: true, inputVisible: true, optionVisible: true });
+  }
+  // Make enough tags to overflow, then reach every button with the keyboard.
+  for (let i = 0; i < 9; i++) {
+    if (i > 0) {
+      await input.fill("many");
+      await page.getByRole("option", { name: "Team 39" }).waitFor();
+      for (let j = 0; j <= i; j++) await press("ArrowDown");
+    }
+    await press("Enter");
+    await page.waitForFunction(() => document.querySelector("#root").dataset.finished === "");
+  }
+  const buttons = page.getByRole("button");
+  assert.equal(await buttons.count(), 9);
+  for (let i = 0; i < 9; i++) {
+    await press(mode === "cards" ? "Shift+Tab" : "Tab");
+    assert(await buttons.nth(mode === "cards" ? 8 - i : i).evaluate(el => {
+      const box = el.getBoundingClientRect();
+      const parent = el.parentElement.getBoundingClientRect();
+      return el.matches(":focus-visible") && box.top >= Math.max(0, parent.top) &&
+        box.bottom <= Math.min(innerHeight, parent.bottom);
+    }));
+  }
+  await press("Space");
+  assert(await input.evaluate(el => el.matches(":focus-visible") && el.getBoundingClientRect().top >= 0));
+  await page.evaluate(() => window.dispose());
+  console.log("320x240", mode, "40 options, 9 tags passed");
+}
+
 async function exercise(page, url, mode) {
   await page.goto(url + "?" + mode);
   const input = page.getByRole("combobox", { name: "팀" });
   const option = name => page.getByRole("option", { name, exact: true });
-  const remove = name => page.getByRole("button", { name: name + " 제거" });
+  const remove = name => page.getByRole("button", {
+    name: (mode === "default" ? "" : "#") + name + (mode === "cards" ? " 삭제" : " 제거"),
+    exact: true,
+  });
   const press = key => page.keyboard.press(key);
   const trace = [];
   const cdp = await page.context().newCDPSession(page);
@@ -115,6 +202,15 @@ async function exercise(page, url, mode) {
     assert.equal(await option(name).getAttribute("id"), id);
     assert.equal(await input.getAttribute("aria-controls"), await page.getByRole("listbox").getAttribute("id"));
     await focused(input);
+  }
+  async function collapsed() {
+    assert.equal(await input.getAttribute("aria-expanded"), "false");
+    assert.equal(await input.getAttribute("aria-activedescendant"), null);
+    const nodes = await ax();
+    assert(!nodes.some(n => n.role.value === "listbox"));
+    assert(nodes.some(n => n.role.value === "status"));
+    const combo = nodes.find(n => n.role.value === "combobox");
+    assert(!combo.properties.some(p => p.name === "expanded" && p.value.value));
   }
   await input.waitFor();
   await press("Tab");
@@ -148,10 +244,18 @@ async function exercise(page, url, mode) {
   assert.equal(await input.getAttribute("aria-expanded"), "false");
   assert.equal(await input.getAttribute("aria-activedescendant"), null);
   await check("", 0);
+  await checkEditing(page, input);
+  await press("Escape");
   await press("ArrowUp");
   await press("Enter");
   await check("c", 1);
-  if (mode !== "default") assert.match(await remove("개발").innerText(), /#개발/);
+  const tag = remove("개발");
+  const visible = (await tag.innerText()).replace(/ ×$/, "");
+  const button = (await ax()).find(n => n.role.value === "button");
+  assert(button.name.value.includes(visible));
+  if (mode !== "default") assert.match(visible, /#개발/);
+  if (mode === "cards") assert.equal(visible, button.name.value);
+  await page.waitForFunction(() => document.querySelector("#root").dataset.finished === "");
   await press("ArrowDown");
   assert.equal(await option("개발").getAttribute("aria-selected"), "true");
   assert.match(await page.locator("body").ariaSnapshot(), /option "개발" .*selected/);
@@ -168,6 +272,7 @@ async function exercise(page, url, mode) {
     await input.fill(query);
     replies.set(query, await waiting);
     await page.getByText("검색 중", { exact: true }).waitFor();
+    await collapsed();
     assert.equal(await page.getByRole("option").count(), 0);
     await check("c", 1);
   }
@@ -193,8 +298,10 @@ async function exercise(page, url, mode) {
   await check("", 4);
   await input.fill("empty");
   await page.getByText("검색 결과 없음").waitFor();
+  await collapsed();
   await input.fill("error");
   await page.getByText(/검색할 수 없습니다|검색 오류/).waitFor();
+  await collapsed();
   assert.doesNotMatch(await page.locator("body").textContent(), /private/);
   await input.fill("");
   await option("기획").waitFor();
@@ -239,6 +346,10 @@ try {
       console.log(browser.version(), width, mode, JSON.stringify(trace));
       if (expected) assert.deepEqual(trace, expected);
       else expected = trace;
+    }
+    if (width === 320) {
+      await page.setViewportSize({ width, height: 240 });
+      for (const mode of ["default", "slots", "cards"]) await shortViewport(page, url, mode);
     }
     assert.deepEqual(errors, []);
     await page.close();

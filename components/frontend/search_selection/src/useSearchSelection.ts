@@ -8,6 +8,7 @@ type Search<T> = (query: string, signal: AbortSignal) => Promise<readonly T[]>;
 export type SearchSelectionConfig<T> = {
   getId: (item: T) => string;
   getLabel: (item: T) => string;
+  getRemoveLabel?: (item: T) => string;
   value: readonly T[];
   onChange: (next: T[]) => void;
   multiple?: boolean;
@@ -20,6 +21,7 @@ export type SearchSelectionConfig<T> = {
 
 export interface SearchSelectionState<T> {
   query: string;
+  showStatus: boolean;
   status: "loading" | "ready" | "empty" | "error";
   options: readonly T[];
   activeId: string | null;
@@ -43,15 +45,15 @@ function checkConfig<T>(config: SearchSelectionConfig<T>) {
     !Array.isArray(value) ||
     (multiple !== undefined && typeof multiple !== "boolean") ||
     [getId, getLabel, onChange].some(fn => typeof fn !== "function") ||
-    [filter, isDisabled].some(fn => fn !== undefined && typeof fn !== "function")
+    [filter, isDisabled, config.getRemoveLabel].some(fn => fn !== undefined && typeof fn !== "function")
   ) throw new TypeError("Invalid search selection configuration");
   if (!multiple && value.length > 1) throw new RangeError("Expected at most one selection");
-  const selected = new Set<string>();
+  const selected = new Map<string, string>();
   for (const item of value) {
     const id = requireText(getId(item));
-    requireText(getLabel(item));
+    const label = requireText(getLabel(item));
     if (selected.has(id)) throw new TypeError("Duplicate selection ID");
-    selected.add(id);
+    selected.set(id, config.getRemoveLabel ? requireText(config.getRemoveLabel(item)) : label + " 제거");
   }
   return selected;
 }
@@ -121,32 +123,43 @@ function candidates<T>(
   }
 }
 
+// Keep keyboard navigation local to the popup. Scrolling the document can hide the input.
+function revealOption(list: HTMLUListElement, id: string) {
+  const option = list.ownerDocument.getElementById(id);
+  if (!option || !list.contains(option)) return;
+  const top = list.getBoundingClientRect().top + list.clientTop;
+  const bottom = top + list.clientHeight;
+  const bounds = option.getBoundingClientRect();
+  if (bounds.top < top) list.scrollTop -= Math.ceil(top - bounds.top);
+  else if (bounds.bottom > bottom) list.scrollTop += Math.ceil(bounds.bottom - bottom);
+}
+
 export function useSearchSelection<T>(config: SearchSelectionConfig<T>): SearchSelectionState<T> {
   const selected = checkConfig(config);
-  const { search, getId, getLabel, value, onChange, multiple = false } = config;
+  const { search, getId, value, onChange, multiple = false } = config;
   const input = useRef<HTMLInputElement>(null);
   const listId = useId();
+  const list = useRef<HTMLUListElement>(null);
   const composing = useRef(false);
   const [query, setQuery] = useState("");
   const [draft, setDraft] = useState<string | null>(null);
-  const [open, setOpen] = useState(false);
+  const [showStatus, setShowStatus] = useState(false);
   const [cursor, setCursor] = useState<string | null>(null);
   const response = useResults(search, query);
   const { status, rows } = candidates(config, query, response);
+  const expanded = showStatus && status === "ready";
   const active = cursor === null ? undefined : rows.get(cursor);
-  const activeId = open && active && !active.disabled ? cursor : null;
+  const activeId = expanded && active && !active.disabled ? cursor : null;
   const optionId = (row: Row<T>) => listId + "-option-" + row.position;
   const descendant = active && activeId !== null ? optionId(active) : undefined;
 
   useLayoutEffect(() => {
     if (cursor !== activeId) setCursor(null);
-    if (descendant) {
-      input.current?.ownerDocument.getElementById(descendant)?.scrollIntoView?.({ block: "nearest" });
-    }
+    if (list.current && descendant) revealOption(list.current, descendant);
   }, [cursor, activeId, descendant]);
 
   function close() {
-    setOpen(false);
+    setShowStatus(false);
     setCursor(null);
   }
 
@@ -154,12 +167,12 @@ export function useSearchSelection<T>(config: SearchSelectionConfig<T>): SearchS
     setDraft(null);
     setQuery(text);
     setCursor(null);
-    setOpen(true);
+    setShowStatus(true);
   }
 
   function choose(id: string) {
     const row = rows.get(id);
-    if (!input.current || !open || composing.current || !row || row.disabled) return;
+    if (!input.current || !expanded || composing.current || !row || row.disabled) return;
     close();
     setQuery("");
     input.current.focus();
@@ -167,7 +180,7 @@ export function useSearchSelection<T>(config: SearchSelectionConfig<T>): SearchS
   }
 
   return {
-    query, status, activeId,
+    query, status, showStatus, activeId,
     options: Array.from(rows.values(), row => row.item),
     inputProps: {
       ref: input,
@@ -176,11 +189,11 @@ export function useSearchSelection<T>(config: SearchSelectionConfig<T>): SearchS
       autoComplete: "off",
       "aria-autocomplete": "list",
       "aria-controls": listId,
-      "aria-expanded": open,
+      "aria-expanded": expanded,
       "aria-activedescendant": descendant,
       value: draft ?? query,
-      onFocus: () => setOpen(true),
-      onClick: () => setOpen(true),
+      onFocus: () => setShowStatus(true),
+      onClick: () => setShowStatus(true),
       onBlur() {
         composing.current = false;
         setDraft(null);
@@ -201,15 +214,16 @@ export function useSearchSelection<T>(config: SearchSelectionConfig<T>): SearchS
       },
       onKeyDown(event) {
         if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
-        if (event.key === "Escape" && open) {
+        if (event.key === "Escape" && showStatus) {
           event.preventDefault();
           close();
-        } else if (event.key === "Enter" && open) {
+        } else if (event.key === "Enter" && expanded) {
           event.preventDefault();
           if (activeId !== null) choose(activeId);
         } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+          if (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
           event.preventDefault();
-          setOpen(true);
+          setShowStatus(true);
           const ids = Array.from(rows.keys()).filter(id => !rows.get(id)!.disabled);
           if (!ids.length) return;
           const step = event.key === "ArrowDown" ? 1 : -1;
@@ -219,9 +233,10 @@ export function useSearchSelection<T>(config: SearchSelectionConfig<T>): SearchS
       },
     },
     listProps: {
+      ref: list,
       id: listId,
       role: "listbox",
-      hidden: !open,
+      hidden: !expanded,
       "aria-multiselectable": multiple,
       "aria-busy": status === "loading",
     },
@@ -241,10 +256,11 @@ export function useSearchSelection<T>(config: SearchSelectionConfig<T>): SearchS
     },
     getRemoveProps(item) {
       const id = getId(item);
-      if (!selected.has(id)) throw new RangeError("Expected a selected item");
+      const name = selected.get(id);
+      if (!name) throw new RangeError("Expected a selected item");
       return {
         type: "button",
-        "aria-label": getLabel(item) + " 제거",
+        "aria-label": name,
         onClick() {
           if (!input.current) return;
           input.current.focus();

@@ -21,19 +21,23 @@ function Cards(props: SearchSelectionProps<Team>) {
   const s = useSearchSelection(props);
   return (
     <section style={{ overflowWrap: "anywhere" }}>
-      {props.value.map(item => (
-        <button key={item.id} {...s.getRemoveProps(item)}
-          style={{ maxWidth: "100%", overflowWrap: "anywhere" }}>
-          {props.renderTag?.({ item })} 삭제
-        </button>
-      ))}
+      <div style={{ maxHeight: "20dvh", overflow: "auto", padding: 3 }}>
+        {props.value.map(item => (
+          <button key={item.id} {...s.getRemoveProps(item)}
+            style={{ maxWidth: "100%", overflowWrap: "anywhere" }}>
+            {props.renderTag?.({ item })} 삭제
+          </button>
+        ))}
+      </div>
       <div role="status">
-        {s.inputProps["aria-expanded"] && {
+        {s.showStatus && {
           ready: "검색 결과 " + s.options.length + "개",
           loading: "검색 중", empty: "검색 결과 없음", error: "검색 오류 · 검색어를 바꿔 주세요.",
         }[s.status]}
       </div>
-      <ul {...s.listProps} aria-label={props.label} style={{ padding: 0, listStyle: "none" }}>
+      <ul {...s.listProps} aria-label={props.label} style={{
+        padding: 0, listStyle: "none", margin: "4px 0", maxHeight: "35dvh", overflow: "auto",
+      }}>
         {s.options.map(item => {
           const option = s.getOptionProps(item);
           const active = s.activeId === item.id;
@@ -73,6 +77,7 @@ export function Extended({ mode, search = searchTeams }: {
     renderItem: ({ item, active, disabled, selected }) => (
       <strong>{active && "→ "}{item.name} · {disabled ? "보관됨" : selected ? "선택됨" : item.id}</strong>
     ),
+    getRemoveLabel: item => "#" + item.name + (mode === "cards" ? " 삭제" : " 제거"),
     renderTag: ({ item }) => <em>#{item.name}</em>,
   };
   return (

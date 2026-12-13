@@ -18,7 +18,7 @@ export async function verify() {
     <section><Extended mode="slots" /></section>
     <section><Extended mode="cards" /></section>
   </>));
-  for (const section of Array.from(host.children)) {
+  for (const [index, section] of Array.from(host.children).entries()) {
     const input = section.querySelector("input")!;
     flushSync(() => input.focus());
     while (!section.querySelector('[role="option"]')) {
@@ -27,7 +27,8 @@ export async function verify() {
     }
     const first = section.querySelector<HTMLElement>('[role="option"]')!;
     flushSync(() => first.click());
-    if (!section.querySelector('button[aria-label="기획 제거"]') || document.activeElement !== input) {
+    const expected = ["기획 제거", "#기획 제거", "#기획 삭제"][index];
+    if (section.querySelector("button")?.getAttribute("aria-label") !== expected || document.activeElement !== input) {
       throw Error("selection or focus");
     }
   }

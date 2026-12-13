@@ -43,7 +43,7 @@ export function SearchSelection<T>(props: SearchSelectionProps<T>) {
           </button>
         ))}
       </div>
-      <div role="status">{state.inputProps["aria-expanded"] ? message : ""}</div>
+      <div role="status">{state.showStatus ? message : ""}</div>
       <ul {...state.listProps} aria-label={label}>
         {state.options.map(item => {
           const id = getId(item);

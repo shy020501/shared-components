@@ -32,12 +32,13 @@ Node.js ≥24, npm 11, React와 React DOM 각각 `^19.0.0` 한 쌍, TSX와 CSS�
 | --- | --- |
 | `getId`, `getLabel` | 순수 함수로 항목의 안정적인 고유 문자열 ID와 사용자에게 읽어 줄 이름을 반환한다. 둘 다 공백뿐인 값은 거부한다. ID는 변환 없이 비교한다. 이름과 순서가 같아도 다른 ID는 별개다. |
 | `value`, `onChange` | 호스트가 선택한 항목 배열을 보관한다. 조작 시 새 배열을 전달하고 다음 value로 확정한다. 검색 결과의 새 객체로 기존 선택을 덮어쓰지 않는다. 최신 이름 반영도 호스트가 맡는다. |
+| `getRemoveLabel(item)` | 선택 사항이다. 제거 버튼의 접근 가능한 이름을 반환한다. 기본값은 “항목명 제거”다. 지정하면 눈에 보이는 태그 문구를 포함하는 비어 있지 않은 이름을 반환한다. |
 | `multiple` | 기본 false로 0~1개, 다른 항목을 선택하면 교체한다. true면 끝에 추가하며 제거 시 나머지 순서를 유지한다. 같은 ID 재선택은 통지하지 않는다. |
 | `items` 또는 `search` | 정확히 하나만 제공한다. 로컬은 빈 문자열이면 전체, 그 외에는 이름과 검색어를 소문자로 바꾸어 부분 일치시킨다. 비동기는 빈 문자열도 요청하며 응답 순서를 유지한다. |
 | `filter(item, query)` | 지정하면 로컬 기본 비교를 대체하거나 비동기 결과를 추가로 거른다. 빈 검색어도 전달한다. ID 유효성은 필터로 숨겨진 후보까지 검사한다. |
 | `isDisabled(item)` | 기본 false다. true인 후보는 방향키가 건너뛰고 클릭해도 선택되지 않는다. 이미 선택한 항목은 비활성으로 바뀌어도 태그에서 제거할 수 있다. |
 
-목록은 초점, 클릭, 입력 또는 방향키로 열린다. 처음에는 활성 후보가 없다. ↓는 처음부터, ↑는 끝에서 시작해 순환한다. 활성 후보가 사라지거나 비활성이 되면 활성 위치를 지운다. 열린 동안 Enter는 활성 후보만 확정하고 검색어를 비워 닫는다. Escape와 초점 이탈은 검색어를 보존하고 닫는다. 조합 중에는 초안만 표시하고 확정된 문자열부터 검색한다. Tab으로 태그 버튼으로 이동해 Space 또는 Enter로 제거할 수 있다.
+초점, 클릭, 입력 또는 보조키 없는 ↑·↓로 검색 상태를 표시한다. 후보가 있을 때만 목록을 펼친다. Shift·Ctrl·Alt·Meta와 함께 누른 방향키는 브라우저에서 텍스트 편집 등에 사용할 수 있다. 처음에는 활성 후보가 없다. ↓는 처음부터, ↑는 끝에서 시작해 순환한다. 활성 후보가 사라지거나 비활성이 되면 활성 위치를 지운다. 열린 동안 Enter는 활성 후보만 확정하고 검색어를 비워 닫는다. 로딩·빈 결과·오류에서는 상태만 알리고 Enter를 가로채지 않는다. Escape와 초점 이탈은 검색어를 보존하고 목록과 안내를 닫는다. 조합 중에는 초안만 표시하고 확정된 문자열부터 검색한다. Tab으로 태그 버튼으로 이동해 Space 또는 Enter로 제거할 수 있다.
 
 ### 비동기 다중 선택
 
@@ -54,6 +55,7 @@ function Reviewers({ lookup }: { lookup: Lookup }) {
     search={lookup} getId={team => team.key} getLabel={team => team.name}
     isDisabled={team => team.archived} value={value} onChange={setValue}
     renderItem={({item, selected}) => <strong>{selected && "✓ "}{item.name}</strong>}
+    getRemoveLabel={item => `#${item.name} 제거`}
     renderTag={({item}) => <em>#{item.name}</em>} />;
 }
 ```
@@ -66,7 +68,7 @@ function Reviewers({ lookup }: { lookup: Lookup }) {
 
 ## 표현과 접근성
 
-`SearchSelectionProps<T>`는 공통 입력 외에 필수 `label`과 선택적인 루트 `className`, `renderItem({item, active, selected, disabled})`, `renderTag({item})`를 받는다. 기본 클래스 지정은 없다. 렌더러는 기본 이름 텍스트 대신 비대화형 ReactNode를 반환한다. 링크나 버튼을 중첩하지 않는다. 컴포넌트가 이름, 선택·비활성 표시, 상태 안내, 줄바꿈, 키보드와 초점을 맡는다. 표시 이름은 getLabel과 같은 의미로 유지한다.
+`SearchSelectionProps<T>`는 공통 입력 외에 필수 `label`과 선택적인 루트 `className`, `renderItem({item, active, selected, disabled})`, `renderTag({item})`를 받는다. 기본 클래스 지정은 없다. 렌더러는 기본 이름 텍스트 대신 비대화형 ReactNode를 반환한다. 링크나 버튼을 중첩하지 않는다. 컴포넌트가 이름, 선택·비활성 표시, 상태 안내, 줄바꿈, 키보드와 초점을 맡는다. 표시 이름은 getLabel과 같은 의미로 유지한다. 짧은 화면에서 입력이 보이도록 기본 태그 영역은 높이 20dvh, 목록은 16rem과 25dvh 중 작은 값으로 제한한다. 더 긴 내용은 각 영역 안에서 스크롤한다.
 
 루트 클래스에서 아래 CSS 변수를 재정의한다. 외부 화면에 적용되는 전역 규칙은 없다.
 
@@ -77,11 +79,11 @@ function Reviewers({ lookup }: { lookup: Lookup }) {
 | `--sc-selection-active` | `#e0efff` | 활성 후보 배경 |
 | `--sc-selection-ink` | `#102640` | 활성 후보 글자 |
 
-입력 위치나 전체 구조가 달라지면 [Cards 예제](examples/extended.tsx)처럼 `useSearchSelection<T>(config)`의 `SearchSelectionState<T>`를 사용한다. `query`는 확정된 문자열, `status`는 검색 상태, `options`는 후보 배열, `activeId`는 활성 ID 또는 null이다.
+입력 위치나 전체 구조가 달라지면 [Cards 예제](examples/extended.tsx)처럼 `useSearchSelection<T>(config)`의 `SearchSelectionState<T>`를 사용한다. `query`는 확정된 문자열, `status`는 검색 상태, `options`는 후보 배열, `activeId`는 활성 ID 또는 null이다. `showStatus`는 상태 안내를 표시할지 나타낸다. 처음에는 false다. 목록을 숨긴 채 로딩·빈 결과·오류를 알릴 수 있으므로 상태 안내에 입력의 aria-expanded를 사용하지 않는다.
 
 1. 실제 input에 `inputProps`, ul에 `listProps`, 각 li에 `getOptionProps(item)`, 선택 태그의 button에 `getRemoveProps(item)`를 같은 렌더에서 통째로 펼친다. 현재 후보나 선택에 없는 ID를 각각 조회하면 RangeError다.
-2. Hook이 입력 ref, 활성 옵션 연결, 목록 열림과 숨김, 키보드·조합·포인터 처리, 제거 이름과 초점 복귀를 제공한다. ref와 이벤트를 추가하면 합성하고 id, role, aria 속성과 기본 탭 순서를 보존한다. 버튼 이름은 “항목명 제거”다.
-3. 호스트가 입력 label과 목록 이름, 읽을 수 있는 상태 안내, 활성·선택·비활성 표현, 초점 윤곽, 좁은 화면과 대체 조작을 관리한다. 주입 문구, 번역, 페이지 이동과 새 화면 초점, 해제한 화면의 호스트 자원도 관리한다. 예제는 태그를 위에 두고 목록 아래에 입력을 둔다.
+2. Hook이 입력과 목록 ref, 활성 옵션 연결, 목록 열림과 숨김, 키보드·조합·포인터 처리, 제거 이름과 초점 복귀를 제공한다. ref와 이벤트를 추가하면 합성하고 id, role, aria 속성과 기본 탭 순서를 보존한다. 제거 문구를 바꿀 때는 `getRemoveLabel`을 함께 지정한다. 예제의 “#기획 삭제”는 표시 문구와 접근 가능한 이름이 같다.
+3. 호스트가 입력 label과 목록 이름, 읽을 수 있는 상태 안내, 활성·선택·비활성 표현, 초점 윤곽, 좁은 화면과 대체 조작을 관리한다. 주입 문구, 번역, 페이지 이동과 새 화면 초점, 해제한 화면의 호스트 자원도 관리한다. 예제는 태그를 위에 두고 목록 아래에 입력을 둔다. Hook은 활성 후보를 보이도록 ul 내부만 스크롤한다. 호스트는 ul에 높이 제한과 overflow를 지정하고 입력과 활성 후보가 함께 보이는 배치를 제공한다.
 
 ## 검증
 
@@ -100,4 +102,4 @@ node "$TOOLS/node_modules/typescript/bin/tsc" -p tsconfig.json
 CHROMIUM_PATH="$CHROMIUM_PATH" node "$TOOLS/browser.mjs"
 ```
 
-설치에 필요한 공개 패키지를 미리 준비하고 원본과 외부망을 차단한 환경에서 실행한다. 시험은 127.0.0.1 임의 포트에서만 응답한다. 320px와 1280px에서 기본, 내용 교체, 직접 배치 화면을 비교한다. 브라우저로 보낸 터치 이벤트와 조합 이벤트는 실기기·실제 입력기 검증과 구분한다.
+설치에 필요한 공개 패키지를 미리 준비하고 원본과 외부망을 차단한 환경에서 실행한다. 시험은 127.0.0.1 임의 포트에서만 응답한다. 320px와 1280px에서 기본, 내용 교체, 직접 배치 화면을 비교한다. 320×240에서는 40개 후보의 처음과 끝, 태그 9개의 키보드 접근과 초점 복귀를 확인한다. 브라우저로 보낸 터치 이벤트와 조합 이벤트는 실기기·실제 입력기 검증과 구분한다.

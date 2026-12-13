@@ -172,6 +172,7 @@ test.each([
   { items }, { search: undefined }, { label: " " }, { value: [alpha, beta] },
   { multiple: true, value: [alpha, alpha] }, { value: [{ key: "", name: "invalid" }] },
   { multiple: 0 }, { className: false }, { renderTag: true }, { renderItem: null },
+  { getRemoveLabel: 1 }, { getRemoveLabel: () => "  ", value: [alpha] },
   { filter: "x" }, { isDisabled: false }, { getId: undefined }, { getLabel: null },
   { onChange: false }, { value: undefined }, { search: true },
 ])("bad configuration fails before any search %#", bad => {
@@ -338,9 +339,70 @@ test("the list scrolls the active option into view without moving DOM focus", as
   const user = userEvent.setup();
   render(<Picker />);
   await user.click(input());
-  const scroll = vi.fn();
-  option("Beta").scrollIntoView = scroll;
+  const list = screen.getByRole("listbox");
+  Object.defineProperty(list, "clientHeight", { value: 60 });
+  list.getBoundingClientRect = () => new DOMRect(0, 10, 100, 60);
+  option("Beta").getBoundingClientRect = () => new DOMRect(0, 65, 100, 35);
+  option("Alpha").getBoundingClientRect = () => new DOMRect(0, -20, 100, 35);
   await user.keyboard("{ArrowUp}");
-  expect(scroll).toHaveBeenCalledWith({ block: "nearest" });
+  expect(list.scrollTop).toBe(30);
+  await user.keyboard("{ArrowDown}");
+  expect(list.scrollTop).toBe(0);
+  expect(document.activeElement).toBe(input());
+});
+
+test("modified arrows keep native text editing and never move or open the list", async () => {
+  render(<Picker />);
+  const user = userEvent.setup();
+  await user.click(input());
+  await user.keyboard("{ArrowDown}");
+  for (const modifier of ["shiftKey", "ctrlKey", "altKey", "metaKey"]) {
+    for (const key of ["ArrowUp", "ArrowDown"]) {
+      expect(fireEvent.keyDown(input(), { key, [modifier]: true })).toBe(true);
+      expect(active()).toBe(option("Alpha"));
+    }
+  }
+  await user.keyboard("{Escape}");
+  expect(fireEvent.keyDown(input(), { key: "ArrowUp", shiftKey: true })).toBe(true);
+  expect(screen.queryByRole("listbox")).toBeNull();
+});
+
+test("announcements survive collapsed loading, empty and error states; Enter remains native", async () => {
+  const { search, calls } = requests();
+  const onChange = vi.fn();
+  render(<SearchSelection {...base} search={search} onChange={onChange} />);
+  const user = userEvent.setup();
+  await user.click(input());
+  function collapsed(message: string) {
+    expect(status()).toContain(message);
+    expect(input().getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(active()).toBeNull();
+    expect(fireEvent.keyDown(input(), { key: "Enter" })).toBe(true);
+    expect(onChange).not.toHaveBeenCalled();
+  }
+  collapsed("검색 중");
+  await act(async () => calls[0].resolve([]));
+  collapsed("검색 결과 없음");
+  change("bad");
+  await act(async () => calls[1].reject(new Error()));
+  collapsed("검색할 수 없습니다");
+  await user.keyboard("{Escape}");
+  expect(status()).toBe("");
+  change("ok");
+  await act(async () => calls[2].resolve(items));
+  expect(input().getAttribute("aria-expanded")).toBe("true");
+  expect(screen.getByRole("listbox").id).toBe(input().getAttribute("aria-controls"));
+});
+
+test("translated removal label follows the controlled object and keeps the focus action", async () => {
+  const onChange = vi.fn();
+  const props = { ...base, items, value: [alpha], onChange };
+  const view = render(<SearchSelection {...props} getRemoveLabel={x => "Remove " + x.name} />);
+  expect(screen.getByRole("button", { name: "Remove Alpha" })).toBeTruthy();
+  view.rerender(<SearchSelection {...props} value={[{ ...alpha, name: "기획" }]}
+    getRemoveLabel={x => "#" + x.name + " 삭제"} />);
+  await userEvent.setup().click(screen.getByRole("button", { name: "#기획 삭제" }));
+  expect(onChange.mock.calls).toEqual([[[]]]);
   expect(document.activeElement).toBe(input());
 });
