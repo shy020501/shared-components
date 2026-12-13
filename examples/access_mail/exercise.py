@@ -9,7 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from admin import LoginLimiter, members, requests
-from loopback import Mailbox, certificate, https, require_isolation
+from loopback import HOST, Mailbox, certificate, https, require_isolation
 from shared_notification_email import MemorySender, RecipientResult, SendResult
 from sqlalchemy import insert, select, update
 
@@ -330,12 +330,49 @@ async def smtp(folder, keys, security):
         mime(body, number, rich)
 
 
+async def failed_session(keys):
+    class PeerError(Exception):
+        pass
+
+    class FaultyMailbox(Mailbox):
+        async def dialogue(self, reader, writer):
+            writer.write(b"220 test.invalid\r\n")
+            await writer.drain()
+            if len(self.sessions) == 1:
+                raise PeerError
+            # Keep the second connection active until the listener shuts down.
+            assert await reader.read() == b""
+            await asyncio.sleep(0)
+
+    peer = FaultyMailbox("starttls", keys)
+    clients = []
+    try:
+        async with peer.listen():
+            for _ in range(2):
+                reader, writer = await asyncio.open_connection(HOST, peer.port)
+                clients.append((reader, writer))
+                assert await reader.readline() == b"220 test.invalid\r\n"
+            assert not peer.sessions[1].done()
+    except PeerError:
+        assert len(peer.sessions) == 2 and all(task.done() for task in peer.sessions)
+        assert peer.sessions[1].exception() is None and not peer.connections
+        for reader, _ in clients:
+            assert await reader.read() == b""
+    else:
+        raise AssertionError("SMTP session failure was swallowed")
+    finally:
+        for _, writer in clients:
+            writer.close()
+            await writer.wait_closed()
+
+
 async def main():
     require_isolation()
     await limits()
     with TemporaryDirectory() as temporary:
         root = Path(temporary)
         keys = certificate(root)
+        await failed_session(keys)
         for revoke in ("logout", "login"):
             for approve_first in (False, True):
                 folder = root / f"{revoke}-{approve_first}"

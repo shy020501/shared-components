@@ -109,6 +109,7 @@ class Mailbox:
         self.context.load_cert_chain(self.pem, private)
         self.password = secrets.token_urlsafe()
         self.sessions = []
+        self.connections = set()
         self.accepted = []
         self.bodies = []
         self.case = "accepted"
@@ -118,17 +119,18 @@ class Mailbox:
         require_isolation()
 
         def connected(reader, writer):
+            self.connections.add(writer)
             self.sessions.append(asyncio.create_task(self.session(reader, writer)))
 
         server = await asyncio.start_server(
             connected, HOST, 0, ssl=self.context if self.security == "tls" else None
         )
         async with server:
-            port = server.sockets[0].getsockname()[1]
+            self.port = server.sockets[0].getsockname()[1]
             try:
                 yield SmtpSender(
                     HOST,
-                    port,
+                    self.port,
                     security=self.security,
                     ca_file=self.pem,
                     timeout=5,
@@ -137,7 +139,14 @@ class Mailbox:
                 )
             finally:
                 server.close()
-                await asyncio.gather(*self.sessions)
+                for writer in self.connections:
+                    writer.close()
+                try:
+                    await asyncio.gather(*self.sessions)
+                except BaseException:
+                    # A failed session must not leave its peers running.
+                    await asyncio.gather(*self.sessions, return_exceptions=True)
+                    raise
         assert not server.sockets
 
     async def session(self, reader, writer):
@@ -146,7 +155,10 @@ class Mailbox:
                 await self.dialogue(reader, writer)
         finally:
             writer.close()
-            await writer.wait_closed()
+            try:
+                await writer.wait_closed()
+            finally:
+                self.connections.discard(writer)
 
     async def dialogue(self, reader, writer):
         async def reply(line):
