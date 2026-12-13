@@ -53,7 +53,7 @@ function Cards(props: SearchSelectionProps<Team>) {
         })}
       </ul>
       <label htmlFor={s.inputProps.id}>{props.label}</label>
-      <input {...s.inputProps} style={{ display: "block", boxSizing: "border-box", width: "100%" }} />
+      <input {...s.inputProps} style={{ display: "block", boxSizing: "border-box", width: "100%", scrollMarginBlock: 4 }} />
     </section>
   );
 }

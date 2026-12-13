@@ -123,7 +123,9 @@ function candidates<T>(
   }
 }
 
-// Keep keyboard navigation local to the popup. Scrolling the document can hide the input.
+const nearest: ScrollIntoViewOptions = { block: "nearest", inline: "nearest", behavior: "instant" };
+
+// First scroll the list itself so ancestors never chase a distant off-list row.
 function revealOption(list: HTMLUListElement, id: string) {
   const option = list.ownerDocument.getElementById(id);
   if (!option || !list.contains(option)) return;
@@ -132,6 +134,9 @@ function revealOption(list: HTMLUListElement, id: string) {
   const bounds = option.getBoundingClientRect();
   if (bounds.top < top) list.scrollTop -= Math.ceil(top - bounds.top);
   else if (bounds.bottom > bottom) list.scrollTop += Math.ceil(bounds.bottom - bottom);
+
+  // A visible row inside the list can still be clipped by a panel or the viewport.
+  option.scrollIntoView?.(nearest);
 }
 
 export function useSearchSelection<T>(config: SearchSelectionConfig<T>): SearchSelectionState<T> {
@@ -155,8 +160,13 @@ export function useSearchSelection<T>(config: SearchSelectionConfig<T>): SearchS
 
   useLayoutEffect(() => {
     if (cursor !== activeId) setCursor(null);
+    const field = input.current;
+    if (!field?.matches(":focus")) return;
     if (list.current && descendant) revealOption(list.current, descendant);
-  }, [cursor, activeId, descendant]);
+    // A popup above the field can move it even before the first arrow key.
+    // Keep the focused input visible if the two elements cannot fit together.
+    field.scrollIntoView?.(nearest);
+  }, [cursor, activeId, descendant, expanded, showStatus, value.length]);
 
   function close() {
     setShowStatus(false);
@@ -217,7 +227,8 @@ export function useSearchSelection<T>(config: SearchSelectionConfig<T>): SearchS
         if (event.key === "Escape" && showStatus) {
           event.preventDefault();
           close();
-        } else if (event.key === "Enter" && expanded) {
+        } else if (event.key === "Enter" && showStatus) {
+          // A pending or empty query must not submit the host form with a previous selection.
           event.preventDefault();
           if (activeId !== null) choose(activeId);
         } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {

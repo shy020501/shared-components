@@ -367,7 +367,7 @@ test("modified arrows keep native text editing and never move or open the list",
   expect(screen.queryByRole("listbox")).toBeNull();
 });
 
-test("announcements survive collapsed loading, empty and error states; Enter remains native", async () => {
+test("search handles Enter even when loading, empty and error states hide the popup", async () => {
   const { search, calls } = requests();
   const onChange = vi.fn();
   render(<SearchSelection {...base} search={search} onChange={onChange} />);
@@ -378,7 +378,7 @@ test("announcements survive collapsed loading, empty and error states; Enter rem
     expect(input().getAttribute("aria-expanded")).toBe("false");
     expect(screen.queryByRole("listbox")).toBeNull();
     expect(active()).toBeNull();
-    expect(fireEvent.keyDown(input(), { key: "Enter" })).toBe(true);
+    expect(fireEvent.keyDown(input(), { key: "Enter" })).toBe(false);
     expect(onChange).not.toHaveBeenCalled();
   }
   collapsed("검색 중");
@@ -389,6 +389,7 @@ test("announcements survive collapsed loading, empty and error states; Enter rem
   collapsed("검색할 수 없습니다");
   await user.keyboard("{Escape}");
   expect(status()).toBe("");
+  expect(fireEvent.keyDown(input(), { key: "Enter" })).toBe(true);
   change("ok");
   await act(async () => calls[2].resolve(items));
   expect(input().getAttribute("aria-expanded")).toBe("true");
@@ -405,4 +406,28 @@ test("translated removal label follows the controlled object and keeps the focus
   await userEvent.setup().click(screen.getByRole("button", { name: "#기획 삭제" }));
   expect(onChange.mock.calls).toEqual([[[]]]);
   expect(document.activeElement).toBe(input());
+});
+
+test("Enter in a local search cannot submit a prior selection while feedback is shown", async () => {
+  const submit = vi.fn();
+  const onChange = vi.fn();
+  const user = userEvent.setup();
+  render(
+    <form onSubmit={event => { event.preventDefault(); submit(); }}>
+      <SearchSelection {...base} items={items} value={[alpha]} onChange={onChange} />
+      <button type="submit">제출</button>
+    </form>,
+  );
+  await user.click(input());
+  await user.keyboard("Closed{ArrowDown}{Enter}");
+  expect(active()).toBeNull();
+  await user.keyboard("X{Enter}");
+  expect(status()).toBe("검색 결과 없음");
+  expect(submit).not.toHaveBeenCalled();
+  expect(onChange).not.toHaveBeenCalled();
+  expect(remove("Alpha")).toBeTruthy();
+  await user.keyboard("{Escape}{Enter}");
+  expect(submit).toHaveBeenCalledTimes(1);
+  await user.click(screen.getByRole("button", { name: "제출" }));
+  expect(submit).toHaveBeenCalledTimes(2);
 });

@@ -6,6 +6,10 @@
   overflow-wrap: anywhere;
 }
 
+[data-sc-selection] > input {
+  scroll-margin-block: 4px;
+}
+
 [data-sc-selection] > input,
 [data-sc-selection] > .sc-selection-tags > button {
   box-sizing: border-box;
