@@ -213,13 +213,32 @@ async function exerciseFocus(page, base, width, category, clipped) {
   await outside.focus();
   await press("Tab");
   await focused("Branch");
-  // Home should also reveal an already focused parent after manual scrolling.
-  await page.evaluate(clipped => {
-    const area = clipped ? document.getElementById("viewport") : document.scrollingElement;
-    area.scrollTop = area.scrollHeight;
+  // A host refresh must not undo wheel scrolling away from the active row.
+  const scrollTop = () => page.evaluate(clipped => {
+    const doc = document.getElementById("root").shadowRoot ?? document;
+    return (clipped ? doc.getElementById("viewport") : document.scrollingElement).scrollTop;
   }, clipped);
+  await page.mouse.move(100, 110);
+  await page.mouse.wheel(0, 1700);
+  await page.waitForFunction(clipped =>
+    (clipped ? document.getElementById("viewport") : document.scrollingElement).scrollTop >= 1700,
+    clipped);
+  const offset = await scrollTop();
+  for (let repeat = 0; repeat < 3; repeat++) {
+    await show("open");
+    assert.equal(await scrollTop(), offset, "host refresh reset manual scrolling");
+    assert.equal(await page.evaluate(() => document.activeElement.getAttribute("aria-label")), "Branch");
+  }
+  // Explicit navigation still reveals the active row. A visible row that
+  // moves out of view during reordering must also remain visible.
   await press("Home");
   await focused("Branch");
+  await press("ArrowRight");
+  await focused("Leaf 0");
+  await show("reverse");
+  await focused("Leaf 0");
+  await show("open");
+  await focused("Leaf 0");
   for (const step of ["Home", "ArrowLeft", "remove"]) {
     await press("End");
     await focused("Leaf 79");

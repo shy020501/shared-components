@@ -17,6 +17,7 @@ if (location.search.includes("probe")) {
   const clipped = location.search.includes("clip");
   function probe(state: string) {
     const leaves = Array.from({ length: state === "remove" ? 79 : 80 }, (_, i) => "Leaf " + i);
+    if (state === "reverse") leaves.reverse();
     const roots = state === "empty" ? [] : state === "late" ? ["Branch", "Last"] : ["Branch"];
     flushSync(() => root.render(<>
       <input aria-label="Outside" />

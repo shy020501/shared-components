@@ -42,6 +42,20 @@ function reveal(item: HTMLElement) {
   item.firstElementChild?.scrollIntoView?.({ block: "nearest", inline: "nearest", behavior: "instant" });
 }
 
+// Test the painted row inside its own DOM root. Hit testing accounts for
+// clipping by the page and nested scroll containers, including shadow hosts.
+function rowInView(item: Element) {
+  const row = item.firstElementChild;
+  const scope = item.getRootNode() as Document | ShadowRoot;
+  if (!row || !scope.elementFromPoint) return false;
+  const { left, width, top, bottom } = row.getBoundingClientRect();
+  const x = left + width / 2;
+  return row.contains(scope.elementFromPoint(x, top + 1)) &&
+    row.contains(scope.elementFromPoint(x, bottom - 1));
+}
+
+type FocusSnapshot = { inside: boolean; visible: boolean };
+
 // Snapshot actual focus before React removes or reorders DOM nodes. A blur
 // listener alone cannot distinguish removal from leaving the tree.
 class Tree<T> extends Component<View<T>> {
@@ -68,12 +82,14 @@ class Tree<T> extends Component<View<T>> {
     this.tabStop(Array.from(visible.values()).find(row => row.selected)?.id ?? roots[0]?.id);
   }
 
-  getSnapshotBeforeUpdate() {
+  getSnapshotBeforeUpdate(): FocusSnapshot {
     const root = this.root.current!;
-    return root.contains(activeElement(root));
+    const active = activeElement(root);
+    const inside = root.contains(active);
+    return { inside, visible: inside && !!active && active !== root && rowInView(active) };
   }
 
-  componentDidUpdate(previous: View<T>, _: unknown, hadFocus: boolean) {
+  componentDidUpdate(previous: View<T>, _: unknown, before: FocusSnapshot) {
     if (!this.entered) {
       this.initialTabStop();
       return;
@@ -85,10 +101,11 @@ class Tree<T> extends Component<View<T>> {
     while (id !== undefined && !parents.has(id)) id = previous.model.parents.get(id);
     while (id !== undefined && !visible.has(id)) id = parents.get(id);
     const target = this.tabStop(id ?? roots[0]?.id);
-    if (!hadFocus) return;
+    if (!before.inside) return;
     const active = activeElement(target);
     if (active === target) {
-      if (target !== this.root.current) reveal(target);
+      // Leave manual scrolling alone when a host refresh keeps the same focus.
+      if (before.visible && !rowInView(target)) reveal(target);
     } else if (active === this.root.current || target.ownerDocument.activeElement === target.ownerDocument.body) {
       target.focus({ preventScroll: target !== this.root.current });
     }
