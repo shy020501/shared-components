@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { performance } from "node:perf_hooks";
-import { fits, prepareBoundaries } from "../src/layout.ts";
+import { fits, prepareBoundaries, validate } from "../src/layout.ts";
 
 // Enumerate whole layouts on a small integer grid independently of the solver.
 // Integer bounds and targets mean an interval's closest point is on this grid.
@@ -41,7 +41,7 @@ for (const fixed of [true, false]) {
 }
 console.log({ comparisons });
 
-// Cross the index budget with both discrete and nonzero-width intervals.
+// Compare fixed and nonzero-width intervals together.
 // Stream just the small reference case; each combination gives a continuous
 // interval for the main pane, independently of how the implementation splits.
 const mixed = Array.from({ length: 14 }, (_, i) => {
@@ -72,7 +72,6 @@ console.log("14 optional ranges: 7 streamed exhaustive comparisons passed");
 
 for (const [name, count, weight] of [
   ["equal", 20, () => 1.5],
-  ["repeated", 96, () => 0.75],
   ["distinct", 22, i => 1 + 2 ** i / 2 ** 24],
   ["descending", 20, i => 1.5 + 2 ** (-i - 2)],
   ["ascending", 21, i => 2 + 2 ** (i - 21)],
@@ -110,7 +109,7 @@ for (const [name, count, weight] of [
 }
 
 // A second separator borrows only from its suffix. Compare a mixed domain
-// large enough to overflow the interval table with an independent enumeration.
+// with an independent enumeration.
 const tail = Array.from({ length: 15 }, (_, i) => {
   const w = 2 + 2 ** i / 2 ** 16;
   return pane(String(i), w, w + (i === 4 ? 2 ** -36 : 0), true);
@@ -143,3 +142,48 @@ for (const delta of [-100, -15.25, -9.125, -5, -1, 100]) {
   }
 }
 console.log("fixed sums and one narrow interval: 12 anchored exhaustive comparisons passed");
+
+// Directly enumerate and merge a small suffix to obtain independent reference
+// intervals. Probe interiors, endpoints and the middle of actual gaps.
+const banded = Array.from({ length: 14 }, (_, i) => {
+  const w = 2 + 2 ** i / 65536;
+  return pane(String(i), w, w + (1 + i % 3) / 2 ** 22, true);
+});
+const reference = [];
+for (let mask = 0; mask < 2 ** banded.length; mask++) {
+  let low = 100, high = 100;
+  for (let i = 0; i < banded.length; i++) {
+    if (mask & (1 << i)) { low -= banded[i].max; high -= banded[i].min; }
+  }
+  reference.push([low, high]);
+}
+reference.sort((a,b) => a[0] - b[0]);
+const merged = [];
+for (const [lo,hi] of reference) {
+  const last = merged.at(-1);
+  if (last && last[1] >= lo) last[1] = Math.max(last[1], hi);
+  else merged.push([lo,hi]);
+}
+const group = [main, ...banded];
+const initial = Object.fromEntries(group.map(p => [p.id, p === main ? 100 : 0]));
+const solver = prepareBoundaries(group, initial);
+let rangeComparisons = 0;
+for (let i = 0; i < merged.length - 1; i += 173) {
+  const [lo,hi] = merged[i], nextLo = merged[i + 1][0];
+  for (const [wanted, expected] of [[lo,lo], [hi,hi], [(lo+hi)/2,(lo+hi)/2], [(hi+nextLo)/2,hi]]) {
+    assert.equal(solver.target(0, wanted-100, false), expected);
+    const result = solver.move(0, wanted-100, false);
+    assert.equal(result.main, expected);
+    assert(fits(group, result));
+    rangeComparisons++;
+  }
+}
+assert.equal(solver.target(0, -100, true), merged[0][0]);
+assert.equal(solver.target(0, 100, true), 100);
+console.log({ rangeComparisons });
+
+for (const count of [33, 34, 40, 44, 96]) {
+  const panels = [main, ...Array.from({ length: count }, (_, i) => pane(String(i), 0.75, 0.75, true))];
+  assert.throws(() => validate({ panels }), { name: "RangeError", message: /32 collapsible panels/ });
+}
+console.log("33, 34, 40, 44 and 96 positive-minimum collapsible panels rejected");

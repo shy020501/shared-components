@@ -61,6 +61,33 @@ test.each(invalid)("rejects bad configuration before invoking slots %#", props =
   expect(change).not.toHaveBeenCalled();
 });
 
+const counted = (n: number) => Array.from({ length: n }, (_, i) => ({
+  ...left, id: String(i), min: 0.75, max: 0.75,
+}));
+
+test("counts positive-minimum collapsible panes separately in each group", () => {
+  const extra = Array.from({ length: 64 }, (_, i) => ({
+    ...left, id: "extra" + i, min: [0, undefined, 0.25][i % 3], collapsible: i % 3 !== 2,
+  }));
+  const panels = [...counted(32), ...extra];
+  const { container } = render(<><ResizablePanel panels={panels} /><ResizablePanel panels={panels} /></>);
+  expect(container.querySelectorAll('[role="separator"]')).toHaveLength(190);
+});
+
+test.each([true, false])("rejects the 33rd counted pane before consuming the host map (replacement %s)", replace => {
+  const slot = vi.fn(() => null);
+  const change = vi.fn();
+  const view = (n: number) => <ResizablePanel panels={[right, ...counted(n)]}
+    sizes={n === 32 ? undefined : new Proxy({}, { ownKeys() { throw Error("host sizes accessed"); } })}
+    renderHandle={slot} onSizesChange={change} />;
+  const ui = replace ? render(view(32)) : undefined;
+  slot.mockClear();
+  expect(() => ui ? ui.rerender(view(33)) : render(view(33))).toThrowError(
+    new RangeError("At most 32 collapsible panels with min > 0 are supported per group"));
+  expect(slot).not.toHaveBeenCalled();
+  expect(change).not.toHaveBeenCalled();
+});
+
 test.each([30, 45])("restores %i in place and uses equal shares after remount", async a => {
   const events: Sizes[] = [];
   const props = { panels: pair, onSizesChange: (s: Sizes) => events.push(s) };

@@ -28,6 +28,12 @@ export type ResizablePanelProps = {
 };
 
 const tolerance = 1e-8;
+const maxDiscontinuousPanes = 32;
+function checkDiscontinuousCount(count: number) {
+  if (count > maxDiscontinuousPanes) {
+    throw new RangeError("At most 32 collapsible panels with min > 0 are supported per group");
+  }
+}
 const named = (s: string) => typeof s === "string" && s.trim().length > 0;
 const percent = (n: number) => Number.isFinite(n) && n >= 0 && n <= 100;
 
@@ -42,6 +48,7 @@ export function validate({
     throw new TypeError("Invalid ResizablePanel configuration");
   }
   const ids = new Set<string>();
+  let discontinuous = 0;
   let lower = 0;
   let upper = 0;
   for (const pane of panels) {
@@ -55,6 +62,7 @@ export function validate({
     if (!percent(min) || !percent(max) || min > max) {
       throw new RangeError("Invalid panel limits");
     }
+    if (pane.collapsible && min > 0) checkDiscontinuousCount(++discontinuous);
     lower += min;
     upper += max;
   }
@@ -132,68 +140,56 @@ function rangeOf({ min = 0, max = 100, collapsible }: Pane): Range[] {
   return collapsible && min > 0 ? [[0, 0], [min, max]] : [[min, max]];
 }
 
-// Merge the closed and open copies in order. When the table would overflow,
-// leave this pane for the exact search. No reachable interval is discarded.
-const intervalBudget = 1024;
 const clamp = (n: number, low: number, high: number) => Math.max(low, Math.min(high, n));
 
-function addOptional(rest: Range[], [min, max]: Range): Range[] | undefined {
-  const merged: Range[] = [];
-  let closed = 0, open = 0;
-  while (closed < rest.length || open < rest.length) {
-    let a: number, b: number;
-    if (open === rest.length || (closed < rest.length && rest[closed][0] <= rest[open][0] + min)) {
-      [a, b] = rest[closed++];
-    } else {
-      [a, b] = rest[open++];
-      a += min;
-      b += max;
-    }
-    const last = merged[merged.length - 1];
-    if (last && last[1] >= a) last[1] = Math.max(last[1], b);
-    else {
-      if (merged.length === intervalBudget) return;
-      merged.push([a, b]);
-    }
-  }
-  return merged;
-}
-
-// Each half indexes at most 2^16 exact sums. All prefix tables in both
-// halves together occupy less than 2 MiB, shared across a committed layout.
-const halfLimit = 16;
+// Each half stores at most 2^16 disjoint intervals. The two endpoints share
+// a buffer for point-only tables. All prefixes together use <4 MiB (<2 MiB
+// for points), independently of the number of handles in the layout.
+type IntervalTable = { lows: Float64Array; highs: Float64Array };
 const zero = Float64Array.of(0);
+const emptyTable: IntervalTable = { lows: zero, highs: zero };
 
-function append(sorted: Float64Array, weight: number) {
-  const merged = new Float64Array(sorted.length * 2);
-  let closed = 0, open = 0;
-  for (let i = 0; i < merged.length; i++) {
-    if (open === sorted.length || (closed < sorted.length && sorted[closed] <= sorted[open] + weight)) {
-      merged[i] = sorted[closed++];
+function append(table: IntervalTable, [min, max]: Range): IntervalTable {
+  const n = table.lows.length;
+  const lows = new Float64Array(n * 2);
+  const highs = min === max && table.lows === table.highs ? lows : new Float64Array(n * 2);
+  let closed = 0, open = 0, length = 0;
+  while (closed < n || open < n) {
+    let low: number, high: number;
+    if (open === n || (closed < n && table.lows[closed] <= table.lows[open] + min)) {
+      low = table.lows[closed];
+      high = table.highs[closed++];
     } else {
-      merged[i] = sorted[open++] + weight;
+      low = table.lows[open] + min;
+      high = table.highs[open++] + max;
+    }
+    if (length && low <= highs[length - 1]) {
+      highs[length - 1] = Math.max(highs[length - 1], high);
+    } else {
+      lows[length] = low;
+      highs[length++] = high;
     }
   }
-  return merged;
+  const starts = lows.subarray(0, length);
+  return { lows: starts, highs: highs === lows ? starts : highs.subarray(0, length) };
 }
 
-function fixedSums(weights: readonly number[]) {
-  const split = Math.min(halfLimit, Math.ceil(weights.length / 2));
-  const halves = [[zero], [zero]];
+function intervalSums(options: readonly Range[]) {
+  checkDiscontinuousCount(options.length);
+  const split = Math.ceil(options.length / 2);
+  const halves = [[emptyTable], [emptyTable]];
   function table(side: number, count: number) {
     const tables = halves[side];
     while (tables.length <= count) {
       const last = tables.length - 1;
-      tables.push(append(tables[last], weights[side * split + last]));
+      tables.push(append(tables[last], options[side * split + last]));
     }
     return tables[count];
   }
-  return {
-    capacity: split + halfLimit,
-    pair(count: number) {
-      const first = Math.min(count, split);
-      return [table(1, count - first), table(0, first)] as const;
-    },
+  return (count: number) => {
+    const first = Math.min(count, split);
+    const a = table(0, first), b = table(1, count - first);
+    return a.lows.length < b.lows.length ? [a, b] as const : [b, a] as const;
   };
 }
 
@@ -210,34 +206,32 @@ function lowerBound(sorted: Float64Array, target: number, addend: number) {
 // Find a pair sum inside [low, high], or the closest on either side.
 // Walking opposite ends discards an entire row or column on each step.
 // When one half is short, binary search avoids walking the longer table.
-function adjacentSums(small: Float64Array, large: Float64Array, low: number, high: number) {
+function adjacentSums(small: IntervalTable, large: IntervalTable, low: number, high: number): Range[] {
   let below = -Infinity, above = Infinity;
-  if (small.length * Math.log2(large.length + 1) < large.length) {
-    for (const x of small) {
-      const j = lowerBound(large, low, x);
-      if (j < large.length) {
-        const sum = x + large[j];
-        if (sum <= high) return [sum];
-        above = Math.min(above, sum);
+  if (small.lows.length * Math.log2(large.lows.length + 1) < large.lows.length) {
+    for (let i = 0; i < small.lows.length; i++) {
+      const j = lowerBound(large.highs, low, small.highs[i]);
+      if (j < large.lows.length) {
+        const start = small.lows[i] + large.lows[j];
+        if (start <= high) return [[start, small.highs[i] + large.highs[j]]];
+        above = Math.min(above, start);
       }
-      if (j > 0) below = Math.max(below, x + large[j - 1]);
+      if (j > 0) below = Math.max(below, small.highs[i] + large.highs[j - 1]);
     }
   } else {
-    let i = Math.max(0, lowerBound(small, low, large.at(-1)!) - 1);
-    let j = Math.min(large.length - 1, lowerBound(large, high, small[0]));
-    while (i < small.length && j >= 0) {
-      const sum = small[i] + large[j];
-      if (sum < low) { below = Math.max(below, sum); i++; }
-      else if (sum > high) { above = Math.min(above, sum); j--; }
-      else return [sum];
+    let i = Math.max(0, lowerBound(small.highs, low, large.highs.at(-1)!) - 1);
+    let j = Math.min(large.lows.length - 1, lowerBound(large.lows, high, small.lows[0]));
+    while (i < small.lows.length && j >= 0) {
+      const end = small.highs[i] + large.highs[j];
+      const start = small.lows[i] + large.lows[j];
+      if (end < low) { below = Math.max(below, end); i++; }
+      else if (start > high) { above = Math.min(above, start); j--; }
+      else return [[start, end]];
     }
   }
-  return [below, above].filter(Number.isFinite);
-}
-
-function partialSums(values: number[]) {
-  const result = [0];
-  for (const value of values) result.push(result.at(-1)! + value);
+  const result: Range[] = [];
+  if (Number.isFinite(below)) result.push([below, below]);
+  if (Number.isFinite(above)) result.push([above, above]);
   return result;
 }
 
@@ -246,9 +240,6 @@ export function prepareConstraints(panels: readonly Pane[]) {
   const end = panels.length;
   const mandatory: Range[] = [];
   const optional: Range[] = []; // reverse panel order, shared by every separator
-  const weights: number[] = [];
-  const bands: Range[] = [];
-  const weightCounts = [0];
   const count: number[] = [];
   const openMin = [0], openMax = [0];
   count[end] = 0;
@@ -260,30 +251,12 @@ export function prepareConstraints(panels: readonly Pane[]) {
     if (ranges[i].length === 2) {
       const opened = ranges[i][1];
       optional.push(opened);
-      if (opened[0] === opened[1]) weights.push(opened[0]);
-      else bands.push(opened);
-      weightCounts.push(weights.length);
       openMin.push(openMin.at(-1)! + opened[0]);
       openMax.push(openMax.at(-1)! + opened[1]);
     }
     count[i] = optional.length;
   }
-  // Share one suffix index across handles. Shorter suffixes can use a
-  // temporary index; they are never all retained by the committed layout.
-  const points = fixedSums(weights);
-  const empty = { count: 0, intervals: [[0, 0]] as Range[] };
-  let cached = empty;
-  let overflow = Infinity;
-  function suffix(n: number) {
-    let index = n >= cached.count ? cached : empty;
-    while (index.count < Math.min(n, overflow)) {
-      const intervals = addOptional(index.intervals, optional[index.count]);
-      if (!intervals) { overflow = index.count; break; }
-      index = { count: index.count + 1, intervals };
-    }
-    if (index.count > cached.count) cached = index;
-    return index;
-  }
+  const suffixTables = intervalSums(optional);
 
   function closest(index: number, total: number, desired: number,
     floor = -Infinity, ceiling = Infinity): number | undefined {
@@ -313,86 +286,10 @@ export function prepareConstraints(panels: readonly Pane[]) {
       record(candidate(baseLow + openMin[n], baseHigh + openMax[n]));
       const bound = candidate(baseLow, baseHigh + openMax[n]);
       if (bound === undefined || best === bound) continue;
-      const indexed = suffix(n);
-      const table = indexed.intervals;
-      const weightCount = weightCounts[n];
-      const pointCount = Math.min(weightCount, points.capacity);
-      if (pointCount > indexed.count) {
-        // Gaps between counts of open panes need no pair walk. Both extremes
-        // for each count are attainable even when other sums lie in between.
-        const options = optional.slice(0, n);
-        const lows = partialSums(options.map(r => r[0]).sort((a, b) => a - b));
-        const highs = partialSums(options.map(r => r[1]).sort((a, b) => b - a));
-        for (let k = 0; k <= n; k++) {
-          record(candidate(baseLow + lows[k], baseHigh + lows[k]));
-          record(candidate(baseLow + highs[k], baseHigh + highs[k]));
-        }
-        const needsSearch = lows.some((low, k) => {
-          const possible = candidate(baseLow + low, baseHigh + highs[k]);
-          return possible !== undefined && possible !== best && Math.abs(possible - desired) <= distance;
-        });
-        if (!needsSearch) continue;
-      }
-      const pair = pointCount > indexed.count ? points.pair(pointCount) : undefined;
+      const [small, large] = suffixTables(n);
       const goal = total - clamp(desired, min, max);
-      // With a fixed prefix interval both ends of the translated table still
-      // increase. The two neighbors of the goal suffice, including ties.
-      function neighbors(low: number, high: number) {
-        if (pair) {
-          let result: number | undefined;
-          for (const sum of adjacentSums(pair[0], pair[1], goal - high, goal - low)) {
-            const value = candidate(low + sum, high + sum);
-            if (value !== undefined && (result === undefined ||
-                Math.abs(value - desired) <= Math.abs(result - desired))) result = value;
-          }
-          return result;
-        }
-        let left = 0, right = table.length;
-        while (left < right) {
-          const mid = Math.floor((left + right) / 2);
-          if (high + table[mid][1] < goal) left = mid + 1;
-          else right = mid;
-        }
-        let result: number | undefined;
-        for (let j = Math.max(0, left - 1); j <= Math.min(left, table.length - 1); j++) {
-          const value = candidate(low + table[j][0], high + table[j][1]);
-          if (value !== undefined && (result === undefined ||
-              Math.abs(value - desired) <= Math.abs(result - desired))) result = value;
-        }
-        return result;
-      }
-
-      // Split the remaining choices by the number opened. For r of the
-      // first k panes, their minimum sum is at least the r smallest minima;
-      // their maximum sum is at most the r largest maxima among those k.
-      const rest = pair ? bands.slice(0, n - weightCount).concat(
-        weights.slice(pointCount, weightCount).map(w => [w, w] as Range)) : optional.slice(indexed.count, n);
-      rest.sort((a, b) => a[1] - b[1]);
-      const lows = rest.map(([low]) => low);
-      const openLow = partialSums(lows);
-      const smallest = partialSums(lows.sort((a, b) => a - b));
-      const largest = partialSums(rest.map(([, high]) => high));
-      for (let opened = 0; opened <= rest.length && best !== bound; opened++) {
-        const stack = [{ k: rest.length, r: opened, low: baseLow, high: baseHigh }];
-        while (stack.length && best !== bound) {
-          const { k, r, low, high } = stack.pop()!;
-          if (r === 0 || r === k) {
-            const value = neighbors(low + openLow[r], high + largest[r]);
-            if (value !== undefined) record(value);
-            continue;
-          }
-          // Widen the pruning envelope for floating point subtraction.
-          const minSum = low + smallest[r] - tolerance;
-          const maxSum = high + (largest[k] - largest[k - r]) + tolerance;
-          const optimistic = pair
-            ? candidate(minSum, maxSum + pair[0].at(-1)! + pair[1].at(-1)!)
-            : neighbors(minSum, maxSum);
-          if (optimistic === undefined || Math.abs(optimistic - desired) > distance ||
-              optimistic === best) continue;
-          const [a, b] = rest[k - 1];
-          stack.push({ k: k - 1, r, low, high },
-            { k: k - 1, r: r - 1, low: low + a, high: high + b });
-        }
+      for (const [low, high] of adjacentSums(small, large, goal - baseHigh, goal - baseLow)) {
+        record(candidate(baseLow + low, baseHigh + high));
       }
     }
     return best;

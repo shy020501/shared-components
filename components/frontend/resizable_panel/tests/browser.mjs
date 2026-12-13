@@ -7,7 +7,7 @@ import { chromium } from "playwright-core";
 const { outputFiles } = await build({
   stdin: {
     loader: "tsx", resolveDir: process.cwd(), contents: `
-      import { useState } from "react";
+      import { Component, useState } from "react";
       import { createRoot } from "react-dom/client";
       import { flushSync } from "react-dom";
       import { ResizablePanel } from "@shared-components/resizable-panel";
@@ -17,7 +17,44 @@ const { outputFiles } = await build({
       if (mode === "basic" || mode === "extended") {
         window.result = mode === "basic" ? basic() : extended();
       } else {
-        const root = createRoot(document.querySelector("#root"));
+        const root = createRoot(document.querySelector("#root"), {
+          onCaughtError(error) {
+            if (!(error instanceof RangeError && error.message.includes("32 collapsible panels"))) console.error(error);
+          },
+        });
+        class HostBoundary extends Component {
+          state = { error: null };
+          static getDerivedStateFromError(error) { return { error }; }
+          render() { return this.state.error ? <output>{this.state.error.toString()}</output> : this.props.children; }
+        }
+        window.groupLimit = ({ count, reset, open, neighbors }) => {
+          const panels = [{ id: "prefix", label: "Prefix", content: 0 }, { id: "main", label: "Main", content: 0 }];
+          let seed = 567891;
+          const sizes = { prefix: 0, main: 100 };
+          for (let i = 0; i < count; i++) {
+            seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5;
+            const min = count === 96 ? 0.75 : count === 44 ? 2 + 2 ** (i-count) : 1.75 + 0.5 * (seed >>> 0) / 2 ** 32;
+            panels.push({ id: String(i), label: String(i), content: i, min, max: min, collapsible: true });
+            sizes[i] = open ? min : 0;
+            sizes.main -= sizes[i];
+          }
+          if (neighbors) {
+            for (let i = 0; i < 64; i++) {
+              const id = "extra" + i, min = [0, undefined, 0.125][i % 3];
+              panels.push({ id, label: id, content: i, min, collapsible: i % 3 !== 2 });
+              sizes[id] = min ?? 0;
+              sizes.main -= sizes[id];
+            }
+          }
+          if (reset) sequence++;
+          window.slots = 0;
+          const start = performance.now();
+          flushSync(() => root.render(<HostBoundary key={sequence}>
+            {Array.from({ length: neighbors ? 2 : 1 }, (_, i) => <ResizablePanel key={i} panels={panels} sizes={sizes}
+              renderHandle={() => { window.slots++; return null; }} onSizesChange={log} />)}
+          </HostBoundary>));
+          return performance.now() - start;
+        };
         const log = next => window.events.push(next);
         window.events = [];
         let sequence = 0;
@@ -40,11 +77,11 @@ const { outputFiles } = await build({
           document.querySelector("#root").dir = props.controlled ? "rtl" : "ltr";
           flushSync(() => root.render(<Trio key={++sequence} {...props} />));
         };
-        window.large = ({ weights, vertical, sizes, leading, mixed }) => {
+        window.large = ({ weights, widths, vertical, sizes, leading, mixed }) => {
           const panels = [...(leading ? [{ id: "prefix", label: "Prefix", content: "Prefix" }] : []),
             { id: "main", label: "Main", content: "Main" },
             ...weights.map((size, i) => ({ id: String(i), label: String(i), content: i,
-              collapsible: true, min: size, max: size + (i === mixed ? 2 ** -36 : 0) }))];
+              collapsible: true, min: size, max: size + (widths?.[i] ?? 0) + (i === mixed ? 2 ** -36 : 0) }))];
           const t = performance.now();
           flushSync(() => root.render(<ResizablePanel panels={panels} sizes={sizes}
             orientation={vertical ? "vertical" : "horizontal"} onSizesChange={log}
@@ -158,6 +195,14 @@ async function exercise(page, width, vertical) {
   await page.goto(url + mode);
   // Initialize Playwright’s own hit-target listeners before sampling the host.
   await page.locator("body").evaluate(el => el.isConnected);
+  await page.evaluate(() => {
+    window.ordinaryInput = [];
+    for (const type of ["pointermove", "pointerup", "keydown"]) {
+      let start;
+      addEventListener(type, () => { start = performance.now(); }, true);
+      addEventListener(type, () => window.ordinaryInput.push(performance.now() - start));
+    }
+  });
   const baseline = await resources();
   await show(1);
   await settle();
@@ -348,7 +393,9 @@ async function exercise(page, width, vertical) {
     await show(0);
     assert.deepEqual(await resources(), cleared);
   }
-  console.log({ width, mode, start, mouse, final, count: changes.length,
+  const maxInputMs = await page.evaluate(() => Math.max(...window.ordinaryInput));
+  assert(Number.isFinite(maxInputMs) && maxInputMs < 200);
+  console.log({ width, mode, start, mouse, final, maxInputMs, count: changes.length,
     listeners: [mounted.listeners.length - baseline.listeners.length,
       cleared.listeners.length - baseline.listeners.length],
     observers: [mounted.observers, cleared.observers], sheets: cleared.sheets });
@@ -814,16 +861,23 @@ async function longDrag(page) {
   const cases = [
     [20, "binary", false], [32, "equal", false], [32, "binary", false],
     [31, "irregular", true], [32, "binary", true], [32, "irregular", true],
-    [32, "mixed", true], [33, "irregular", true], [34, "irregular", true],
+    [32, "mixed", true],
   ];
-  for (const [n, kind, leading] of cases) {
+  for (const width of [2 ** -38, 2 ** -36, 2 ** -26]) {
+    cases.push([32, "binary", true, width, 32], [32, "irregular", true, width, 32]);
+  }
+  cases.push([32, "blocks", false, 0.001, 22], [32, "blocks", false, 0.001, 21],
+    [32, "blocks", false, 0.005, 22]);
+  for (const [n, kind, leading, width = 0, spanCount = 0] of cases) {
     let seed = 567891;
     const weights = Array.from({ length: n }, (_, i) => {
       seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5;
       if (kind === "equal") return 2;
+      if (kind === "blocks") return i < 22 ? 2 : 2 + 0.001 * 2 ** (i - 22);
       return kind === "irregular" ? 1.75 + 0.5 * (seed >>> 0) / 2 ** 32 : 2 + 2 ** (i - n);
     });
     const mixed = kind === "mixed" ? 4 : undefined;
+    const widths = weights.map((_, i) => i < spanCount ? width : 0);
     const closed = Object.fromEntries(weights.map((_, i) => [i, 0]));
     closed.main = leading ? 40.125 : 100;
     if (leading) closed.prefix = 59.875;
@@ -835,7 +889,7 @@ async function longDrag(page) {
       await page.addStyleTag({ content: ".sc-resizable {height: 1500px} .sc-panel-group {" +
         axis + ":" + (400 + 24 * (n + Number(leading))) + "px !important}" });
       const render = (sizes, m = mixed) => page.evaluate(props => window.large(props),
-        { weights, vertical, leading, mixed: m, sizes });
+        { weights, widths, vertical, leading, mixed: m, sizes });
       const base = await cdp.send("Runtime.getHeapUsage");
       const mountMs = await render(closed);
       const handle = page.getByRole("separator", { name: "Main 크기" });
@@ -848,7 +902,7 @@ async function longDrag(page) {
           if (name === "--sc-drag-offset") window.writes++;
           return set(name, ...args);
         };
-        for (const type of ["pointermove", "pointerup", "pointercancel"]) {
+        for (const type of ["pointermove", "pointerup", "pointercancel", "keydown"]) {
           let start;
           addEventListener(type, () => { start = performance.now(); }, true);
           addEventListener(type, () => {
@@ -857,6 +911,23 @@ async function longDrag(page) {
         }
       });
       const value = () => handle.evaluate(el => Number(el.getAttribute("aria-valuenow")));
+      const ax = (await cdp.send("Accessibility.getFullAXTree")).nodes.find(
+        node => node.role.value === "separator" && node.name.value === "Main 크기");
+      const bounds = Object.fromEntries(ax.properties.map(p => [p.name, p.value.value]));
+      assert(Math.abs(bounds.valuemin - Number(await handle.getAttribute("aria-valuemin"))) < 1e-5);
+      assert(Math.abs(bounds.valuemax - Number(await handle.getAttribute("aria-valuemax"))) < 1e-5);
+      await handle.press("Home");
+      const home = await page.evaluate(() => window.events.at(-1));
+      assert(Math.abs(home.main - bounds.valuemin) <= 0.00051);
+      if (leading) assert.equal(home.prefix, closed.prefix);
+      samples.push(await render(home));
+      await handle.press("End");
+      const end = await page.evaluate(() => window.events.at(-1));
+      assert(Math.abs(end.main - bounds.valuemax) <= 0.00051);
+      if (leading) assert.equal(end.prefix, closed.prefix);
+      samples.push(await render(closed));
+      assert.equal(await page.evaluate(() => window.events.length), 2);
+      await page.evaluate(() => { window.events.length = 0; });
       const box = await handle.boundingBox();
       const x = box.x + box.width / 2, y = box.y + box.height / 2;
       const point = d => ({ x: x - (vertical ? 0 : d), y: y - (vertical ? d : 0) });
@@ -892,9 +963,10 @@ async function longDrag(page) {
         assert(Math.abs(4 * (next.main - closed.main) - offset) < 0.01);
         assert(Math.abs(Object.values(next).reduce((a,b) => a+b, 0) - 100) <= 1e-8);
         weights.forEach((w, i) => assert(next[i] === 0 ||
-          (next[i] >= w && next[i] <= w + (i === mixed ? 2 ** -36 : 0))));
+          (next[i] >= w && next[i] <= w + widths[i] + (i === mixed ? 2 ** -36 : 0))));
         if (n === 32 && kind === "binary") assert.equal(next.main, closed.main - (34 + (2 ** 17 - 1) / 2 ** 32));
-        if (n === 32 && kind === "irregular") assert.equal(next.main, 6.375000000931323);
+        if (kind === "blocks" && width === 0.001 && spanCount === 22) assert.equal(next.main, 66);
+        if (!width && n === 32 && kind === "irregular") assert.equal(next.main, 6.375000000931323);
         samples.push(await render(next), await render(closed));
         assert(Math.abs(await value() - closed.main) < 0.001);
       }
@@ -918,16 +990,50 @@ async function longDrag(page) {
       const cleared = await cdp.send("Runtime.getHeapUsage");
       // React can retain the current and previous constraint sets. Account
       // for both shared indexes plus host buffers, and check their release.
-      assert(live.backingStorageSize - base.backingStorageSize < 5 * 2 ** 20);
+      assert(live.backingStorageSize - base.backingStorageSize < (width || mixed !== undefined ? 9 : 5) * 2 ** 20);
       assert(cleared.backingStorageSize - base.backingStorageSize < 2 ** 20);
       const times = await page.evaluate(() => Object.fromEntries(Object.entries(window.times)
         .map(([type, values]) => [type, Math.max(...values)])));
-      console.log("long", JSON.stringify({ n, kind, vertical, leading, mountMs,
+      // Detect the prior multi-hundred-millisecond stalls on the serialized
+      // test host; document actual measurements separately from this ceiling.
+      assert(Math.max(mountMs, ...samples, ...Object.values(times)) < 200);
+      console.log("long", JSON.stringify({ n, kind, width, spanCount, vertical, leading, mountMs,
         replaceMs: Math.max(...samples), ...times, liveBacking: live.backingStorageSize,
         clearedBacking: cleared.backingStorageSize, baseBacking: base.backingStorageSize }));
     }
   }
   await cdp.detach();
+}
+
+async function groupLimits(page) {
+  await page.goto(url + "limits");
+  const render = (count, reset, open) => page.evaluate(props => window.groupLimit(props), { count, reset, open });
+  const resources = () => page.evaluate(() => window.resources());
+  const baseline = await resources();
+  const elapsed = [];
+  for (const count of [33, 34, 40, 44, 96]) {
+    for (const replace of [false, true]) {
+      if (replace) {
+        await render(32, true, false);
+        assert.equal(await page.getByRole("separator").count(), 33);
+      }
+      elapsed.push(await render(count, !replace, replace));
+      assert.equal(await page.locator("output").innerText(),
+        "RangeError: At most 32 collapsible panels with min > 0 are supported per group");
+      assert.equal(await page.getByRole("separator").count(), 0);
+      assert.deepEqual(await page.evaluate(() => [window.slots, window.events.length]), [0, 0]);
+      const after = await resources();
+      for (const field of ["listeners", "observers", "captures"]) assert.deepEqual(after[field], baseline[field]);
+    }
+  }
+  await render(32, true, true);
+  const main = page.getByRole("separator", { name: "Main 크기" });
+  await main.press("End");
+  assert.equal(await page.evaluate(() => window.events.at(-1).main), 100);
+  assert(Math.max(...elapsed) < 200);
+  await page.evaluate(() => window.groupLimit({ count: 32, reset: true, neighbors: true }));
+  assert.equal(await page.getByRole("separator").count(), 194);
+  console.log("group limits", JSON.stringify({ cases: elapsed.length, maxRejectMs: Math.max(...elapsed) }));
 }
 
 let browser;
@@ -964,6 +1070,7 @@ try {
   await edges(page);
   await largeLayout(page);
   await longDrag(page);
+  await groupLimits(page);
   assert.deepEqual(errors, []);
   console.log("Chrome", browser.version(), "passed");
 } finally {
