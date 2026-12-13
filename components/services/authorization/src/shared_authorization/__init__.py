@@ -40,7 +40,7 @@ class Decision:
                 return
             if self.allowed is False and self.reason in _DENIALS:
                 return
-        raise ValueError("Invalid authorization decision")
+        raise ValueError("Invalid authorization decision") from None
 
     def __bool__(self) -> bool:
         return self.allowed
@@ -127,7 +127,7 @@ class Authorizer(Generic[_Actor, _Resource, _Context]):
         except Exception:
             # Leave the handler before raising so the original is not in __context__.
             pass
-        raise ValueError("Invalid authorization configuration")
+        raise ValueError("Invalid authorization configuration") from None
 
     def check(self, actor: _Actor, action: str, resource: _Resource, context: _Context) -> Decision:
         """Evaluate once, stopping on the first failure, without performing the action."""

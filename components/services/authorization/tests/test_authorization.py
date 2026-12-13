@@ -3,6 +3,7 @@
 import asyncio
 import gc
 import inspect
+import traceback
 import weakref
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import FrozenInstanceError
@@ -318,6 +319,32 @@ def test_invalid_configuration_rejected_before_callbacks(bad):
     assert str(exc.value) == "Invalid authorization configuration"
     assert exc.value.__context__ is None
     assert exc.value.__cause__ is None
+
+
+@pytest.mark.parametrize(
+    ("construct", "message"),
+    [
+        (
+            lambda: Authorizer({"editor": BrokenList()}, {}, allow),
+            "Invalid authorization configuration",
+        ),
+        (lambda: Decision(True, "denied"), "Invalid authorization decision"),
+    ],
+)
+def test_public_errors_do_not_display_active_host_exception(construct, message):
+    try:
+        raise RuntimeError("host-diagnostic")
+    except RuntimeError:
+        with pytest.raises(ValueError) as exc:
+            construct()
+
+    rendered = "".join(traceback.format_exception(exc.value))
+    assert str(exc.value) == message
+    assert message in rendered
+    assert "host-diagnostic" not in rendered
+    assert "private-data" not in rendered
+    assert exc.value.__cause__ is None
+    assert exc.value.__suppress_context__
 
 
 def test_copied_rules_but_live_inputs_and_exact_callback_arguments():

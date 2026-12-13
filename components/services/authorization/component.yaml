@@ -29,7 +29,8 @@ public_api:
       역할과 작업은 공백만으로 이루어지지 않은 일반 str이며 정확히 비교한다.
       목록은 문자열·바이트열·Mapping을 제외하고 길이와 순회 항목 수가 일치해야 한다.
       구성 매핑과 목록에서 Iterator 및 awaitable을 거부한다.
-      잘못된 정적 구조는 원래 오류를 연결하지 않은 ValueError다.
+      잘못된 정적 구조는 내부 검사 오류를 연결하지 않은 ValueError다.
+      호스트가 처리 중인 예외는 표준 traceback에 표시하지 않지만 __context__에 남을 수 있다.
       빈 구성은 허용을 만들지 않는다.
   - name: shared_authorization.Authorizer.check
     signature: "check(actor: Actor, action: str, resource: Resource, context: Context) -> Decision"
@@ -47,6 +48,7 @@ public_api:
       불변 판정이다. 진릿값은 allowed와 같다. True에는 allowed, False에는
       missing_policy, invalid_roles, not_granted, denied, invalid_policy_result,
       callback_error 중 하나를 쓴다. 잘못된 조합은 ValueError다.
+      호스트가 처리 중인 예외는 표준 traceback에 표시하지 않지만 __context__에 남을 수 있다.
 integration:
   default: package
   package:
