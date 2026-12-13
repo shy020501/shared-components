@@ -124,48 +124,103 @@ export function fromEngine(panels: readonly Pane[], values: number[]) {
     fixed[i] ? 0 : Math.max(min, Math.min(max, values[i]))), fixed);
 }
 
-// Pointer input crosses a collapsed gap at its midpoint. A single arrow must
-// also be able to cross a gap wider than the keyboard step in either direction.
-function bounded(pane: Pane, before: number, requested: number, key: boolean) {
-  const { min = 0, max = 100, collapsible } = pane;
-  if (collapsible && requested < min - tolerance) {
-    if (key && before === 0 && requested > 0) return min;
-    if (key && before === min) return 0;
-    if (requested < min / 2) return 0;
-  }
-  return Math.min(max, Math.max(min, requested));
+// A collapsible pane contributes a point at zero and an open-state interval.
+// Keep gaps: a simple min/max envelope can promise an impossible layout.
+type Range = [number, number];
+
+function rangeOf({ min = 0, max = 100, collapsible }: Pane): Range[] {
+  return collapsible && min > 0 ? [[0, 0], [min, max]] : [[min, max]];
 }
 
-// Panel.resize targets a size, not a particular separator. Anchor the prefix
-// and transfer space only across the selected boundary, nearest sibling first.
-export function moveBoundary(panels: readonly Pane[], sizes: Sizes, index: number,
-  delta: number, key: boolean): Sizes {
-  const primary = panels[index];
-  const start = sizes[primary.id];
-  const goal = bounded(primary, start, start + delta, key);
-  if (Math.abs(goal - start) < tolerance) return sizes;
-  const next = { ...sizes };
-  let size = start;
-  for (const pane of panels.slice(index + 1)) {
-    const remaining = goal - size;
-    if ((goal - start) * remaining <= 0 || Math.abs(remaining) < tolerance) break;
-    const before = sizes[pane.id];
-    let after = bounded(pane, before, before - remaining, key);
-    // A snap may require more space than the primary can give or take.
-    // Keep a constrained sibling expanded at its minimum, or leave it closed.
-    if (size + before - after > (primary.max ?? 100) + tolerance) after = pane.min ?? 0;
-    if (size + before - after < (primary.collapsible ? 0 : primary.min ?? 0) - tolerance) after = before;
-    next[pane.id] = after;
-    size += before - after;
+// sums[i] describes exactly what panes i..end can occupy together. Merge
+// overlaps immediately instead of enumerating individual collapse histories.
+function suffixSums(ranges: Range[][]) {
+  const sums: Range[][] = [];
+  sums[ranges.length] = [[0, 0]];
+  const bounds: Range[] = [[0, 0]];
+  ranges.forEach((options, i) => bounds.push([
+    bounds[i][0] + options[0][0], bounds[i][1] + options[options.length - 1][1],
+  ]));
+  for (let i = ranges.length - 1; i > 0; i--) {
+    const candidates: Range[] = [];
+    const [min, max] = bounds[i];
+    for (const [a, b] of ranges[i]) {
+      for (const [c, d] of sums[i + 1]) {
+        if (a + c > 100 - min + tolerance) break;
+        if (b + d >= 100 - max - tolerance) candidates.push([a + c, b + d]);
+      }
+    }
+    const merged: Range[] = [];
+    for (const interval of candidates.sort((a, b) => a[0] - b[0])) {
+      const previous = merged[merged.length - 1];
+      if (previous && previous[1] >= interval[0]) previous[1] = Math.max(previous[1], interval[1]);
+      else merged.push(interval);
+    }
+    sums[i] = merged;
   }
-  if (Math.abs(size - start) < tolerance) return sizes;
-  // If there is room to reach the expanded minimum but not to collapse
-  // completely, stop there instead of rejecting the entire gesture.
-  const min = primary.min ?? 0;
-  if (goal === 0 && size > tolerance && size < min - tolerance && start >= min) {
-    return start === min ? sizes : moveBoundary(panels, sizes, index, min - start, false);
+  return sums;
+}
+
+// Intersect the pane's own domain with the space left by its siblings.
+function possible(options: Range[], total: number, rest: Range[]) {
+  const result: Range[] = [];
+  for (const [min, max] of options) {
+    for (let i = rest.length - 1; i >= 0; i--) {
+      const low = Math.max(min, total - rest[i][1]);
+      const high = Math.min(max, total - rest[i][0]);
+      if (low <= high + tolerance) {
+        result.push([Math.min(low, max), Math.max(high, min)]);
+      }
+    }
   }
-  if (size > tolerance && size < min - tolerance) return sizes;
-  next[primary.id] = size < tolerance ? 0 : Math.max(min, Math.min(primary.max ?? 100, size));
-  return fits(panels, next) ? Object.freeze(next) : sizes;
+  return result;
+}
+
+function nearest(options: Range[], desired: number, start: number, key = false) {
+  let best = start;
+  let distance = Infinity;
+  for (const [low, high] of options) {
+    const candidate = Math.max(low, Math.min(high, desired));
+    // A single arrow can cross a gap even if it exceeds the usual step.
+    if (key && (candidate - start) * Math.sign(desired - start) < tolerance) continue;
+    const difference = Math.abs(desired - candidate);
+    if (difference < distance) {
+      best = candidate;
+      distance = difference;
+    }
+  }
+  return best;
+}
+
+// Compute once per committed layout. A separator fixes the prefix, so find
+// the target first and reserve a feasible remainder at every following pane.
+export function prepareBoundaries(panels: readonly Pane[], sizes: Sizes) {
+  const ranges = panels.map(rangeOf);
+  const initial = panels.map(({ id }) => sizes[id]);
+  const totals: number[] = [];
+  totals[panels.length] = 0;
+  for (let i = panels.length - 1; i >= 0; i--) totals[i] = totals[i + 1] + initial[i];
+  const sums = suffixSums(ranges);
+  const targets = ranges.map((options, i) => possible(options, totals[i], sums[i + 1]));
+
+  function move(index: number, delta: number, key: boolean): Sizes {
+    const start = initial[index];
+    const target = nearest(targets[index], start + delta, start, key);
+    if (Math.abs(target - start) < tolerance) return sizes;
+    const next = { ...sizes, [panels[index].id]: target };
+    let remaining = totals[index] - target;
+    for (let i = index + 1; i < panels.length; i++) {
+      const options = possible(ranges[i], remaining, sums[i + 1]);
+      const wanted = remaining - totals[i + 1];
+      // Prefer taking just the requested share. Skip an optional transition
+      // if it would force the remaining siblings to move in reverse.
+      const local = options.filter(([lo, hi]) =>
+        lo <= Math.max(initial[i], wanted) + tolerance && hi >= Math.min(initial[i], wanted) - tolerance);
+      const size = nearest(local.length ? local : options, wanted, initial[i]);
+      next[panels[i].id] = size;
+      remaining -= size;
+    }
+    return fits(panels, next) ? Object.freeze(next) : sizes;
+  }
+  return move;
 }

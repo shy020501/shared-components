@@ -21,12 +21,14 @@ const { outputFiles } = await build({
         const log = next => window.events.push(next);
         window.events = [];
         let sequence = 0;
-        function Trio({ vertical, c, fixed, start, controlled }) {
+        function Trio({ vertical, c, fixed, start, controlled, limits }) {
           const initial = { a: start[0], b: start[1], c: start[2] };
           const [sizes, setSizes] = useState(initial);
           window.restore = () => flushSync(() => setSizes(initial));
           return <ResizablePanel orientation={vertical ? "vertical" : "horizontal"}
-            panels={[{ id: "a", label: "A", content: "A" },
+            panels={limits ? limits.map((props, i) => ({
+              id: "abc"[i], label: "ABC"[i], content: "ABC"[i], ...props,
+            })) : [{ id: "a", label: "A", content: "A" },
               { id: "b", label: "B", content: "B", min: fixed ? 30 : 0, max: fixed ? 30 : 100 },
               { id: "c", label: "C", content: "C", min: c, collapsible: true }]}
             initialSizes={initial} sizes={controlled ? sizes : undefined}
@@ -612,6 +614,89 @@ async function edges(page) {
   }
   console.log("two separator positions, snap preview, host maps and RTL restore: 48 cases passed");
 
+  // The nearest pane cannot always take the full change. Reserve the space
+  // required to reach a valid interval of the remaining collapsible panes.
+  await page.setViewportSize({ width: 464, height: 800 });
+  const cases = [
+    { start: [60,40,0], limits: [{ min: 30, collapsible: true }, { max: 55 },
+      { min: 25, max: 30, collapsible: true }], home: [30,45,25], end: 100,
+      drag: [[15,45], [20,40], [21,39], [30,30]] },
+    { start: [60,0,40], limits: [{ min: 40, collapsible: true },
+      { min: 30, collapsible: true }, {}], home: [0,60,40], end: 100,
+      drag: [[5,55], [10,50], [17,43]], drop: [43,0,57] },
+    { start: [50,0,50], limits: [{ min: 40, collapsible: true },
+      { min: 20, max: 30, collapsible: true }, { min: 40, max: 65 }],
+      home: [40,0,60], end: 60, drag: [[5,45], [10,40], [35,40]] },
+    { start: [80,20,0], limits: [{ min: 15, max: 80, collapsible: true },
+      { max: 70 }, { min: 20, max: 25, collapsible: true }], home: [15,65,20], end: 80,
+      drag: [[50,30], [59,21], [60,20], [70,15]] },
+  ];
+  for (const vertical of [false, true]) {
+    for (const { start, limits, home, end, drag, drop = home } of cases) {
+      for (const action of ["Home", "End", "step", "mouse", "touch"]) {
+        await page.evaluate(props => window.trio(props), { vertical, limits, start, controlled: true });
+        if (vertical) {
+          await page.locator(".sc-resizable").evaluate(el => {
+            el.style.height = (448 + el.firstElementChild.getBoundingClientRect().height) + "px";
+          });
+        }
+        await settle();
+        const [before] = await positions(vertical);
+        await checkValue(start[0]);
+        const ax = (await cdp.send("Accessibility.getFullAXTree")).nodes.find(node =>
+          node.role.value === "separator" && node.name.value === "A 크기");
+        const properties = Object.fromEntries(ax.properties.map(p => [p.name, p.value.value]));
+        assert.equal(properties.valuemin, home[0]);
+        assert.equal(properties.valuemax, end);
+        assert.equal(await handle.getAttribute("aria-valuemin"), String(home[0]));
+        assert.equal(await handle.getAttribute("aria-valuemax"), String(end));
+        let expected;
+        if (action === "Home" || action === "End" || action === "step") {
+          expected = action === "Home" ? home[0] : action === "End" ? end : start[0] - 5;
+          await handle.press(action === "step" ? (vertical ? "ArrowUp" : "ArrowLeft") : action);
+        } else {
+          expected = drop[0];
+          const from = await center(handle);
+          if (action === "mouse") {
+            await page.mouse.move(from.x, from.y);
+            await page.mouse.down();
+          } else await touch("touchStart", from);
+          for (const [distance, value] of drag) {
+            const to = { ...from };
+            to[vertical ? "y" : "x"] -= 4 * distance;
+            if (action === "mouse") await page.mouse.move(to.x, to.y);
+            else await touch("touchMove", to);
+            await settle();
+            const preview = await handle.evaluate(el => parseFloat(el.style.getPropertyValue("--sc-drag-offset")));
+            assert(Math.abs(preview - (value - start[0]) * 4) < 1,
+              JSON.stringify({ action, vertical, start, distance, value, preview }));
+            assert.equal(await count(), 0);
+          }
+          if (action === "mouse") await page.mouse.up();
+          else await touch("touchEnd");
+        }
+        await settle();
+        await checkValue(expected);
+        const events = await page.evaluate(() => window.events);
+        assert.equal(events.length, expected === start[0] ? 0 : 1);
+        if (events.length) {
+          const { a, b, c } = events[0];
+          assert.equal(a, expected);
+          assert.equal(a + b + c, 100);
+          if (action === "Home") assert.deepEqual([a,b,c], home);
+          if (action === "mouse" || action === "touch") assert.deepEqual([a,b,c], drop);
+        }
+        const [after] = await positions(vertical);
+        assert(Math.abs(after - before - 4 * (expected - start[0])) < 1);
+        assert.equal((await page.evaluate(() => window.resources())).captures, 0);
+        await page.evaluate(() => window.restore());
+        await settle();
+        await checkValue(start[0]);
+        assert.equal(await count(), events.length);
+      }
+    }
+  }
+  console.log("overlapping collapse constraints, continuous previews and AX limits: 40 cases passed");
 }
 
 let browser;

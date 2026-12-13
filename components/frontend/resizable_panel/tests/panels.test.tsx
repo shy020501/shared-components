@@ -314,3 +314,67 @@ test("restores the effective range after the host relaxes the middle panel limit
   expect(change.mock.calls).toEqual([[{ a: 50, b: 50, c: 0 }]]);
   expect(separator.getAttribute("aria-valuenow")).toBe("30");
 });
+
+test.each([
+  { start: [60, 40, 0], a: 30, b: { max: 55 }, c: { min: 25, max: 30 },
+    home: { a: 30, b: 45, c: 25 }, end: 100 },
+  { start: [60, 0, 40], a: 40, b: { min: 30, collapsible: true }, c: { min: 0 },
+    home: { a: 0, b: 60, c: 40 }, end: 100 },
+  { start: [50, 0, 50], a: 40, b: { min: 20, max: 30, collapsible: true },
+    c: { min: 40, max: 65 }, home: { a: 40, b: 0, c: 60 }, end: 60 },
+  { start: [80, 20, 0], a: 15, b: { max: 70 }, c: { min: 20, max: 25 },
+    home: { a: 15, b: 65, c: 20 }, end: 80 },
+])("reserves space across collapse gaps from $start", async ({ start, a, b, c, home, end }) => {
+  const changes = vi.fn();
+  const panels = [{ ...left, min: a, max: start[0] === 80 ? 80 : 100 }, { ...right, ...b },
+    { ...right, id: "c", ...c, collapsible: start[2] === 0 }];
+  render(<ResizablePanel panels={panels} initialSizes={{ a: start[0], b: start[1], c: start[2] }}
+    onSizesChange={changes} />);
+  const separator = screen.getAllByRole("separator")[0];
+  separator.focus();
+  const user = userEvent.setup();
+  expect(separator.getAttribute("aria-valuemin")).toBe(String(home.a));
+  expect(separator.getAttribute("aria-valuemax")).toBe(String(end));
+  await user.keyboard("{Home}{Home}");
+  expect(changes.mock.calls).toEqual([[home]]);
+  await user.keyboard("{End}{End}");
+  expect(changes).toHaveBeenCalledTimes(2);
+  expect(changes.mock.calls[1][0].a).toBe(end);
+});
+
+test("arrows progress through open ranges and cross a gap without losing the next step", async () => {
+  const changes: Sizes[] = [];
+  render(<ResizablePanel panels={[{ ...left, min: 40 }, { ...right, min: 30, collapsible: true },
+    { ...right, id: "c" }]} initialSizes={{ a: 60, b: 0, c: 40 }}
+    onSizesChange={next => changes.push(next)} />);
+  screen.getAllByRole("separator")[0].focus();
+  await userEvent.setup().keyboard("{ArrowLeft>5/}{ArrowRight>5/}");
+  expect(changes.map(next => next.a)).toEqual([55, 50, 45, 40, 0, 40, 45, 50, 55, 60]);
+  expect(changes[0]).toEqual({ a: 55, b: 0, c: 45 });
+});
+
+test("moves past two fixed collapse gaps and keeps all earlier panels unchanged", async () => {
+  const changes: Sizes[] = [];
+  render(<ResizablePanel panels={[left, right,
+    { ...left, id: "c", min: 20, max: 20 }, { ...left, id: "d", min: 35, max: 35 }]}
+    initialSizes={{ a: 30, b: 70, c: 0, d: 0 }} onSizesChange={next => changes.push(next)} />);
+  const second = screen.getAllByRole("separator")[1];
+  second.focus();
+  expect(second.getAttribute("aria-valuemin")).toBe("15");
+  await userEvent.setup().keyboard("{ArrowLeft>3/}{Home}{ArrowRight>3/}{End}");
+  expect(changes.map(next => next.b)).toEqual([50, 35, 15, 35, 50, 70]);
+  expect(changes.every(next => next.a === 30 && [0, 20].includes(next.c) &&
+    [0, 35].includes(next.d) && next.b + next.c + next.d === 70)).toBe(true);
+});
+
+test("a decimal rounding residue is not an intervening keyboard position", async () => {
+  const changes = vi.fn();
+  render(<ResizablePanel panels={[left, { ...right, min: 89.8, collapsible: true }]}
+    initialSizes={{ a: 10.2, b: 89.8 }} onSizesChange={changes} />);
+  screen.getByRole("separator").focus();
+  await userEvent.setup().keyboard("{ArrowRight}{ArrowLeft}");
+  expect(changes).toHaveBeenCalledTimes(2);
+  expect(changes.mock.calls[0][0]).toEqual({ a: 100, b: 0 });
+  expect(changes.mock.calls[1][0].a).toBeCloseTo(10.2, 8);
+  expect(changes.mock.calls[1][0].b).toBe(89.8);
+});
