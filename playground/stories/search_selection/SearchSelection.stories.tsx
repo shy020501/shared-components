@@ -55,22 +55,22 @@ export const Default: Story = {
   ...scenario('Local', Local, '‘바다’를 입력하고 방향키로 책을 찾아 Enter로 선택하세요. 태그를 누르면 해제됩니다.'),
 }
 
-const presentation = {
+const presentation = (description: string) => ({
   gap: {
-    table: { ...design, disable: false }, description: '행과 태그 간격(px)',
+    table: { ...design, disable: false }, description,
     control: { type: 'range' as const, min: 4, max: 20, step: 1 },
   },
   accent: {
     table: { ...design, disable: false }, description: '활성 후보와 태그 강조색', options: ['iris', 'pine'],
     control: { type: 'inline-radio' as const, labels: { iris: '보라', pine: '소나무' } },
   },
-}
+})
 
 export const Custom: Story = {
   name: '맞춤 · 도서 정보와 태그',
   args: { multiple: true, isDisabled: true },
   argTypes: {
-    ...presentation,
+    ...presentation('입력·태그 영역·상태·목록 사이와 태그 간격(px). 목록 안의 후보 간격은 유지됩니다.'),
     detail: {
       table: { ...host, disable: false }, options: ['author', 'genre'], description: 'renderItem과 renderTag 부가 정보',
       control: { type: 'inline-radio', labels: { author: '저자', genre: '분류' } },
@@ -82,7 +82,7 @@ export const Custom: Story = {
 export const Headless: Story = {
   name: 'Headless · 후보 책장',
   args: { multiple: true, isDisabled: true, accent: 'iris', stacked: true },
-  argTypes: presentation,
+  argTypes: presentation('입력·목록·선택 영역 사이와 후보 및 제외 버튼 간격(px)'),
   ...scenario('Headless', Board, '↑ ↓로 책장을 탐색하고 Enter로 담으세요. 초기화는 선택을 비우고 Reset controls는 추천 도서를 복원합니다.'),
 }
 
@@ -96,7 +96,7 @@ export const AsyncSearch: Story = {
     },
     response: {
       table: { ...simulation, disable: false }, options: responses,
-      description: '변경 시 초기화합니다. 오류 모드에서는 검색어 입력 후 다시 시도를 눌러 복구하세요.',
+      description: '변경 시 초기화합니다. 오류 모드에서는 새 검색어마다 실패합니다. 다시 시도를 누르면 해당 요청만 복구됩니다.',
       control: { type: 'inline-radio', labels: { normal: '정상', error: '오류', race: '순서 역전' } },
     },
   },
