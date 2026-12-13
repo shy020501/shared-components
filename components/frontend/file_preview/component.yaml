@@ -1,0 +1,72 @@
+schema_version: 1
+id: file_preview
+name: File Preview
+version: "0.1.0"
+category: frontend
+summary: 로컬 파일과 승인한 미디어 주소를 유형별로 표시하고 교체·오류·해제 시 재생과 객체 URL을 정리한다.
+tags: [file, preview, image, media, pdf]
+languages: [TypeScript]
+frameworks: [React]
+features:
+  - PNG·JPEG·GIF·WebP의 기본 100% 배율과 25~400% 확대·축소, MP4·WebM·MP3·WAV 기본 제어
+  - 이미지·미디어는 MIME 매개변수를 제외하고 판별한다. WAV는 audio/wav·audio/x-wav·audio/wave·audio/vnd.wave, MP3는 audio/mpeg·audio/mp3를 지원한다.
+  - 동일 객체의 검증 증명이 있는 PDF의 내장 표시 시도와 대체 안내
+  - 로딩·오류·차단·미지원 안내와 로컬 다운로드 선택, 맞춤 배치와 대체 렌더러
+runtime:
+  node: ">=24"
+requirements:
+  - npm 11, React 및 React DOM 한 쌍, TSX·CSS 번들러, 브라우저 DOM·Blob·객체 URL·미디어 지원
+  - 호스트가 권한·실제 형식과 출처·응답 격리·크기·다운로드 안전성을 확인한다.
+  - 정적 배포에 non-root 읽기 권한 외 추가 서비스·영속 저장소·OS 설정은 없다.
+dependencies:
+  external:
+    - {ecosystem: npm, name: react, version: "^19.0.0"}
+    - {ecosystem: npm, name: react-dom, version: "^19.0.0"}
+  components: []
+public_api:
+  - name: FilePreview
+    signature: "FilePreview(options: FilePreviewProps): React.JSX.Element | null"
+    description: >-
+      이름 있는 영역에 파일 하나를 표시한다. 자동 재생 없이 미디어를 열고 교체·오류·해제 시 정지와
+      소스 분리 후 자체 객체 URL을 회수한다. 잘못된 이름·className·download·labels·콜백 설정은 TypeError다.
+  - name: FilePreviewProps
+    signature: >-
+      type FilePreviewProps = { source: File | Blob | { url: string; type: string }; name: string;
+      className?: string; allowUrl?: (url: URL) => boolean; trustedPdf?: { blob: Blob; verified: true };
+      download?: boolean; labels?: Partial<Record<"zoomIn" | "zoomOut" | "zoom" | "scroll" | "download" |
+      "loading" | "ready" | "pdfSent" | "pdfHelp" | "pdfUnavailable" | "blocked" | "unsupported" | "error", string>>;
+      renderPreview?: (preview: { kind: "image" | "audio" | "video" | "pdf";
+      name: string; content: ReactNode }) => ReactNode;
+      renderFallback?: (fallback: { name: string; reason: "blocked" | "unsupported" | "error" }) => ReactNode }
+    description: >-
+      name은 공백 아닌 이름, className은 루트 추가 클래스다. URL은 정규화 후 명시적 true만 허용한다.
+      PDF는 같은 로컬 Blob의 증명만 허용하며 download 기본값은 false이고 로컬에 한정한다.
+      labels는 기본 문구와 접근 이름을 부분 교체한다. 생략한 문구는 한국어, 지정한 문자열은 호스트 언어로 표시한다.
+      PDF 뷰어 미지원 시 unsupported로 안내하고 허용한 다운로드만 남긴다.
+      기본 배치 대신 content를 한 번 배치하거나 주소 없이 상태별 안내를 바꿀 수 있다.
+integration:
+  default: source_copy
+  source_copy:
+    include: [src]
+    install: src 전체를 복사하고 공개 이름을 복사본 index.ts에 매핑한다. 호스트가 React와 React DOM을 제공한다.
+  package:
+    name: "@shared-components/file-preview"
+    manifest: package.json
+    install: npm pack --offline --ignore-scripts 후 호스트에서 npm install --ignore-scripts --strict-peer-deps ./shared-components-file-preview-0.1.0.tgz
+usage: |
+  import { FilePreview } from "@shared-components/file-preview";
+  function ImageView({ file }: { file: File }) {
+    return <FilePreview source={file} name={file.name} />;
+  }
+verification: |
+  python ../../../scripts/validate_registry.py --component file_preview
+  python ../../../scripts/verify_components.py --component file_preview
+  python ../../../scripts/verify_portability.py --component file_preview
+paths:
+  readme: README.md
+  source: src
+  example: examples/basic.tsx
+  tests: tests
+limitations:
+  - 브라우저 코덱·PDF 설정에 의존한다. 뷰어 로드로 문서 표시 성공을 판정할 수 없다.
+  - 원격 PDF·HTML·SVG·미지원 형식의 인라인 표시와 원격 다운로드, 편집·변환은 제공하지 않는다.
