@@ -33,7 +33,7 @@ export const defaults: Settings = {
 }
 
 export const board: Settings = {
-  ...defaults, title: '봄호 작업 보드', groupCount: 3, itemCount: 6, column: 18, gap: 16,
+  ...defaults, title: '봄호 작업 보드', groupCount: 3, itemCount: 4, column: 18, gap: 10,
 }
 
 function integer(value: number, min: number, max: number, fallback: number) {

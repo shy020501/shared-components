@@ -21,7 +21,7 @@ const meta = {
     groupCount: {
       table: host, control: range(1, 4), description: '그룹 수. 수량이나 빈 그룹 설정을 바꾸면 처음부터 다시 배치합니다.',
     },
-    itemCount: { table: host, control: range(1, 12), description: '전체 작업 수. 기본값은 Reset controls로 복원하세요.' },
+    itemCount: { table: host, control: range(1, 12), description: '작업이 한 화면에 들어오도록 개수를 조절하세요. Reset controls로 기본값을 복원합니다.' },
     emptyLast: { table: host, control: 'boolean', if: multiple, description: '마지막 그룹을 비우고 나머지에 차례로 배치합니다.' },
     title: { table: host, control: 'text', description: '작업 화면 제목(최대 40자)' },
     crossGroup: { table: policy, control: 'boolean', if: multiple, description: '그룹 간 이동 허용' },
@@ -44,7 +44,7 @@ type Story = StoryObj<typeof meta>
 
 export const Default: Story = {
   name: '기본 · 제작 순서 정렬',
-  parameters: example<Settings>('drag_drop', '이동 버튼을 잡아 이번 호 작업 순서를 바꿔 보세요.', args => source(args, false)),
+  parameters: example<Settings>('drag_drop', '이동 버튼으로 정렬하세요. 자동 스크롤은 지원하지 않으니 화면 밖으로 옮길 때는 방향키를 쓰세요.', args => source(args, false)),
 }
 
 export const Custom: Story = {
@@ -64,5 +64,5 @@ export const Custom: Story = {
       control: { type: 'inline-radio', labels: { pine: '솔잎', violet: '보라' } },
     },
   },
-  parameters: example<Settings>('drag_drop', '손잡이를 잡아 다른 작업 위나 빈칸에 놓으세요.', args => source(args, true)),
+  parameters: example<Settings>('drag_drop', '손잡이를 빈칸까지 끌어 보세요. 자동 스크롤은 지원하지 않으니 화면 밖으로 옮길 때는 방향키를 쓰세요.', args => source(args, true)),
 }

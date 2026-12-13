@@ -63,7 +63,7 @@ export function Tasks({ initial, title, crossGroup, locked, style, slots }: Task
         setResult('onCancel · ' + itemId + ' · ' + reasons[reason])
       }}
     />
-    <div className="issue-result" role="status">
+    <div className="issue-result">
       {result || '이동 결과가 여기에 표시됩니다.'}
     </div>
   </section>

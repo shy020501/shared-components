@@ -27,7 +27,7 @@ createRoot(document.getElementById('root')!).render(<TaskExample />)`, async con
       const first = button(consumer)
       await first.waitFor()
       assert.equal(await consumer.getByRole('list').count(), custom ? 3 : 2)
-      assert.equal(await consumer.getByRole('listitem').count(), custom ? 6 : 4)
+      assert.equal(await consumer.getByRole('listitem').count(), 4)
       if (custom) {
         assert.equal(await first.innerText(), '이동')
         assert.equal(await first.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(86, 60, 149)')

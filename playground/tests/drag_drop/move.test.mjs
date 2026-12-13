@@ -45,8 +45,10 @@ export default async function moves({ page, openStory, capture }) {
         if (input === 'mouse') await page.mouse.move(end.x, end.y, { steps: 4 })
         if (input === 'touch') await touch('Move', end)
         await result.filter({ hasText: custom ? '→ 진행 중 1' : '→ 작업 순서 2' }).waitFor()
+        const status = page.locator('.issue-tasks').getByRole('status')
+        assert.equal(await status.count(), 1)
+        assert.match(await status.innerText(), action === 'deny' ? /이동 금지/ : /이동 가능/)
         assert.deepEqual(await order(), before)
-        if (action === 'deny') await page.getByText(/이동 금지/).waitFor()
         if (action === 'apply') await capture(id + '-' + input + '-overlay')
         if (input === 'touch') await touch(action === 'cancel' ? 'Cancel' : 'End')
         else if (action === 'cancel') await page.keyboard.press('Escape')
@@ -69,8 +71,45 @@ export default async function moves({ page, openStory, capture }) {
     }
   }
 
+  // A touch drag cannot scroll to a target below the viewport.
+  await page.setViewportSize({ width: 390, height: 844 })
+  await openStory('drag-drop--custom')
+  const empty = page.getByText('여기에 작업 놓기')
+  const start = await point(handle(cover))
+  const end = await point(empty, true)
+  assert(await empty.evaluate(el => el.getBoundingClientRect().bottom <= innerHeight))
+  assert(start.y > 0 && start.y < end.y)
+  const [todo, active, review] = await order()
+  assert.deepEqual(review, [])
+  await capture('drag-mobile-board')
+  await touch('Start', start)
+  await preview.waitFor()
+  await touch('Move', end)
+  await result.filter({ hasText: '→ 검토 1' }).waitFor()
+  assert.equal(await page.evaluate(() => scrollY), 0)
+  await capture('drag-mobile-review-overlay')
+  await touch('End')
+  await preview.waitFor({ state: 'detached' })
+  await result.filter({ hasText: 'onDrop 반영' }).waitFor()
+  assert.deepEqual(await order(), [todo.slice(1), active, [cover + ' 이동']])
+  assert(await handle(cover).evaluate(el => el === document.activeElement))
+  await capture('drag-mobile-review-drop')
+
+  // With more tasks, the keyboard can still reach the off-screen group.
+  await openStory('drag-drop--custom', { args: 'itemCount:12' })
+  assert(await empty.evaluate(el => el.getBoundingClientRect().top > innerHeight))
+  await handle(cover).press('Space')
+  await preview.waitFor()
+  for (const group of ['진행 중', '검토']) {
+    await page.keyboard.press('ArrowRight')
+    await result.filter({ hasText: '→ ' + group + ' 1' }).waitFor()
+  }
+  await page.keyboard.press('Space')
+  await result.filter({ hasText: 'onDrop 반영' }).waitFor()
+  assert.deepEqual((await order())[2], [cover + ' 이동'])
+
   await openStory('drag-drop--custom', { args: 'itemCount:999;groupCount:0;gap:0;column:999' })
-  assert.equal(await page.getByRole('listitem').count(), 6)
+  assert.equal(await page.getByRole('listitem').count(), 4)
   assert.equal((await order()).length, 3)
   await handle(cover).press('Space')
   await preview.waitFor()

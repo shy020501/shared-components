@@ -36,3 +36,12 @@
 .issue-board svg { display: block; margin: auto; }
 .issue-tasks small { color: var(--sc-dd-accent); font-weight: 650; font-size: .8rem; }
 .issue-preview { display: grid; gap: .25rem; padding: .25rem; color: #182435; }
+@media (max-width: 44rem) {
+  .issue-tasks .issue-board { padding: .5rem; }
+  .issue-board article {
+    grid-template-columns: auto auto;
+    gap: 0 .6rem;
+    padding: 0;
+  }
+  .issue-board article strong { grid-area: 1 / 1 / 2 / -1; font-size: 1rem; }
+}
