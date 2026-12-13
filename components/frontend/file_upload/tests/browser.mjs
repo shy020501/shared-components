@@ -72,6 +72,11 @@ async function exercise(cards, width) {
   const page = await browser.newPage({ viewport: { width, height: 720 } });
   page.setDefaultTimeout(10000);
   page.on("pageerror", error => errors.push(error.message));
+  // Subscribe before navigation so repeated Enter presses never race enabling
+  // native file-chooser interception on the browser connection.
+  let chooserCount = 0;
+  const countChooser = () => { chooserCount++; };
+  page.on("filechooser", countChooser);
   const cdp = await page.context().newCDPSession(page);
   const input = page.getByLabel("파일 선택", { exact: true });
   const button = name => page.getByRole("button", { name, exact: true });
@@ -193,7 +198,9 @@ async function exercise(cards, width) {
   assert.deepEqual(cleanup, { listeners: 0, aborts: 3 });
   await cdp.send("HeapProfiler.collectGarbage");
   assert.equal(await page.evaluate(() => window.refs.filter(ref => ref.deref()).length), 0);
-  console.log({ cards, width, peak, connections, hashes: results.map(e => e.value), rejected, cleanup });
+  page.off("filechooser", countChooser);
+  assert.equal(chooserCount, 3);
+  console.log({ cards, width, peak, connections, chooserCount, hashes: results.map(e => e.value), rejected, cleanup });
   await page.close();
 }
 
