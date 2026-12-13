@@ -1,0 +1,91 @@
+schema_version: 1
+id: url_state
+name: URL State
+version: "0.1.0"
+category: frontend
+summary: React에서 쿼리 키별 상태를 복원하고 여러 위젯의 변경과 브라우저 이력 이동을 동기화한다.
+tags: [url, query, history, hook]
+languages: [TypeScript]
+frameworks: [React]
+features:
+  - 문자열, 유한 십진수, 불리언, 반복 키 배열과 사용자 코덱을 지원한다.
+  - 누락과 읽기 실패는 기본값으로 표시하고 기본값을 쓰면 키를 제거한다.
+  - 경로, 다른 키의 값과 순서, 해시 및 기본 브라우저의 history.state를 유지한다.
+  - Provider 없이 사용하거나 하나의 라우터 어댑터와 구독을 공유한다.
+runtime:
+  node: ">=24"
+requirements:
+  - npm 11, ES2022와 TSX를 처리하는 번들러 및 React와 React DOM 한 쌍이 필요하다.
+  - React Web의 URL, URLSearchParams와 기본 어댑터의 History API를 사용한다. DOM 없는 SSR은 기본값을 표시한다.
+  - 별도 OS, CPU, 파일 권한, 환경변수, 외부 서비스나 영속 저장소가 필요 없다.
+dependencies:
+  external:
+    - {ecosystem: npm, name: react, version: "^19.0.0"}
+    - {ecosystem: npm, name: react-dom, version: "^19.0.0"}
+  components: []
+public_api:
+  - name: useUrlState
+    signature: >-
+      useUrlState<T>(key: string, codec: Codec<T>, fallback: T):
+      [T, (value: T, mode?: "replace" | "push") => boolean]
+    description: >-
+      빈 키나 잘못된 정적 구성은 TypeError다. 누락, 파싱·검증 실패와 SSR은 fallback이며 hydration 후 다시 읽는다.
+      최신 URL에서 키만 변경한다. 기본 replace, 선택 push이며 같은 직렬화 결과는 이력을 늘리지 않는다.
+      기본값은 키를 지운다. 서버, 잘못된 쓰기, 직렬화나 이력 실패는 false, 성공과 무변경은 true다.
+  - name: Codec
+    signature: >-
+      interface Codec<T> { parse(values: readonly string[]): T; serialize(value: T): string[];
+      validate?(value: T): boolean }
+    description: 순수 동기 변환과 선택적 검증을 제공한다. 검증의 false나 예외는 실패다. 기본값 비교는 직렬화한 문자열 열을 사용한다.
+  - name: stringCodec
+    signature: "stringCodec: Codec<string>"
+    description: 빈 문자열을 포함하는 단일 문자열이다. 반복 키는 거부한다.
+  - name: numberCodec
+    signature: "numberCodec: Codec<number>"
+    description: 공백 없이 부호, 소수점과 지수를 허용하는 단일 유한 십진수다.
+  - name: booleanCodec
+    signature: "booleanCodec: Codec<boolean>"
+    description: 단일 true 또는 false 소문자 문자열만 허용한다.
+  - name: stringArrayCodec
+    signature: "stringArrayCodec: Codec<string[]>"
+    description: 동일 키의 순서, 중복과 빈 문자열을 보존한다. 기본값은 빈 배열을 사용한다.
+  - name: UrlStateProvider
+    signature: "UrlStateProvider(props: UrlStateProviderProps): React.JSX.Element"
+    description: DOM을 추가하지 않고 하위 Hook에 같은 어댑터와 구독을 제공한다. 생략하면 기본 브라우저 구독을 쓴다.
+  - name: UrlStateProviderProps
+    signature: "interface UrlStateProviderProps { adapter?: UrlStateAdapter; children: ReactNode }"
+    description: children을 그대로 표시한다. 어댑터를 교체하면 이전 구독을 해제하고 새 주소를 읽는다.
+  - name: UrlStateAdapter
+    signature: >-
+      interface UrlStateAdapter { read(): URL; write(url: URL, mode: "push" | "replace"): void;
+      subscribe(notify: () => void): () => void }
+    description: 현재 URL을 동기 조회·반영한다. 실패하면 예외를 던진다. 외부 변경을 통지하고 마지막 구독 해제 시 정리한다.
+integration:
+  default: source_copy
+  source_copy:
+    include: [src]
+    install: src 전체를 복사하고 공개 이름을 복사한 index.ts로 매핑한다. React와 React DOM 19 한 쌍을 제공한다.
+  package:
+    name: "@shared-components/url-state"
+    manifest: package.json
+    install: npm pack --ignore-scripts 후 호스트에서 npm install --ignore-scripts ./shared-components-url-state-0.1.0.tgz
+usage: |
+  import { numberCodec, useUrlState } from "@shared-components/url-state";
+  function Count() {
+    const [n, set] = useUrlState("page", numberCodec, 1);
+    return <button onClick={() => set(n + 1, "push")}>{n}</button>;
+  }
+verification: |
+  python ../../../scripts/validate_registry.py --component url_state
+  python ../../../scripts/verify_components.py --component url_state
+  python ../../../scripts/verify_portability.py --component url_state
+paths:
+  readme: README.md
+  source: src
+  example: examples/basic.tsx
+  tests: tests
+limitations:
+  - 인증정보와 본문을 넣지 않는다. URL은 공개 입력이며 서버 검증, 길이와 쓰기 빈도 제한은 호스트가 맡는다.
+  - 외부 pushState와 replaceState 직접 호출은 자동 통지되지 않는다. 라우터가 어댑터로 변경을 통지해야 한다.
+  - URLSearchParams가 인코딩을 정규화할 수 있다. 서명된 URL의 원문 보존과 비동기 라우터 쓰기는 지원하지 않는다.
+  - React Native와 Expo는 지원하지 않는다. 스타일, 화면, 키보드, 초점과 상태 안내는 호스트가 구현한다.
