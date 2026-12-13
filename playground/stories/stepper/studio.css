@@ -12,17 +12,22 @@
   justify-content: space-between;
   gap: .6rem;
 }
-.studio header { margin-bottom: 1rem; }
+.studio header {
+  margin-bottom: 1rem;
+  background: var(--pg-bg, transparent);
+  color: var(--pg-text, inherit);
+}
 .studio h1 { margin: 0; font-size: 1.45rem; }
 .studio header button {
   font: inherit;
   font-weight: 600;
   background: none;
-  color: var(--pg-accent, #4148c6);
+  color: var(--pg-accent, inherit);
   border: 0;
   padding: .55rem 0;
   cursor: pointer;
 }
+.studio header button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .studio .studio-flow { color-scheme: light; color: #192939; }
 .studio .studio-flow small { display: block; font-weight: 400; }
 .studio .studio-options { justify-content: flex-start; }

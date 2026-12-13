@@ -167,6 +167,29 @@ export default async function recording({ page, openStory, capture, baseURL }) {
       assert.equal(await flow.evaluate(el => getComputedStyle(el).gap), '32px')
       if (view !== 'default') assert.equal(await button(consumer, '오전 10시').evaluate(el =>
         getComputedStyle(el).backgroundColor), custom ? 'rgb(101, 64, 145)' : 'rgb(17, 100, 87)')
+      // The copied header sits on the consumer's own surface without Storybook tokens.
+      await consumer.setViewportSize({ width: 390, height: 844 })
+      for (const theme of ['light', 'dark']) {
+        await consumer.addStyleTag({ content: theme === 'dark'
+          ? 'body { color-scheme: dark; background: #101522; color: #f7f8ff; }'
+          : 'body { color-scheme: light; background: #fff; color: #1b243c; }' })
+        const header = await consumer.locator('.studio header').evaluate(el => {
+          const text = getComputedStyle(document.body).color
+          return [el, el.querySelector('h1'), el.querySelector('button')].every(node => {
+            const style = getComputedStyle(node)
+            return style.color === text && style.backgroundColor === 'rgba(0, 0, 0, 0)'
+          })
+        })
+        assert(header, view + ' ' + theme + ' 헤더가 소비자의 글자색과 배경을 유지해야 합니다.')
+        assert(await consumer.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+      }
+      await consumer.keyboard.press('Tab')
+      const reset = button(consumer, '처음부터')
+      assert(await focus(reset))
+      assert(await reset.evaluate(el => {
+        const style = getComputedStyle(el)
+        return style.outlineStyle !== 'none' && style.outlineColor === style.color
+      }))
       await jump(consumer)
       await button(consumer, '확정하기').click()
       await consumer.getByText('예약 완료 · 오전 10시').waitFor()
