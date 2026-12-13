@@ -50,8 +50,15 @@ CI에서는 `PLAYGROUND_URL`을 비워 둔다. `test`가 Vite preview로 `storyb
 
 1. 공개할 예제와 사용 문서의 범위, Pages 활성화와 배포에 대한 승인을 먼저 받는다. 워크플로가 기본 브랜치 `main`에 반영됐고 저장소에서 GitHub Actions와 위 권한을 허용하는지 확인한다. 저장소의 공개 범위와 워크플로 기본 읽기 권한은 유지한다.
 2. 저장소 관리자가 **Settings → Environments**에서 `github-pages` 환경을 만들거나 선택한다. **Deployment branches and tags → Selected branches and tags**에서 Branch `main`만 허용한다. **Settings → Pages → Build and deployment → Source**에서 **GitHub Actions**를 선택한다. 이후 관련 경로를 변경하는 `main` push도 자동 배포 대상이다.
-3. 쓰기 권한이 있는 사용자가 **Actions → Deploy Playground → Run workflow**에서 Branch `main`을 선택해 새로 실행한다. 환경에 승인 규칙이 있으면 배포를 승인한다. 대기 중 경로 필터 밖의 문서만 바뀌어 배포를 건너뛰고 후속 실행이 없다면 최신 `main`에서 같은 절차로 새 실행을 시작한다.
+3. 쓰기 권한이 있는 사용자가 **Actions → Deploy Playground → Run workflow**에서 Branch `main`을 선택해 새로 실행한다. 산출물의 기본 보존 기간은 **업로드 후 1일**이다. 환경 승인이 필요하면 산출물이 만료되기 전에 배포를 마칠 수 있도록 승인 시점을 조율한다.
 4. **Deploy to GitHub Pages** 단계가 성공했는지 확인한다. `github-pages` 환경에 연결된 배포 주소(`page_url`)와 **Settings → Pages**에 표시된 주소를 대조한다. 기본 예상 주소는 `https://shy020501.github.io/shared-components/`이다. 실제 주소에서 첫 화면과 Story 새로고침, Controls와 Code가 동작하는지 확인한 뒤 [루트 README의 Frontend](../README.md#frontend)에서 미활성 안내를 검증한 주소의 **Live** 링크로 바꾼다. 로컬 실행 안내는 유지한다.
+
+### 배포 실패와 생략 시 복구
+
+- **산출물 만료** — 승인 대기 중 산출물이 만료되면 빌드 결과에 ID와 이름이 남아 있어도 **Deploy to GitHub Pages** 단계에서 해당 이름의 산출물을 찾지 못해 실패한다. `deploy`만 다시 실행해도 만료된 파일은 복구되지 않는다.
+- **대기 중 `main` 변경** — 로그에 `Skipping deployment because main has moved.`가 남고 **Deploy to GitHub Pages** 단계가 생략된다. `deploy` 작업과 환경 이력이 성공으로 표시돼도 사이트는 갱신되지 않는다. 경로 필터 밖의 문서만 바뀌면 후속 실행도 생기지 않는다.
+
+후속 배포가 없다면 위 3단계의 **Run workflow**에서 최신 `main`을 선택해 새 실행을 시작한다. 빌드·검사·업로드를 다시 진행하고 필요한 승인을 거친 뒤 4단계에 따라 실제 게시 여부를 확인한다.
 
 ## Story 추가
 
