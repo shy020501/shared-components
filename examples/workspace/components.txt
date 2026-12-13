@@ -1,0 +1,6 @@
+command_palette
+drag_drop
+file_preview
+resizable_panel
+tree_view
+url_state

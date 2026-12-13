@@ -1,0 +1,22 @@
+{
+  "name": "studio-workspace",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24", "npm": ">=11" },
+  "scripts": {
+    "build": "tsc -p check.json && node --experimental-strip-types --test model.test.mjs && node build.mjs"
+  },
+  "dependencies": {
+    "@dnd-kit/react": "0.5.4",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-resizable-panels": "4.27.3"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "esbuild": "0.28.2",
+    "playwright-core": "1.66.0",
+    "typescript": "6.0.3"
+  }
+}

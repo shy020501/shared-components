@@ -1,0 +1,71 @@
+.studio {
+  --ink: #133c41;
+  --accent: #096358;
+  --sc-dd-accent: var(--accent);
+  --sc-dd-surface: #edf4f2;
+  --sc-panel-track: #ebf2f1;
+  --sc-panel-height: 24rem;
+  --sc-file-preview-height: 12rem;
+  --sc-tree-accent: var(--accent);
+  --sc-tree-selected: #d5f2e7;
+  --sc-command-accent: var(--accent);
+  max-width: 65rem;
+  margin: auto;
+  padding: clamp(.65rem, 2vw, 2rem);
+  color: var(--ink);
+  font: 1rem/1.5 system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+.studio :is(h1, h2, p) { margin: 0; }
+.studio h1 { font-size: 1.9rem; letter-spacing: -.04em; }
+.studio h2 { font-size: 1.15rem; }
+.studio :is(.bar, header, .tools, .summary) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .75rem;
+}
+.studio :is(.bar, header) { justify-content: space-between; padding-bottom: 1rem; }
+.studio .bar { color: var(--accent); letter-spacing: .12em; }
+.studio .summary { font-size: .94rem; }
+.studio .summary span { border-left: 1px solid #90b4ac; padding-left: .75rem; }
+.studio :is(.split, .board) {
+  background: white;
+  border: 1px solid #c4d8d4;
+  border-radius: 1rem;
+  padding: 1rem;
+  margin-bottom: 1rem;
+}
+.studio .tools { color: #46635e; font-size: .9rem; }
+.studio :is(.action, .explorer input) {
+  color: var(--ink);
+  font: inherit;
+  background: white;
+  border: 1px solid #92aca6;
+  border-radius: .5rem;
+  min-height: 44px;
+  padding: .4rem .75rem;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.studio .action { cursor: pointer; }
+.studio .action:hover { background: #eff5f2; }
+.studio .card { padding: .375rem .5rem; border-inline-start: .2rem solid transparent; }
+.studio .card[aria-current="true"] {
+  background: #d5f2e7;
+  border-color: var(--accent);
+  font-weight: bold;
+}
+.studio :is(.action, [data-preview-title], .explorer input):focus-visible {
+  outline: 3px solid #205db9;
+  outline-offset: 2px;
+}
+.studio .explorer { padding: .65rem; }
+.studio .explorer input { display: block; width: 100%; margin: .4rem 0; }
+.studio .preview { max-width: 24rem; margin-inline: auto; padding: .5rem; text-align: center; }
+.studio .split .tools { margin-bottom: .5rem; }
+.studio .board > p { margin-block: .35rem; color: #46635e; }
+@media (max-width: 42rem) {
+  .studio { --sc-panel-height: 38rem; --sc-tree-indent: .5rem; }
+  .studio :is(.board, .split, .preview) { padding: .5rem; }
+}
