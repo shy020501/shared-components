@@ -5,6 +5,7 @@ import chart from '../../fixtures/file_preview/chart.ts?raw'
 import chime from '../../fixtures/file_preview/chime.ts?raw'
 import { settings, type Key, type Settings } from '../../fixtures/file_preview/library'
 import proofLayout from './Proof.tsx?raw'
+import colorKey from './ColorKey.tsx?raw'
 import css from './coast.css?raw'
 
 function fixture(key: Key) {
@@ -26,7 +27,7 @@ const file = new Blob([Uint8Array.from(atob(data), ch => ch.charCodeAt(0))],
 }
 
 export function source(args: Settings, custom: boolean) {
-  const { asset, style, above, verified, download, title, file } = settings(args, custom)
+  const { asset, style, above, verified, download, title, file, labels } = settings(args, custom)
   return `import type { CSSProperties } from 'react'
 import { FilePreview } from '@shared-components/file-preview'
 
@@ -41,16 +42,19 @@ ${Object.entries(style).map(([key, value]) => `      "${key}": ${JSON.stringify(
         <div className="coast-info">
           <strong>${file.name}</strong><span>${file.description}</span>
         </div>`}
-        <FilePreview name="${file.name}" source={file}${verified ? `
+        <FilePreview name="${file.name}" source={file} labels={labels}${verified ? `
           trustedPdf={{ blob: file, verified: true }}` : ''}${download ? ' download' : ''}${custom ? `
-          {...proofLayout(${above}, ${JSON.stringify(file.description)}, ${verified})}` : ''} />
+          {...proofLayout(${above}, ${JSON.stringify(file.description)}, labels)}` : ''} />${verified ? `
+        <ColorKey />` : ''}
       </div>
       <style>{styles}</style>
     </section>
   )
 }
 
-${custom ? proofLayout : ''}
+const labels = ${JSON.stringify(labels, null, 2)}
+
+${custom ? proofLayout : ''}${verified ? colorKey : ''}
 const styles = \`
 ${css.trim()}
 \`

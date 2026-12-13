@@ -67,6 +67,7 @@ export default async function media({ page, openStory, capture }) {
     await choose('PDF')
     if (await page.evaluate(() => navigator.pdfViewerEnabled !== false)) {
       await stage.getByText('PDF 뷰어에 전달했습니다.').waitFor()
+      await stage.getByText(/문서가 보이지 않으면 아래에서 색상값/).waitFor()
       const url = await frame.getAttribute('src')
       assert.equal(await link.getAttribute('href'), url)
       const bytes = await page.evaluate(async src => Array.from(await window.blobAt(src).bytes()), url)
@@ -79,13 +80,15 @@ export default async function media({ page, openStory, capture }) {
       assert.equal(await frame.count(), 0)
     }
     for (const [name, expected] of [
-      ['차단', custom ? '검증한 원본' : '허용되지 않았습니다'],
-      ['미지원', custom ? '편집기' : '지원하지 않습니다'],
-      ['로드 실패', custom ? '읽지 못했습니다' : '불러오지 못했습니다'],
+      ['차단', '허용되지 않았습니다'],
+      ['미지원', '지원하지 않습니다'],
+      ['로드 실패', '불러오지 못했습니다'],
     ]) {
       await choose(name)
       await stage.getByText(expected, { exact: false }).waitFor()
-      assert.equal(await stage.locator('iframe, img, a, figure').count(), 0)
+      assert.equal(await stage.locator('iframe, img, a, figure, details').count(), 0)
+      assert.equal(await stage.locator('.coast-message').count(), Number(custom))
+      assert.doesNotMatch(await stage.innerText(), /다시 선택|편집기|리더/)
       assert.deepEqual((await assets()).live, [])
     }
     assert.equal(await stage.getByRole('alert').count(), 1)
@@ -101,14 +104,24 @@ export default async function media({ page, openStory, capture }) {
 
   // 새 문서에서만 내장 뷰어 비활성 환경을 재현한다.
   await page.addInitScript(() => Object.defineProperty(navigator, 'pdfViewerEnabled', { value: false }))
+  await page.setViewportSize({ width: 390, height: 844 })
   for (const mode of ['default', 'custom']) {
-    await openStory('file-preview--' + mode, { args: 'asset:pdf;download:true' })
-    await stage.getByText(/이 브라우저/).waitFor()
-    assert.equal(await stage.locator('figure,iframe').count(), 0)
-    assert.match(await link.getAttribute('href'), /^blob:/)
-    await capture('file-preview-' + mode + '-no-viewer')
-    await choose('차단')
-    await link.waitFor({ state: 'detached' })
-    assert.deepEqual((await assets()).live, [])
+    for (const download of [false, true]) {
+      const args = download ? 'asset:pdf;download:true' : 'asset:pdf'
+      await openStory('file-preview--' + mode, { args, globals: 'theme:dark' })
+      await stage.getByText(/이 브라우저.*색상값/).waitFor()
+      assert.equal(await stage.locator('figure,iframe').count(), 0)
+      if (download) assert.match(await link.getAttribute('href'), /^blob:/)
+      else assert.equal(await link.count(), 0)
+      assert.deepEqual((await assets()).live, download ? ['application/pdf'] : [])
+      await stage.locator('summary').press('Enter')
+      await stage.getByText('#FF734A').waitFor()
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+      await capture('file-preview-' + mode + '-no-viewer' + (download ? '' : '-no-download'))
+      await choose('차단')
+      await stage.getByText(/허용되지 않았습니다/).waitFor()
+      assert.equal(await stage.locator('a, details').count(), 0)
+      assert.deepEqual((await assets()).live, [])
+    }
   }
 }

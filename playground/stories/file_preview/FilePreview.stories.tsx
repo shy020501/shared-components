@@ -4,6 +4,7 @@ import { useArgs } from 'storybook/preview-api'
 import { FilePreview } from '@shared-components/file-preview'
 import { defaults, keys, library, proof, settings, type Settings } from '../../fixtures/file_preview/library'
 import { example } from '../../shared/example'
+import { ColorKey } from './ColorKey'
 import { proofLayout } from './Proof'
 import { source } from './source'
 import './coast.css'
@@ -32,7 +33,7 @@ const meta = {
   render(args, context) {
     const [, updateArgs] = useArgs<Settings>()
     const custom = context.id === 'file-preview--custom'
-    const { title, asset, file, style, above, verified, download } = settings(args, custom)
+    const { title, asset, file, style, above, verified, download, labels } = settings(args, custom)
     return <section className="coast-library" style={style as CSSProperties}>
       <h1>{title}</h1>
       <div className={custom ? 'coast-split' : undefined}>
@@ -47,10 +48,11 @@ const meta = {
           {!custom && <div className="coast-info">
             <strong>{file.name}</strong><span>{file.description}</span>
           </div>}
-          <FilePreview name={file.name} source={file.blob}
+          <FilePreview name={file.name} source={file.blob} labels={labels}
             trustedPdf={verified ? { blob: proof, verified: true } : undefined}
             download={download}
-            {...(custom && proofLayout(above, file.description, verified))} />
+            {...(custom && proofLayout(above, file.description, labels))} />
+          {verified && <ColorKey />}
         </div>
       </div>
     </section>

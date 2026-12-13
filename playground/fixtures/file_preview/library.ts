@@ -14,7 +14,7 @@ export const library = {
   image: { label: '표지', name: '등대가 보이는 포구.png', description: '붉은 해 아래 돛단배와 줄무늬 등대', blob: media(coast, 'image/png') },
   video: { label: '영상', name: '출항.webm', description: '3초 · 무음 · 해가 뜨고 돛단배가 오른쪽으로 이동합니다.', blob: media(sail, 'video/webm') },
   audio: { label: '음성', name: '시작 알림.wav', description: '3초 · 솔, 시, 레 순으로 높아지는 세 음', blob: chime() },
-  pdf: { label: 'PDF', name: '인쇄 색상표.pdf', description: '검증된 1쪽 문서 · 산호색, 청록색, 모래색', blob: proof },
+  pdf: { label: 'PDF', name: '인쇄 색상표.pdf', description: '검증된 1쪽 문서 · 남색 띠와 세 가지 색면', blob: proof },
   blocked: { label: '차단', name: '색상표 사본.pdf', description: '같은 내용이지만 검증 대상과 다른 Blob', blob: proof.slice(0, proof.size, proof.type) },
   unsupported: { label: '미지원', name: '촬영 메모.txt', description: '미리보기 대상이 아닌 텍스트', blob: new Blob(['새벽 촬영'], { type: 'text/plain' }) },
   broken: { label: '로드 실패', name: '손상된 표지.png', description: '이미지 디코딩에 실패하는 예시', blob: new Blob(['invalid'], { type: 'image/png' }) },
@@ -62,6 +62,15 @@ export function settings(args: Settings, custom: boolean) {
   }
   return {
     asset, file, verified, style,
+    labels: verified ? {
+      pdfUnavailable: '이 브라우저에서 PDF를 열 수 없습니다. 아래에서 색상값을 펼쳐 보세요.',
+      pdfHelp: '문서가 보이지 않으면 아래에서 색상값을 펼쳐 보세요.',
+      error: '문서를 불러오지 못했습니다. 아래에서 색상값을 펼쳐 보세요.',
+    } : {
+      blocked: '검증한 원본과 다른 사본이라 미리보기가 허용되지 않았습니다.',
+      unsupported: '텍스트 파일은 미리보기를 지원하지 않습니다.',
+      error: '파일을 불러오지 못했습니다. 파일 형식과 손상 여부를 확인하세요.',
+    },
     download: args.download === true && downloadable,
     above: args.placement === 'above',
     title: Array.from(title).slice(0, 40).join('') || defaults.title,

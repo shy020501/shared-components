@@ -1,6 +1,6 @@
 import type { FilePreviewProps } from '@shared-components/file-preview'
 
-export function proofLayout(above: boolean, description: string, pdf: boolean):
+export function proofLayout(above: boolean, description: string, labels: NonNullable<FilePreviewProps['labels']>):
   Pick<FilePreviewProps, 'className' | 'renderPreview' | 'renderFallback'> {
   return {
     className: 'coast-proof',
@@ -17,12 +17,7 @@ export function proofLayout(above: boolean, description: string, pdf: boolean):
       </figure>
     },
     renderFallback({ name, reason }) {
-      const hint = {
-        blocked: '검증한 원본만 열 수 있습니다. 원본 PDF를 선택하세요.',
-        unsupported: pdf ? '이 브라우저에서는 PDF 뷰어를 사용할 수 없습니다. 별도 리더로 열어 주세요.'
-          : '텍스트 파일은 편집기에서 확인하세요.',
-        error: '파일을 읽지 못했습니다. 다른 원본을 선택하세요.',
-      }[reason]
+      const hint = reason === 'unsupported' ? labels.pdfUnavailable ?? labels.unsupported : labels[reason]
       return <div className="coast-message">
         <strong>{name}</strong>
         <span>{hint}</span>
