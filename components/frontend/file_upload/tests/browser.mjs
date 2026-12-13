@@ -68,6 +68,46 @@ await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
 const base = `http://127.0.0.1:${server.address().port}/`;
 const errors = [];
 
+async function retainedSignal() {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(10000);
+  page.on("pageerror", error => errors.push(error.message));
+  const cdp = await page.context().newCDPSession(page);
+  await page.goto(base + "?signal");
+  await page.waitForFunction(() => typeof window.add === "function");
+  await page.evaluate(() => {
+    const files = ["live", "queued"].map(name => new File([name], name));
+    window.refs.push(...files.map(file => new WeakRef(file)));
+    window.add(files);
+  });
+  await page.getByText("uploading,queued", { exact: true }).waitFor();
+  await page.evaluate(() => window.display(true));
+  await page.waitForFunction(() => window.signal.aborted);
+  await page.evaluate(() => {
+    window.closeQueue();
+    const file = new File(["stale"], "stale");
+    window.refs.push(new WeakRef(file));
+    window.add([file]);
+  });
+  for (const stage of ["unsettled", "settled"]) {
+    if (stage === "settled") await page.evaluate(() => {
+      window.report(90);
+      window.resolve("late");
+    });
+    await cdp.send("HeapProfiler.collectGarbage");
+    const state = await page.evaluate(() => ({
+      files: window.refs.map(ref => ref.deref()?.name ?? null),
+      starts: window.outside, events: window.events, rejected: window.rejected,
+      reason: window.signal.reason.name,
+    }));
+    assert.deepEqual(state, {
+      files: [null, null, null], starts: ["start"], events: [], rejected: [], reason: "AbortError",
+    }, stage);
+    console.log(stage, state);
+  }
+  await page.close();
+}
+
 async function exercise(cards, width) {
   const page = await browser.newPage({ viewport: { width, height: 720 } });
   page.setDefaultTimeout(10000);
@@ -301,6 +341,7 @@ try {
   await smoke.goto(base + "?smoke");
   await smoke.waitForFunction(() => document.title === "Passed", undefined, { timeout: 10000 });
   await smoke.close();
+  await retainedSignal();
   for (const width of [320, 1100]) {
     for (const cards of [false, true]) await exercise(cards, width);
   }

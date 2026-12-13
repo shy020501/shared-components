@@ -1,4 +1,4 @@
-import { Activity, StrictMode, Suspense, useLayoutEffect, useState } from "react";
+import { Activity, StrictMode, Suspense, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
@@ -43,6 +43,18 @@ function fixture(boundary: string) {
 }
 
 for (const boundary of ["Activity", "Suspense"]) {
+  test(boundary + " discards stale additions when no layout reconnects", async () => {
+    const { queue, jobs, show, onResult } = fixture(boundary);
+    const { add } = queue();
+    show(true);
+    await act(async () => add([file("stale")]));
+    show(false);
+    act(() => add([file("visible")]));
+    expect(jobs.map(job => job.name)).toEqual(["visible"]);
+    expect(queue().items.map(row => row.file.name)).toEqual(["visible"]);
+    expect(onResult).not.toHaveBeenCalled();
+  });
+
   test(boundary + " preserves rows and outstanding execution slots during replacement", async () => {
     const passive = boundary === "Activity";
     const { queue, jobs, show, onResult, onAbort } = fixture(boundary);
@@ -210,4 +222,107 @@ test("Suspense reports a hidden failure once and discards it on actual removal",
     unmount();
     expect(onResult).toHaveBeenCalledTimes(restore ? 1 : 0);
   }
+});
+
+function layoutAdds(multiple: boolean, strict = false) {
+  const calls: string[] = [];
+  const starts: string[] = [];
+  const results: string[] = [];
+  const rejects: string[] = [];
+  let queue!: UploadQueue<number>;
+
+  function Child({ name }: { name: string }) {
+    useLayoutEffect(() => {
+      calls.push(name);
+      queue.add([file(name)]);
+    }, [name]);
+    return null;
+  }
+
+  function Host({ revision, keyed }: { revision: number; keyed: boolean }) {
+    queue = useFileUpload({
+      multiple,
+      concurrency: 4,
+      upload: async f => {
+        starts.push(revision + ":" + f.name);
+        return revision;
+      },
+      onResult: e => results.push(e.id + ":" + (e.status === "cancelled" ? e.reason : e.status)),
+      onReject: e => rejects.push(e.code),
+    });
+    useLayoutEffect(() => {
+      calls.push("parent" + revision);
+      queue.add([file("parent" + revision)]);
+    }, [revision]);
+    return <Child key={keyed ? revision : 0} name={"child" + revision} />;
+  }
+
+  function view(hidden: boolean, revision: number, keyed: boolean) {
+    const boundary = <Activity mode={hidden ? "hidden" : "visible"}>
+      <Host revision={revision} keyed={keyed} />
+    </Activity>;
+    return strict ? <StrictMode>{boundary}</StrictMode> : boundary;
+  }
+  const { rerender, unmount } = render(view(false, 1, false));
+  return { calls, starts, results, rejects, unmount,
+    names: () => queue.items.map(item => item.file.name),
+    hide: () => rerender(view(true, 1, false)),
+    reveal: (keyed: boolean) => rerender(view(false, 2, keyed)) };
+}
+
+for (const multiple of [false, true]) {
+  test.each([false, true])("child then parent add in FIFO order on mount and reveal, multiple=" +
+    multiple + " keyed=%s", async keyed => {
+    const probe = layoutAdds(multiple);
+    await act(async () => {});
+    expect(probe.calls).toEqual(["child1", "parent1"]);
+    expect(probe.starts).toEqual(["1:child1", "1:parent1"]);
+    expect(probe.names()).toEqual(multiple ? probe.calls : ["parent1"]);
+    expect(probe.results).toEqual([multiple ? "1:success" : "1:replace", "2:success"]);
+    probe.hide();
+    probe.reveal(keyed);
+    await act(async () => {});
+    expect(probe.calls).toEqual(["child1", "parent1", "child2", "parent2"]);
+    expect(probe.starts).toEqual(["1:child1", "1:parent1", "2:child2", "2:parent2"]);
+    expect(probe.names()).toEqual(multiple ? probe.calls : ["parent2"]);
+    expect(probe.results.slice(2)).toEqual([multiple ? "3:success" : "3:replace", "4:success"]);
+    expect(probe.rejects).toEqual([]);
+  });
+
+  test("StrictMode replays child and parent effects without duplicate transfers, multiple=" +
+    multiple, async () => {
+    const probe = layoutAdds(multiple, true);
+    await act(async () => {});
+    expect(probe.starts).toEqual(["1:child1", "1:parent1"]);
+    expect(probe.results).toEqual([multiple ? "1:success" : "1:replace", "2:success"]);
+    expect(probe.rejects).toEqual([]);
+  });
+}
+
+test("unmount discards input waiting for the first layout commit", async () => {
+  const probe = layoutAdds(false);
+  probe.unmount();
+  await act(async () => {});
+  expect(probe.starts).toEqual([]);
+  expect(probe.results).toEqual([]);
+  expect(probe.rejects).toEqual([]);
+});
+
+test("a guarded child addition survives StrictMode replay", async () => {
+  const upload = vi.fn(async () => 1);
+  function Child({ add }: { add: UploadQueue<number>["add"] }) {
+    const added = useRef(false);
+    useLayoutEffect(() => {
+      if (!added.current) add([file("once")]);
+      added.current = true;
+    }, [add]);
+    return null;
+  }
+  function Parent() {
+    const queue = useFileUpload({ upload });
+    return <Child add={queue.add} />;
+  }
+  render(<StrictMode><Parent /></StrictMode>);
+  await act(async () => {});
+  expect(upload).toHaveBeenCalledTimes(1);
 });

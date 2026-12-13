@@ -4,6 +4,10 @@ import type { UploadItem, UploadOptions, UploadQueue, UploadResult } from "./typ
 
 type Attempt = { id: string; attempt: number; controller: AbortController };
 
+// The default abort reason can capture the cleanup stack, including saved rows.
+// Create it outside React so a retained signal cannot keep those files alive.
+const abortReason = Object.freeze(new DOMException("Upload cancelled", "AbortError"));
+
 // A retained progress callback should not keep the queue alive after settlement.
 function reporter(update: (n: number | null) => void) {
   let current: typeof update | undefined = update;
@@ -27,6 +31,7 @@ class Queue<R> {
   private detached = false;
   private deferred: UploadResult<R>[] = [];
   private batches: File[][] = [];
+  private waiting = false;
   private nextId = 0;
   private nextRejection = 0;
   private replacing = false;
@@ -81,6 +86,8 @@ class Queue<R> {
       deferred.push(event);
       return { ...row, ...event };
     });
+    const staged = this.waiting ? this.batches : undefined;
+    this.waiting = false;
     this.batches = [];
     this.pending = [];
     this.items = [];
@@ -88,8 +95,13 @@ class Queue<R> {
     this.deferred = [];
     this.publish();
     // Keep only execution slots until their individual promises settle.
-    for (const job of this.running) job.controller.abort();
+    for (const job of this.running) job.controller.abort(abortReason);
     return () => {
+      // A guarded child may skip the second setup in a StrictMode replay.
+      if (staged?.length && !this.batches.length) {
+        this.batches = staged;
+        this.waiting = true;
+      }
       this.items = items;
       this.pending = pending;
       this.rejections = rejections;
@@ -104,29 +116,38 @@ class Queue<R> {
   }
 
   add = (files: Iterable<File>) => {
-    if (!this.options) return;
     const batch = [...files];
     for (const file of batch) {
       // Use the native getter so files from another window are also accepted.
       Reflect.get(File.prototype, "name", file);
     }
-    // Child layout effects run before the owning hook's first layout effect.
-    // Wait until the commit (including a StrictMode replay) is complete.
-    if (!this.visible) {
-      queueMicrotask(() => { if (this.visible) this.add(batch); });
+    // One FIFO covers child and parent effects, as well as observer re-entry.
+    const batches = this.batches;
+    batches.push(batch);
+    if (batches.length > 1) return;
+    if (this.visible) {
+      this.drain(batches);
       return;
     }
-    // A replacement observer may synchronously submit another selection.
-    this.batches.push(batch);
-    if (this.batches.length > 1) return;
-    while (this.batches.length) {
-      try {
-        this.admit(this.batches[0]!);
-      } finally {
-        this.batches.shift();
-      }
-    }
+    // Child layout effects can precede the owner's initial or reconnect setup.
+    // The owner must commit before this turn ends, or the additions expire.
+    this.waiting = true;
+    queueMicrotask(() => {
+      if (this.batches === batches) this.waiting = false;
+      this.drain(batches);
+    });
   };
+
+  private drain(batches: File[][]) {
+    try {
+      for (const batch of batches) {
+        if (!this.visible || this.batches !== batches) break;
+        this.admit(batch);
+      }
+    } finally {
+      batches.length = 0;
+    }
+  }
 
   private admit(files: File[]) {
     const options = this.options;
@@ -174,7 +195,7 @@ class Queue<R> {
     });
     try {
       this.publish();
-      for (const job of this.running) job.controller.abort();
+      for (const job of this.running) job.controller.abort(abortReason);
       for (const event of events) this.result(event);
     } finally {
       this.items = [];
@@ -198,7 +219,7 @@ class Queue<R> {
     }
     if (!open) return;
     for (const job of this.running) {
-      if (job.id === id && job.attempt === row.attempt) job.controller.abort();
+      if (job.id === id && job.attempt === row.attempt) job.controller.abort(abortReason);
     }
     this.result(event);
   }

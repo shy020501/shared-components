@@ -1,4 +1,4 @@
-import { Suspense, useEffect, type ReactNode } from "react";
+import { Activity, StrictMode, Suspense, useEffect, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { FileUpload, useFileUpload, type UploadOptions, type UploadResult } from "@shared-components/file-upload";
 import { Cards, verify } from "./basic";
@@ -64,6 +64,22 @@ function RetainedInput() {
   return <div {...dropProps}><input aria-label="파일 선택" {...inputProps} /></div>;
 }
 
+// Keep only public controls and a pending transport, never the files or rows.
+function SignalProbe() {
+  const { add, items } = useFileUpload<string>({
+    multiple: true,
+    concurrency: 1,
+    upload: (_, { signal, report }) => new Promise(resolve => {
+      outside.push("start");
+      Object.assign(window, { signal, report, resolve });
+    }),
+    onResult: e => { events.push(e); },
+    onReject: e => { rejected.push(e.code); },
+  });
+  useEffect(() => { Object.assign(window, { add }); }, [add]);
+  return <output>{items.map(row => row.status).join(",")}</output>;
+}
+
 function Block({ hidden }: { hidden: boolean }) {
   if (hidden) throw new Promise(() => {});
   return null;
@@ -71,6 +87,13 @@ function Block({ hidden }: { hidden: boolean }) {
 
 if (params.has("smoke")) {
   void verify().then(() => { document.title = "Passed"; });
+} else if (params.has("signal")) {
+  const root = createRoot(document.getElementById("root")!);
+  const display = (hidden: boolean) => root.render(
+    <StrictMode><Activity mode={hidden ? "hidden" : "visible"}><SignalProbe /></Activity></StrictMode>,
+  );
+  display(false);
+  Object.assign(window, { events, rejected, refs, outside, display, closeQueue: () => root.unmount() });
 } else {
   const root = createRoot(document.getElementById("root")!);
   const view = params.has("retained") ? <RetainedInput /> : params.has("cards") ? <Cards {...options} /> :
