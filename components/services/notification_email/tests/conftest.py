@@ -18,7 +18,12 @@ def loopback_only(monkeypatch):
         return connect(address, *args, **kwargs)
 
     monkeypatch.setattr(socket, "create_connection", local)
-    monkeypatch.setattr(socket, "getfqdn", lambda: "client.example.invalid")
+
+    def unexpected_lookup(*args):
+        pytest.fail("unexpected local host lookup")
+
+    for name in ("getfqdn", "gethostbyaddr", "gethostbyname"):
+        monkeypatch.setattr(socket, name, unexpected_lookup)
     return opened
 
 

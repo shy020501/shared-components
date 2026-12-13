@@ -26,9 +26,48 @@ class Capture:
     commands: list[bytes] = field(default_factory=list)
     bodies: list[bytes] = field(default_factory=list)
     authenticated: bool = False
+    inline: bool = False
+    responses: int = 0
     connections: int = 0
     active: int = 0
     closed_by_peer: bool = False
+
+
+def large_reply(code, size):
+    # 128 lines of 512 bytes including CRLF. Vary each limit separately.
+    if size == "lines":
+        return (code + b"-a\r\n") * 128 + code + b" ok\r\n"
+    last = 507 if size == "bytes" else 506
+    return (code + b"-" + b"a" * 506 + b"\r\n") * 127 + code + b" " + b"b" * last + b"\r\n"
+
+
+def authenticate(conn, stream, capture, args, scenario):
+    method, _, token = args.partition(b" ")
+    capture.inline = bool(token)
+    if not token:
+        conn.sendall(b"334 \r\n")
+        token = stream.readline()
+    capture.responses += 1
+    if method == b"PLAIN":
+        password = b"password-marker"
+        if scenario.startswith("plain-"):
+            password = b"x" * int(scenario.split("-")[1])
+        capture.authenticated = base64.b64decode(token) == b"\x00user-marker\x00" + password
+    else:
+        assert method == b"LOGIN"
+        conn.sendall(b"334 UGFzc3dvcmQ6\r\n")
+        capture.responses += 1
+        expected_user = b"x" * 400 if scenario == "long_login" else b"user-marker"
+        capture.authenticated = (
+            base64.b64decode(token) == expected_user
+            and base64.b64decode(stream.readline()) == b"password-marker"
+        )
+    if scenario.startswith("extra_"):
+        conn.sendall(b"334 UGFzc3dvcmQ6\r\n")
+        if stream.readline():
+            capture.responses += 1
+        return
+    conn.sendall(b"235 ok\r\n" if capture.authenticated else b"535 " + ECHO + b"\r\n")
 
 
 def serve(listener, context, capture, security, scenario, rcpt):
@@ -44,7 +83,12 @@ def serve(listener, context, capture, security, scenario, rcpt):
             stream = stack.enter_context(conn.makefile("rb"))
             if scenario == "early_disconnect":
                 return
-            conn.sendall(b"220 mail.example.invalid\r\n")
+            if scenario == "initial_bytes":
+                conn.sendall(large_reply(b"220", "bytes"))
+            elif scenario == "initial":
+                conn.sendall(large_reply(b"220", "lines"))
+            else:
+                conn.sendall(b"220 mail.example.invalid\r\n")
             recipients = iter(rcpt)
             while line := stream.readline():
                 command, _, args = line.rstrip(b"\r\n").partition(b" ")
@@ -56,11 +100,14 @@ def serve(listener, context, capture, security, scenario, rcpt):
                 normalized = prefix.lower() + sep + rest if sep else line.strip()
                 capture.commands.append(verb if verb == b"AUTH" else normalized)
                 if verb == b"EHLO":
+                    if scenario == "post_tls" and secure or scenario == "before_tls" and not secure:
+                        conn.sendall(large_reply(b"250", "lines"))
+                        continue
                     if not secure:
                         flags = b"AUTH PLAIN" if scenario == "no_upgrade" else b"STARTTLS"
                     elif scenario == "no_auth":
                         flags = b"SIZE 1000000"
-                    elif scenario == "login":
+                    elif scenario in ("login", "extra_login", "long_login"):
                         flags = b"AUTH LOGIN"
                     else:
                         flags = b"AUTH PLAIN LOGIN"
@@ -71,20 +118,8 @@ def serve(listener, context, capture, security, scenario, rcpt):
                     conn = stack.enter_context(context.wrap_socket(conn, server_side=True))
                     stream = stack.enter_context(conn.makefile("rb"))
                 elif verb == b"AUTH":
-                    method, token = args.split()
-                    if method == b"PLAIN":
-                        expected = b"\x00user-marker\x00password-marker"
-                        capture.authenticated = base64.b64decode(token) == expected
-                    else:
-                        assert method == b"LOGIN"
-                        conn.sendall(b"334 UGFzc3dvcmQ6\r\n")
-                        capture.authenticated = (
-                            base64.b64decode(token) == b"user-marker"
-                            and base64.b64decode(stream.readline()) == b"password-marker"
-                        )
-                    conn.sendall(
-                        b"235 ok\r\n" if capture.authenticated else b"535 " + ECHO + b"\r\n"
-                    )
+                    assert len(line) <= 512
+                    authenticate(conn, stream, capture, args, scenario)
                 elif verb == b"MAIL":
                     conn.sendall(b"553 denied\r\n" if scenario == "mail" else b"250 ok\r\n")
                 elif verb == b"RCPT":
@@ -93,6 +128,9 @@ def serve(listener, context, capture, security, scenario, rcpt):
                         return
                     conn.sendall(str(code).encode() + b" " + ECHO + b"\r\n")
                 elif verb == b"DATA":
+                    if scenario.startswith("prompt-"):
+                        conn.sendall(large_reply(b"354", scenario.split("-")[1]))
+                        continue
                     if scenario == "no_prompt":
                         return
                     if scenario == "refuse_prompt":
@@ -113,19 +151,39 @@ def serve(listener, context, capture, security, scenario, rcpt):
                         return
                     if scenario == "stall":
                         continue
-                    if scenario == "bad_reply":
+                    if scenario.startswith("final-"):
+                        conn.sendall(large_reply(b"250", scenario.split("-")[1]))
+                    elif scenario == "bad_reply":
                         conn.sendall(b"250-incomplete\r\n450 unrelated\r\n")
                     elif scenario == "refuse_body":
                         conn.sendall(b"451 " + ECHO + b"\r\n")
                     else:
                         conn.sendall(b"250 queued\r\n")
                 elif verb == b"QUIT":
+                    if scenario == "large_quit":
+                        conn.sendall(large_reply(b"221", "lines"))
+                        continue
                     if scenario == "quit":
                         return
                     conn.sendall(b"221 bye\r\n")
                 else:
                     raise AssertionError("unexpected SMTP command")
             capture.closed_by_peer = True
+    except ConnectionResetError:
+        # Over-limit replies can leave unread bytes in the client's receive queue.
+        if scenario not in (
+            "prompt-bytes",
+            "final-bytes",
+            "initial",
+            "initial_bytes",
+            "before_tls",
+            "post_tls",
+            "prompt-lines",
+            "final-lines",
+            "large_quit",
+        ):
+            raise
+        capture.closed_by_peer = True
     except ssl.SSLError:
         if scenario != "bad_cert":
             raise
@@ -194,9 +252,9 @@ def test_submission(certificates, security, scenario, html):
     )
     assert capture.authenticated
     assert capture.commands == (
-        ([b"ehlo client.example.invalid", b"STARTTLS"] if security == "starttls" else [])
+        ([b"ehlo [127.0.0.1]", b"STARTTLS"] if security == "starttls" else [])
         + [
-            b"ehlo client.example.invalid",
+            b"ehlo [127.0.0.1]",
             b"AUTH",
             b"mail from:<notify@example.invalid>",
             b"rcpt to:<a@example.invalid>",
@@ -324,3 +382,114 @@ def test_repeated_submissions(certificates, check_cleanup_and_secrets):
             assert capture.connections == 1 and capture.active == 0
             assert len(capture.bodies) == (0 if scenario == "refuse_prompt" else 1)
         assert results == ["unknown", "accepted", "rejected", "accepted"]
+
+
+@pytest.mark.parametrize(
+    "subject",
+    [
+        "  정상 제목",
+        "   ",
+        "안내 " + ("일정 안내 " * 16).rstrip(),
+        "  Hello  알림 " * 12,
+        "literal =?xyz?B? syntax",
+        "상태 =?utf-8?Q?",
+    ],
+)
+@pytest.mark.parametrize("security", ["tls", "starttls"])
+def test_header_round_trip(certificates, subject, security):
+    cert = certificates[0]
+    message = replace(
+        MESSAGE,
+        sender="tag=?literal?Q?@example.invalid",
+        recipients=("a=?tag?q?@example.invalid", "a+b!$%&'*^_~@unit.invalid"),
+        subject=subject,
+    )
+    with smtp(cert, security) as (endpoint, capture):
+        result = SmtpSender(*endpoint, security=security, ca_file=cert[0]).send(message)
+    assert result.status == "accepted"
+    assert capture.commands[-5:-2] == [
+        f"mail from:<{message.sender}>".encode(),
+        *(f"rcpt to:<{addr}>".encode() for addr in message.recipients),
+    ]
+    (raw,) = capture.bodies
+    parsed = BytesParser(policy=policy.default).parsebytes(raw)
+    assert parsed["Subject"] == subject
+    assert parsed["From"].addresses[0].addr_spec == message.sender
+    assert tuple(a.addr_spec for a in parsed["To"].addresses) == message.recipients
+
+
+@pytest.mark.parametrize(("size", "inline"), [(359, True), (360, False), (400, False)])
+def test_plain_command_length(certificates, size, inline):
+    cert = certificates[0]
+    with smtp(cert, scenario=f"plain-{size}") as (endpoint, capture):
+        sender = SmtpSender(
+            *endpoint, ca_file=cert[0], username=AUTH["username"], password="x" * size
+        )
+        result = sender.send(MESSAGE)
+    assert result.status == "accepted"
+    assert capture.inline == inline and capture.authenticated
+    assert capture.responses == capture.commands.count(b"AUTH") == len(capture.bodies) == 1
+
+
+@pytest.mark.parametrize(("scenario", "expected"), [("extra_plain", 1), ("extra_login", 2)])
+def test_no_repeated_credentials(certificates, scenario, expected):
+    cert = certificates[0]
+    with smtp(cert, scenario=scenario) as (endpoint, capture):
+        result = SmtpSender(*endpoint, ca_file=cert[0], **AUTH).send(MESSAGE)
+    assert result.status == "failed" and result.error == "authentication"
+    assert capture.authenticated and capture.responses == expected
+    assert capture.commands.count(b"AUTH") == 1
+    assert not capture.bodies and capture.closed_by_peer
+
+
+@pytest.mark.parametrize(
+    ("scenario", "status", "count"),
+    [
+        ("initial", "failed", 0),
+        ("initial_bytes", "failed", 0),
+        ("post_tls", "failed", 0),
+        ("prompt-bytes", "failed", 0),
+        ("prompt-lines", "failed", 0),
+        ("final-exact", "partial", 1),
+        ("final-bytes", "unknown", 1),
+        ("final-lines", "unknown", 1),
+        ("large_quit", "partial", 1),
+        ("large_quit", "accepted", 1),
+    ],
+)
+@pytest.mark.parametrize("security", ["tls", "starttls"])
+def test_reply_budget(certificates, scenario, status, count, security):
+    cert = certificates[0]
+    rcpt = (250, 250) if status == "accepted" else (550, 250)
+    with smtp(cert, security, scenario, rcpt) as (endpoint, capture):
+        result = SmtpSender(*endpoint, security=security, ca_file=cert[0]).send(MESSAGE)
+    assert result.status == status
+    assert len(capture.bodies) == count and capture.closed_by_peer
+    if scenario.startswith(("prompt-", "final-")) or status == "partial":
+        assert result.recipients[0] == RecipientResult(0, "rejected", 550)
+    if status in ("failed", "unknown"):
+        assert result.recipients[1] == RecipientResult(1, status, None)
+    else:
+        assert result.recipients[1] == RecipientResult(1, "accepted", 250)
+
+
+def test_long_login_command(certificates):
+    cert = certificates[0]
+    with smtp(cert, scenario="long_login") as (endpoint, capture):
+        sender = SmtpSender(
+            *endpoint, ca_file=cert[0], username="x" * 400, password=AUTH["password"]
+        )
+        result = sender.send(MESSAGE)
+    assert result.status == "accepted"
+    assert not capture.inline and capture.authenticated
+    assert capture.responses == 2
+    assert capture.commands.count(b"AUTH") == len(capture.bodies) == 1
+
+
+def test_pre_upgrade_reply_limit(certificates):
+    cert = certificates[0]
+    with smtp(cert, "starttls", "before_tls") as (endpoint, capture):
+        result = SmtpSender(*endpoint, security="starttls", ca_file=cert[0]).send(MESSAGE)
+    assert result.status == "failed" and result.error == "starttls"
+    assert capture.commands == [b"ehlo [127.0.0.1]"]
+    assert not capture.bodies and capture.closed_by_peer

@@ -96,6 +96,8 @@ def test_boundaries():
             "x@" + "a" * 64 + ".invalid",
             "x@" + ("a" * 62 + ".") * 4 + "z",
             "=?utf-8?q?secret?=@test.invalid",
+            "=??q?notice?=@unit.invalid",
+            "=??q?=09@unit.invalid",
         ]
     ]
     + [
@@ -107,6 +109,8 @@ def test_boundaries():
             "a@b",
             ("a@b", "a@B"),
             ("a@b", None),
+            ("=??q?Ab?=@unit.invalid", "Ab@unit.invalid"),
+            ("=?xyz?Q?@unit.invalid", "abc?=@unit.invalid"),
             ("a@b\nsecret",),
         ]
     ]
@@ -125,6 +129,11 @@ def test_boundaries():
             "secret\u2029",
             "secret\ud800",
             "=?utf-8?q?secret=0D=0ABcc=3A?=",
+            "=??q?A=09B?=",
+            "=?utf 8?q?notice?=",
+            "=??q?=09",
+            "=??B?CQ==?=",
+            "=?utf-8?Q?=0A",
         ]
     ]
     + [{"text": None}, {"html": 123}, {"html": "\udfff"}, {"text": "\ud800"}],

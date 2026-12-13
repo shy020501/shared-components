@@ -5,8 +5,9 @@ import smtplib
 import ssl
 import threading
 from contextlib import suppress
+from email.header import Header
 from email.message import EmailMessage
-from email.policy import SMTP
+from email.policy import SMTP, compat32
 from email.utils import formatdate
 from pathlib import Path
 from typing import BinaryIO
@@ -17,12 +18,15 @@ from ._message import Email, RecipientResult, SendResult, _domain, _Outcome
 def _mime(message: Email) -> bytes:
     mail = EmailMessage(policy=SMTP)
     mail["Date"] = formatdate(usegmt=True)
-    mail["From"] = message.sender
-    mail["To"] = ", ".join(message.recipients)
-    mail["Subject"] = message.subject
     mail.set_content(message.text, charset="utf-8", cte="base64")
     if message.html is not None:
         mail.add_alternative(message.html, subtype="html", charset="utf-8", cte="base64")
+    # Encode the complete subject, including leading spaces. The default
+    # header folder can lose spaces between encoded words on Python 3.10.
+    mail.policy = compat32.clone(linesep="\r\n")
+    mail["From"] = message.sender
+    mail["To"] = ", ".join(message.recipients)
+    mail["Subject"] = Header(message.subject, "utf-8", header_name="Subject")
     return mail.as_bytes()
 
 
@@ -58,18 +62,41 @@ class _Replies:
     def __init__(self, stream: BinaryIO):
         self.stream = stream
         self.continuation: bytes | None = None
+        self._reset()
+
+    def _reset(self) -> None:
+        self.remaining_bytes = 64 * 1024
+        self.remaining_lines = 128
 
     def readline(self, limit: int) -> bytes:
-        line = self.stream.readline(limit)
+        if not self.remaining_lines or not self.remaining_bytes:
+            raise smtplib.SMTPServerDisconnected("SMTP reply limit exceeded")
+        line = self.stream.readline(min(limit, self.remaining_bytes))
+        self.remaining_bytes -= len(line)
+        self.remaining_lines -= 1
         if not re.fullmatch(rb"[2-5][0-9]{2}(?:[ -][^\r\n]*)?\r\n", line) or (
             self.continuation is not None and line[:3] != self.continuation
         ):
             raise smtplib.SMTPServerDisconnected("invalid SMTP reply")
         self.continuation = line[:3] if line[3:4] == b"-" else None
+        if self.continuation is None:
+            self._reset()
         return line
 
     def close(self) -> None:
         self.stream.close()
+
+
+class _SMTP(smtplib.SMTP):
+    def getreply(self) -> tuple[int, bytes]:
+        # smtplib creates a fresh stream for the greeting and after STARTTLS.
+        if self.file is None:
+            self.file = _Replies(self.sock.makefile("rb"))
+        return super().getreply()
+
+
+class _SMTP_SSL(smtplib.SMTP_SSL, _SMTP):
+    """Use the same bounded reply reader for implicit TLS."""
 
 
 def _authenticate(client: smtplib.SMTP, username: str, password: str) -> bool:
@@ -77,12 +104,25 @@ def _authenticate(client: smtplib.SMTP, username: str, password: str) -> bool:
     methods = client.esmtp_features.get("auth", "").upper().split()
     client.user, client.password = username, password
     if "PLAIN" in methods:
-        code, _ = client.auth("PLAIN", client.auth_plain)
+        method, respond, remaining = "PLAIN", client.auth_plain, 1
+        initial_size = len(username) + len(password) + 2
     elif "LOGIN" in methods:
-        code, _ = client.auth("LOGIN", client.auth_login)
+        method, respond, remaining = "LOGIN", client.auth_login, 2
+        initial_size = len(username)
     else:
         return False
-    return code == 235
+
+    def once(challenge: bytes | None = None) -> str:
+        nonlocal remaining
+        if not remaining:
+            raise smtplib.SMTPException("unexpected authentication challenge")
+        remaining -= 1
+        return respond(challenge)
+
+    # Both command prefixes occupy 11 bytes. Include CRLF and base64 padding.
+    inline = 11 + 4 * ((initial_size + 2) // 3) + 2 <= 512
+    code, _ = client.auth(method, once, initial_response_ok=inline)
+    return code == 235 and not remaining
 
 
 class SmtpSender:
@@ -143,9 +183,11 @@ class SmtpSender:
             return SendResult(status, results, error)
 
         if self._security == "tls":
-            client = smtplib.SMTP_SSL(timeout=self._timeout, context=self._context)
+            client = _SMTP_SSL(
+                local_hostname="[127.0.0.1]", timeout=self._timeout, context=self._context
+            )
         else:
-            client = smtplib.SMTP(timeout=self._timeout)
+            client = _SMTP(local_hostname="[127.0.0.1]", timeout=self._timeout)
         # Python 3.10 uses the constructor host for SNI even with explicit connect().
         client._host = self._host
         stage = "connect"
@@ -153,13 +195,16 @@ class SmtpSender:
         try:
             if client.connect(self._host, self._port)[0] != 220:
                 return finish("failed", stage)
+            # Pass an explicit placeholder to avoid implicit FQDN lookups during
+            # construction, then greet with the address of the connected socket.
+            local_ip = client.sock.getsockname()[0]
+            client.local_hostname = f"[IPv6:{local_ip}]" if ":" in local_ip else f"[{local_ip}]"
             if self._security == "starttls":
                 stage = "starttls"
                 client.starttls(context=self._context)
             stage = "greeting"
             if client.ehlo()[0] != 250:
                 return finish("failed", stage)
-            client.file = _Replies(client.file)
             if self._username is not None and self._password is not None:
                 stage = "authentication"
                 if not _authenticate(client, self._username, self._password):

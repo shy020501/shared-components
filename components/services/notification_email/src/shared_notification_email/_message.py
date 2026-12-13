@@ -5,7 +5,9 @@ from typing import Literal, Protocol
 _ATOM = re.compile(r"[a-zA-Z0-9!#$%&'*+/=?^_`{|}~-]+")
 _LABEL = re.compile(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
-_ENCODED_WORD = re.compile(r"=\?[^\s?]+\?[bBqQ]\?")
+# The email parser accepts empty/invalid charset names. An initial =XX
+# escape can also trigger decoding even without a closing ?=.
+_ENCODED_WORD = re.compile(r"=\?[^?]*\?[bBqQ]\?(?:=[0-9a-fA-F]{2}|[^?]*\?=)")
 
 _Outcome = Literal["accepted", "rejected", "failed", "unknown"]
 
@@ -20,7 +22,6 @@ def _mailbox(value: str) -> tuple[str, str]:
         if (
             len(local) <= 64
             and all(_ATOM.fullmatch(atom) for atom in local.split("."))
-            and not _ENCODED_WORD.search(local)
             and _domain(domain)
         ):
             return local, domain.lower()
@@ -45,7 +46,10 @@ class Email:
             raise ValueError("expected a nonempty tuple of recipients")
         if len({_mailbox(address) for address in self.recipients}) != len(self.recipients):
             raise ValueError("duplicate recipient")
-        # The email header parser decodes encoded words supplied as plain strings.
+        # Two individually harmless addresses can form one encoded word
+        # across the comma in the serialized To field.
+        if _ENCODED_WORD.search(self.sender) or _ENCODED_WORD.search(", ".join(self.recipients)):
+            raise ValueError("ambiguous mailbox header")
         if (
             not _utf8(self.subject)
             or _CONTROL.search(self.subject)
