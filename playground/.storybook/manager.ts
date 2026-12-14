@@ -1,14 +1,33 @@
-import { createElement, startTransition, useEffect, useState } from 'react'
+import { createElement, startTransition, useEffect, useState, useSyncExternalStore } from 'react'
 import { flushSync } from 'react-dom'
-import { addons, types, useStorybookState } from 'storybook/manager-api'
+import { addons, types, useStorybookState, type StoryEntry } from 'storybook/manager-api'
+import { Source } from '@storybook/addon-docs/blocks'
+import { styled } from 'storybook/theming/emotion'
 import { create } from 'storybook/theming/create'
 import { codePanel, type CodeSnapshot } from '../shared/example'
 import { mark } from './mark'
 
+const CodeArea = styled.div({
+  height: '100%',
+  // Let long TSX scroll while keeping Source's Copy button in the panel.
+  '> :only-child': {
+    margin: 0, height: '100%', boxShadow: 'none',
+    display: 'grid', gridTemplateRows: 'minmax(0, 1fr) auto', gridTemplateColumns: 'minmax(0, 1fr)',
+  },
+})
+
+function isText(control: unknown) {
+  return control === 'text' ||
+    (typeof control === 'object' && control !== null && 'type' in control && control.type === 'text')
+}
+
 // Controls use primitives and ordered lists of primitives. A reset may omit
 // an undefined value or restore a field in a different insertion order.
-function sameArgs(current: CodeSnapshot['args'], rendered: CodeSnapshot['args']) {
+function sameArgs(story: Pick<StoryEntry, 'args' | 'argTypes'>, rendered: CodeSnapshot['args']) {
+  const current = story.args ?? {}
   return Object.keys({ ...current, ...rendered }).every(key => {
+    // Only conditional controls can disappear. Their controlling args are always present.
+    if (!Object.hasOwn(rendered, key) && story.argTypes?.[key]?.if) return true
     const a = current[key]
     const b = rendered[key]
     return Object.is(a, b) || (Array.isArray(a) && Array.isArray(b)
@@ -23,51 +42,56 @@ addons.register(controlsSync, api => {
   const pending = new Map<string, { count: number; text: Map<string, string> }>()
   const refresh = () => void api.setAddonState<number>(controlsSync, (revision = 0) => revision + 1)
 
-  // Keep addon-docs' renderer, highlighting and Copy. Its own panel accepts
-  // every snippet with the same story ID, including intermediate IME edits.
   const docsId = 'storybook/docs/panel'
-  let latest: CodeSnapshot | undefined
+  let latest: (CodeSnapshot & { renderKey: number }) | undefined
+  const subscribers = new Set<() => void>()
+  function subscribe(notify: () => void) {
+    subscribers.add(notify)
+    return () => subscribers.delete(notify)
+  }
+  function publish(snapshot: typeof latest) {
+    latest = snapshot
+    subscribers.forEach(notify => notify())
+  }
   api.on(codePanel, (snapshot: CodeSnapshot) => {
     const current = api.getCurrentStoryData()
-    if (current?.type !== 'story' || current.id !== snapshot.id || !current.parameters) return
+    if (current?.type !== 'story' || current.id !== snapshot.id) return
     if (latest && latest.id === snapshot.id && latest.revision >= snapshot.revision) return
-    latest = snapshot
-    const { parameters } = current
-    const { docs } = parameters
-    void api.updateStory(current.id, {
-      parameters: { ...parameters, docs: { ...docs, source: { ...docs.source, code: snapshot.code } } },
-    })
-    refresh()
+    // Reset can commit the same code twice. Advance the last accepted revision
+    // without remounting the highlighter and losing scroll or keyboard focus.
+    const renderKey = latest?.id === snapshot.id && latest.code === snapshot.code
+      ? latest.renderKey : snapshot.revision
+    publish({ ...snapshot, renderKey })
   })
   api.on('storyPrepared', ({ id }: { id: string }) => {
     if (api.getCurrentStoryData()?.id !== id) return
     // A new preview supplies its full args, even if the old one was unloaded
     // before it could acknowledge an edit.
     pending.delete(id)
-    latest = undefined
+    publish(undefined)
     // Preserve links and sessions that selected the original docs panel.
     if (api.getSelectedPanel() === docsId) api.setSelectedPanel(codePanel)
   })
 
-  function HighlightedCode() {
+  function HighlightedCode({ code }: { code: string }) {
     // Storybook 11.0.5 starts with an empty highlighter. Reveal this fresh
     // instance at transition priority, after its mount effects.
     const [ready, setReady] = useState(false)
     useEffect(() => {
       startTransition(() => setReady(true))
     }, [])
-    const panel = api.getElements(types.PANEL)[docsId]
-    return createElement('div', { hidden: !ready, style: { height: '100%' } }, panel.render({ active: true }))
+    return createElement(CodeArea, { hidden: !ready }, createElement(Source, { code, language: 'tsx', format: false }))
   }
   function CurrentCode() {
     const { storyId } = useStorybookState()
+    const snapshot = useSyncExternalStore(subscribe, () => latest)
     const current = api.getCurrentStoryData()
     // Acknowledgements and canvas commits can arrive in either order.
-    if (current?.type !== 'story' || current.id !== storyId || latest?.id !== storyId
-        || pending.has(storyId) || !sameArgs(current.args ?? {}, latest.args)) {
+    if (current?.type !== 'story' || current.id !== storyId || snapshot?.id !== storyId
+        || pending.has(storyId) || !sameArgs(current, snapshot.args)) {
       return createElement('p', { role: 'status' }, '예제 코드 준비 중…')
     }
-    return createElement(HighlightedCode, { key: latest.revision })
+    return createElement(HighlightedCode, { key: snapshot.renderKey, code: snapshot.code })
   }
   addons.add(codePanel, {
     type: types.PANEL,
@@ -89,7 +113,7 @@ addons.register(controlsSync, api => {
     if (!updatedArgs && !argNames) edits.text.clear()
     const values = updatedArgs ?? current.initialArgs ?? {}
     for (const key of argNames ?? Object.keys(values)) {
-      if (current.argTypes?.[key]?.control?.type !== 'text') continue
+      if (!isText(current.argTypes?.[key]?.control)) continue
       const value = values[key]
       if (typeof value === 'string') edits.text.set(key, value)
       else edits.text.delete(key)
@@ -109,7 +133,7 @@ addons.register(controlsSync, api => {
     // Regroup only the reset rows until the second commit, before paint. Removing them
     // would shrink the table and change the scroll position in a narrow Controls panel.
     const { id, argTypes } = current
-    const targets = (change.argNames ?? Object.keys(argTypes)).filter(key => argTypes[key]?.control?.type === 'text')
+    const targets = (change.argNames ?? Object.keys(argTypes)).filter(key => isText(argTypes[key]?.control))
     if (!targets.length) return begin(change)
     const regrouped = { ...argTypes }
     for (const key of targets) {
@@ -130,7 +154,7 @@ addons.register(controlsSync, api => {
   })
   // Retain counts until replies arrive or a fresh preview is prepared.
   api.on('setCurrentStory', ({ storyId }: { storyId: string }) => {
-    if (latest?.id !== storyId) latest = undefined
+    if (latest?.id !== storyId) publish(undefined)
     for (const [id, edits] of pending) if (id !== storyId) edits.text.clear()
   })
 

@@ -6,14 +6,13 @@ import { Frame } from '../shared/Frame'
 
 let codeRevision = 0
 
-// Render with the same conditional args as the Story, but identify the complete
-// Controls snapshot (including hidden inputs) when sending it to the manager.
+// Send exactly the args used by the Story and its example, after conditional filtering.
 function CurrentCode({ context }: { context: StoryContext }) {
   useLayoutEffect(() => {
     const source = context.parameters.exampleSource
     if (source) addons.getChannel().emit(codePanel, {
       id: context.id, revision: ++codeRevision,
-      args: context.unmappedArgs, code: source(context.args),
+      args: context.args, code: source(context.args),
     } satisfies CodeSnapshot)
   }, [context])
   return null

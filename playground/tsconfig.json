@@ -40,7 +40,7 @@
     }
   },
   "include": [
-    ".storybook",
+    ".storybook/**/*",
     "shared",
     "stories",
     "fixtures",

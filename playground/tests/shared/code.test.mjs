@@ -72,4 +72,20 @@ export default async function code({ page, baseURL, capture }) {
     await cdp.detach()
   }
   console.log('  File Preview 첫 Code와 실제 Copy 일치 · 초기·전환, 연속 조합, 재편집, 폭, Reset', copies, '건')
+
+  await page.goto(baseURL + '?path=/story/app-layout--default')
+  await controls.click()
+  await page.getByRole('row', { name: /^publication/ }).getByRole('textbox').fill('다시 보이는 이름')
+  for (const visible of [false, true]) {
+    await page.getByRole('switch', { name: 'header' }).press('Space')
+    await tab.click()
+    const first = await panel.locator('pre:visible').first().innerText()
+    await copy.click()
+    const copied = await page.evaluate(() => navigator.clipboard.readText())
+    assert(first.includes('<AppLayout'))
+    assert.equal(first.includes('다시 보이는 이름'), visible)
+    assert.equal(copied.replaceAll('\r\n', '\n'), first)
+    await controls.click()
+  }
+  console.log('  Application Layout 조건부 입력 숨김·복원 직후 첫 Code와 실제 Copy 일치')
 }
