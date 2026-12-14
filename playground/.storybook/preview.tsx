@@ -1,14 +1,19 @@
 import { useLayoutEffect } from 'react'
 import type { Preview, StoryContext } from '@storybook/react-vite'
-import { emitTransformCode, useChannel, useState } from 'storybook/preview-api'
+import { addons, useChannel, useState } from 'storybook/preview-api'
+import { codePanel, type CodeSnapshot } from '../shared/example'
 import { Frame } from '../shared/Frame'
 
-// The default snippet waits for animations. Send the current example at the
-// same commit as its canvas, before the previous values can be copied.
+let codeRevision = 0
+
+// Send exactly the args used by the Story and its example, after conditional filtering.
 function CurrentCode({ context }: { context: StoryContext }) {
   useLayoutEffect(() => {
     const source = context.parameters.exampleSource
-    if (source) void emitTransformCode(source(context.args), context)
+    if (source) addons.getChannel().emit(codePanel, {
+      id: context.id, revision: ++codeRevision,
+      args: context.args, code: source(context.args),
+    } satisfies CodeSnapshot)
   }, [context])
   return null
 }

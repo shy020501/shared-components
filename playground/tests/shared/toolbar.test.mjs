@@ -26,10 +26,17 @@ export default async function toolbar({ page, baseURL, capture }) {
     await button.waitFor({ state: width < 768 ? 'visible' : 'hidden' })
     await capture('viewport-' + width)
   }
+  // Like a second render after Reset, a theme change sends a fresh snapshot
+  // of the same TSX. Keep the existing code view instead of replacing it.
+  await page.getByRole('tab', { name: 'Code', exact: true }).click()
+  const snippet = page.getByRole('tabpanel').locator('pre:visible').first()
+  const original = await snippet.elementHandle()
   for (const [label, theme] of [['다크', 'dark'], ['라이트', 'light']]) {
     await page.getByRole('button', { name: /예제 테마/ }).click()
     await page.getByText(label, { exact: true }).click()
     await story.locator(`html[data-pg-theme="${theme}"]`).waitFor()
     await capture('theme-' + theme)
+    assert(await snippet.evaluate((node, first) => node === first, original), '동일한 예제 코드가 교체됐습니다.')
   }
+  await original.dispose()
 }

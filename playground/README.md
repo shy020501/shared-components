@@ -6,7 +6,7 @@ Storybook 사이드바에서 **화면 구성 → Application Layout → 기본 �
 
 - 툴바의 Viewport size에서 모바일 390px, 태블릿 768px, 데스크톱 1280px 또는 원래 크기를 선택한다. 테마는 예제의 라이트·다크 표면을 전환한다.
 - Application Layout은 선택한 공개 CSS 변수를 바깥 div의 style로 적용한다. Code에는 원고 본문의 제목과 맞춤 첫 원고의 소개만 담고 표지 삽화와 편집실 전용 스타일은 생략한다. **사용 문서**는 같은 버전의 README를 로컬에서 읽는다. GitHub 원문과 문서 안의 외부 링크를 직접 열 때만 인터넷이 필요하다.
-- 한글·이모지 등이 포함된 입력값은 Storybook이 URL에 저장하지 않아 새로고침하거나 URL을 공유하면 유지되지 않는다. **Code**에서 복사한 공개 import와 JSX에는 현재 설정이 반영된다.
+- 한글·이모지 등이 포함된 입력값은 Storybook이 URL에 저장하지 않아 새로고침하거나 URL을 공유하면 유지되지 않는다. **Code**는 현재 설정과 예제 코드가 일치하면 **Copy**를 표시한다. 연속 입력이나 초기화 직후에는 코드가 준비되는 동안 이전 내용을 복사할 수 없다.
 - **Reset controls**는 해당 Story의 args를 복구하고 예제를 다시 마운트한다. 화면 폭과 테마는 Storybook의 전역 선택으로 유지된다. 전환 폭은 1 이상의 정수(px)로 입력한다. 숫자 입력란을 비워도 이전 값이 남을 수 있으므로 기본 48rem으로 돌아갈 때는 Reset controls를 누른다.
 
 ## 예제마다 다른 점
@@ -33,7 +33,7 @@ npm --prefix playground ls react react-dom --all
 npm --prefix playground run check
 ```
 
-`check`는 `typecheck`(strict, noEmit), `entries`(Registry의 React 항목과 공개 진입점·React·DOM 경로 대조), `build`(정적 Storybook), `catalog`(CSF와 빌드 인덱스 양방향 대조 및 음성 테스트), `test`(Chromium)를 실행한다.
+`check`는 `typecheck`(`.storybook` 설정을 포함한 strict, noEmit), `entries`(Registry의 React 항목과 공개 진입점·React·DOM 경로 대조), `build`(정적 Storybook), `catalog`(CSF와 빌드 인덱스 양방향 대조 및 음성 테스트), `test`(Chromium)를 실행한다.
 CI에서는 `PLAYGROUND_URL`을 비워 둔다. `test`가 Vite preview로 `storybook-static/`을 임시 로컬 포트의 `/shared-components/` 아래에 서빙하고 종료한다. 배포할 때는 해당 폴더의 **내용**을 프로젝트 하위 경로에 그대로 놓는다. 이 명령은 발행하지 않는다. 예제 전용 호스트를 공개 Component로 잘못 기재하지 않도록 Storybook의 componentsManifest는 생성하지 않는다.
 
 `playwright-core`는 브라우저를 다운로드하지 않는다. PATH의 chromium, chromium-browser, google-chrome이나 macOS·Windows의 일반 설치 경로를 사용한다. 다른 경로는 `CHROMIUM_PATH`에 실행 파일을 지정한다. `CAPTURE_DIR`을 지정할 때만 PNG를 저장한다.
@@ -105,17 +105,19 @@ export default async function counter({ openStory, page }) {
 
 - 기본은 원래 공개 API의 기본값과 디자인을 보존하고 소비자 슬롯을 채운다. 맞춤은 `Custom`에서 공개 변수·className·슬롯·렌더러로 구조를 바꾼다. 공개 Hook으로 별도 UI를 구성할 수 있을 때만 `Headless`를 추가한다. 나머지 시나리오는 고유한 영문 export 이름을 쓴다.
 - Controls의 `table.category`에서 공개 Props, 호스트 설정, 디자인, 시뮬레이션을 구분한다. 의미 없는 제어는 숨긴다. 함수·객체는 제한된 프리셋으로 선택하고 잘못된 URL args와 경계를 정규화한다. 렌더와 Code가 같은 정규화 결과를 쓰도록 한다. 사용자 문자열은 코드에 넣기 전에 JSON.stringify로 인용한다.
-- `example`의 첫 인자는 문서 폴더명, 둘째는 한 줄 안내, 셋째는 현재 args로 공개 import와 JSX 또는 Hook 코드를 만드는 함수다. 공통 미리보기가 화면을 반영하는 시점에 같은 args로 기본 Code 패널을 갱신하므로 이 함수는 부수 효과 없이 문자열을 반환해야 한다. 화면 조작을 Controls에 반영할 때는 `storybook/preview-api`의 useArgs를 쓴다.
+- `example`의 첫 인자는 문서 폴더명, 둘째는 한 줄 안내, 셋째는 현재 args로 공개 import와 JSX 또는 Hook 코드를 만드는 함수다. 공통 미리보기가 화면과 같은 args로 코드를 생성하므로 이 함수는 부수 효과 없이 문자열을 반환해야 한다. Controls에는 기본형이나 기본형 배열을 쓴다. 조건부 입력은 항상 표시되는 상위 값으로 제어한다. 숨긴 입력은 화면 인자에서 빠지므로 Code는 상위 값과 현재 화면에 전달된 인자를 대조한다. 화면 조작을 Controls에 반영할 때는 `storybook/preview-api`의 useArgs를 쓴다.
 - [공통 변수](shared/frame.css)의 `--pg-bg`, `--pg-surface`, `--pg-text`, `--pg-muted`, `--pg-line`, `--pg-accent`, `--pg-soft`, `--pg-radius`, `--pg-space`를 소비자 화면 안에서 사용한다. 예제 CSS는 도메인 고유 클래스 아래에 둔다. 공개 CSS 변수는 맞춤이나 명시적인 입력에만 적용하고 복사용 코드는 선택한 변수를 JSX에서 직접 적용하고 호스트 토큰의 대체값을 제공한다.
 - 네트워크, 원격 글꼴, 실데이터 없이 로컬에서 동작하게 한다. 로딩·실패를 모의할 때는 다시 시도와 취소 경로를 제공한다. 초기화와 이탈 시 effect 정리 함수에서 이벤트 구독·타이머·미디어·객체 URL을 해제하고 진행 중 작업을 취소한다. 전역 변경은 복원한다.
 
 ## 검사 추가
 
+Storybook 11.0.5에서 Code는 공개 `@storybook/addon-docs/blocks`의 `Source`에 확정된 TSX를 전달한다. 같은 코드가 다시 도착해도 강조기를 유지한다. 버전을 변경할 때는 첫 표시와 Copy 위치, Controls 변경·초기화당 응답 횟수, 기존 Controls 갱신에 사용한 `setAddonState`의 지원 여부를 확인한다. 이 메서드는 현재 지원 중단 예정이다.
+
 `test`는 각 Story의 iframe과 Manager를 새 Chromium 컨텍스트에서 직접 열고 새로고침한다. [문서 검사](tests/integration/guides.mjs)는 원본 README를 Storybook의 Markdown으로 읽고 링크 대상과 파일·디렉터리를 대조한다. 링크 제목이나 코드 블록의 문법 예시는 경로로 세지 않는다. 새 폴더 링크는 끝에 `/`를 붙인다. 390px에서 문서별로 Tab·Shift+Tab을 눌러 링크와 닫기 버튼의 초점이 가려지지 않는지 확인한다. Escape로 닫으면 사용 문서 버튼으로 돌아간다.
 
 예제는 여섯 화면 조건에서 가로 넘침·axe 규칙을 확인한다. 펼친 트리의 부모 이름에 자식 문구까지 합산한 axe 지적은 그대로 출력한 뒤, 자식 그룹과 장식을 제외한 부모 행 전체의 표시 문구와 접근성 이름을 별도로 대조한다. 여러 태그에 걸친 문구는 브라우저가 표시하는 띄어쓰기를 따른다. 자동 검사는 키보드·대비·캡처 검토를 보완한다.
 
-[공통 검사](tests/integration/manager.mjs)는 표시된 크기·간격 슬라이더, 배치 라디오 또는 화면에 표시되는 문구의 텍스트·드롭다운·라디오 입력을 바꿔 실제 렌더와 Code → Copy, 초기화 결과를 확인한다. 다른 제어를 쓰는 예제라면 해당 동작에 맞게 검사를 확장한다. 초기·변경 코드는 공개 이름과 타입까지 검사한다. 이어서 각 `*.test.mjs`의 기본 함수를 새 컨텍스트에서 실행한다. 페이지 예외, 콘솔 오류, 요청 실패, HTTP 오류와 허용 경로 밖 요청은 실패다. 잘못된 URL args를 넣는 경계 검사 등에서 발생한 경고는 로그로 확인한다.
+[공통 검사](tests/integration/manager.mjs)는 표시된 크기·간격 슬라이더, 배치 라디오 또는 화면에 표시되는 문구의 텍스트·드롭다운·라디오 입력을 바꿔 실제 렌더와 Code → Copy, 초기화 결과를 확인한다. 다른 제어를 쓰는 예제라면 해당 동작에 맞게 검사를 확장한다. 초기·변경 코드는 공개 이름과 타입까지 검사한다. [즉시 복사 검사](tests/shared/code.test.mjs)는 File Preview에서 한글을 조합한 뒤 문구를 이어 입력하고, 미리보기나 기대 문구를 기다리지 않고 첫 Code와 실제 클립보드를 대조한다. Application Layout에서는 조건부 입력을 숨겼다가 다시 표시한 직후에도 같은 검사를 한다. [툴바 검사](tests/shared/toolbar.test.mjs)는 테마 전환으로 같은 코드가 도착해도 기존 코드 영역이 유지되는지 확인한다. 이어서 각 `*.test.mjs`의 기본 함수를 새 컨텍스트에서 실행한다. 페이지 예외, 콘솔 오류, 요청 실패, HTTP 오류와 허용 경로 밖 요청은 실패다. 잘못된 URL args를 넣는 경계 검사 등에서 발생한 경고는 로그로 확인한다.
 
 ```js
 import assert from 'node:assert/strict'
