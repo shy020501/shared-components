@@ -1,7 +1,20 @@
+import { createElement, startTransition, useEffect, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { addons } from 'storybook/manager-api'
+import { addons, types, useStorybookState } from 'storybook/manager-api'
 import { create } from 'storybook/theming/create'
+import { codePanel, type CodeSnapshot } from '../shared/example'
 import { mark } from './mark'
+
+// Controls use primitives and ordered lists of primitives. A reset may omit
+// an undefined value or restore a field in a different insertion order.
+function sameArgs(current: CodeSnapshot['args'], rendered: CodeSnapshot['args']) {
+  return Object.keys({ ...current, ...rendered }).every(key => {
+    const a = current[key]
+    const b = rendered[key]
+    return Object.is(a, b) || (Array.isArray(a) && Array.isArray(b)
+      && a.length === b.length && a.every((item, index) => Object.is(item, b[index])))
+  })
+}
 
 // Storybook 11.0.5 replies once per update/reset with a full snapshot, without a request ID.
 // An earlier reply can contain the same text as the last edit (A → AB → A).
@@ -9,6 +22,59 @@ const controlsSync = 'shared-components/controls-sync'
 addons.register(controlsSync, api => {
   const pending = new Map<string, { count: number; text: Map<string, string> }>()
   const refresh = () => void api.setAddonState<number>(controlsSync, (revision = 0) => revision + 1)
+
+  // Keep addon-docs' renderer, highlighting and Copy. Its own panel accepts
+  // every snippet with the same story ID, including intermediate IME edits.
+  const docsId = 'storybook/docs/panel'
+  let latest: CodeSnapshot | undefined
+  api.on(codePanel, (snapshot: CodeSnapshot) => {
+    const current = api.getCurrentStoryData()
+    if (current?.type !== 'story' || current.id !== snapshot.id || !current.parameters) return
+    if (latest && latest.id === snapshot.id && latest.revision >= snapshot.revision) return
+    latest = snapshot
+    const { parameters } = current
+    const { docs } = parameters
+    void api.updateStory(current.id, {
+      parameters: { ...parameters, docs: { ...docs, source: { ...docs.source, code: snapshot.code } } },
+    })
+    refresh()
+  })
+  api.on('storyPrepared', ({ id }: { id: string }) => {
+    if (api.getCurrentStoryData()?.id !== id) return
+    // A new preview supplies its full args, even if the old one was unloaded
+    // before it could acknowledge an edit.
+    pending.delete(id)
+    latest = undefined
+    // Preserve links and sessions that selected the original docs panel.
+    if (api.getSelectedPanel() === docsId) api.setSelectedPanel(codePanel)
+  })
+
+  function HighlightedCode() {
+    // Storybook 11.0.5 starts with an empty highlighter. Reveal this fresh
+    // instance at transition priority, after its mount effects.
+    const [ready, setReady] = useState(false)
+    useEffect(() => {
+      startTransition(() => setReady(true))
+    }, [])
+    const panel = api.getElements(types.PANEL)[docsId]
+    return createElement('div', { hidden: !ready, style: { height: '100%' } }, panel.render({ active: true }))
+  }
+  function CurrentCode() {
+    const { storyId } = useStorybookState()
+    const current = api.getCurrentStoryData()
+    // Acknowledgements and canvas commits can arrive in either order.
+    if (current?.type !== 'story' || current.id !== storyId || latest?.id !== storyId
+        || pending.has(storyId) || !sameArgs(current.args ?? {}, latest.args)) {
+      return createElement('p', { role: 'status' }, '예제 코드 준비 중…')
+    }
+    return createElement(HighlightedCode, { key: latest.revision })
+  }
+  addons.add(codePanel, {
+    type: types.PANEL,
+    title: 'Code',
+    disabled: parameters => parameters?.docs?.codePanel !== false,
+    render: ({ active }) => active ? createElement(CurrentCode) : null,
+  })
 
   type Change = { storyId: string; updatedArgs?: Record<string, unknown>; argNames?: string[] }
   function begin({ storyId, updatedArgs, argNames }: Change) {
@@ -28,8 +94,9 @@ addons.register(controlsSync, api => {
       if (typeof value === 'string') edits.text.set(key, value)
       else edits.text.delete(key)
     }
-    if (!edits.text.size) return
-    void api.updateStory(storyId, { args: { ...current.args, ...Object.fromEntries(edits.text) } })
+    if (edits.text.size) {
+      void api.updateStory(storyId, { args: { ...current.args, ...Object.fromEntries(edits.text) } })
+    }
     refresh()
   }
 
@@ -61,8 +128,9 @@ addons.register(controlsSync, api => {
       })
     }
   })
-  // Retain only outstanding counts for a quick round trip to the same story.
+  // Retain counts until replies arrive or a fresh preview is prepared.
   api.on('setCurrentStory', ({ storyId }: { storyId: string }) => {
+    if (latest?.id !== storyId) latest = undefined
     for (const [id, edits] of pending) if (id !== storyId) edits.text.clear()
   })
 
