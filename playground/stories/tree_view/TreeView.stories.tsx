@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useLayoutEffect, useState } from 'react'
 import { useArgs } from 'storybook/preview-api'
-import { branches, defaults, labels, settings, styleFor, type Settings } from '../../fixtures/tree_view/shelves'
+import { branches, defaults, labels, queryLimit, settings, styleFor, type Settings } from '../../fixtures/tree_view/shelves'
 import { example } from '../../shared/example'
 import { Library } from './Library'
 import { source } from './source'
@@ -49,7 +49,10 @@ const meta = {
     },
     disabled: { table: host, control: 'boolean', description: '보존 서가 선택 제한(isDisabled). 기존 선택은 유지합니다.' },
     multiple: { table: props, control: 'boolean', description: '여러 항목을 각각 선택하거나 해제합니다. 단일 선택은 첫 선택만 표시합니다.' },
-    query: { table: props, control: 'text', description: '이름 검색(최대 60자). 검색 중에는 일치하는 경로만 열립니다.' },
+    query: {
+      table: props, control: 'text',
+      description: `Controls와 서가 검색창 모두 앞 ${queryLimit}글자만 검색에 적용합니다. 검색 중에는 일치하는 경로만 열립니다.`,
+    },
     expanded: {
       table: props, options: branches, control: { type: 'check', labels },
       description: '평상시 펼칠 분류. 상위 분류가 열려 있고 깊이 안에 자식이 있어야 보입니다.',

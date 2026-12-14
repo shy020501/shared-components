@@ -1,4 +1,5 @@
-import { settings, styleFor, type Settings } from '../../fixtures/tree_view/shelves'
+import { queryLimit, settings, styleFor, type Settings } from '../../fixtures/tree_view/shelves'
+import text from '../../shared/text.ts?raw'
 
 const files = import.meta.glob<string>(['./Library.tsx', './library.css'], {
   eager: true, query: '?raw', import: 'default',
@@ -8,7 +9,7 @@ export function source(args: Settings, custom: boolean) {
   const options = settings(args)
   const { shelves, depth, query, selected, expanded, multiple, disabled, renderer } = options
   const lines = files['./Library.tsx'].split(/\r?\n/)
-  const imports = lines.filter(line => line.startsWith('import '))
+  const imports = lines.filter(line => line.startsWith('import ') && !line.includes("from '."))
   const body = lines.filter(line => !line.startsWith('import '))
   return `import { useState } from 'react'
 ${imports.join('\n')}
@@ -25,6 +26,9 @@ export function ShelfExample() {
     <style>{styles}</style>
   </>
 }
+
+const queryLimit = ${queryLimit}
+${text.replace('export function', 'function').trim()}
 ${body.join('\n')}
 const shelves = [
   ${shelves.map(shelf => JSON.stringify(shelf)).join(',\n  ')}
