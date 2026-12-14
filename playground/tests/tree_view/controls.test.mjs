@@ -1,7 +1,16 @@
 import assert from 'node:assert/strict'
 import { renderConsumer } from '../shared/consumer.mjs'
 
+async function paste(field, value) {
+  await field.click()
+  await field.press('ControlOrMeta+a')
+  await field.page().evaluate(text => navigator.clipboard.writeText(text), value)
+  await field.press('ControlOrMeta+v')
+  await field.press('Tab')
+}
+
 export default async function controls({ page, baseURL, capture }) {
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(baseURL).origin })
   await page.goto(baseURL + '?path=/story/tree-view--default')
   const frame = page.frameLocator('#storybook-preview-iframe')
   const tab = page.getByRole('tab', { name: /Controls/ })
@@ -15,17 +24,69 @@ export default async function controls({ page, baseURL, capture }) {
   const slider = name => page.getByRole('slider', { name })
   async function copy(match, check) {
     await page.getByRole('tab', { name: 'Code' }).click()
-    const text = await page.getByRole('tabpanel').locator('pre').first().filter({ hasText: match }).innerText()
+    const panel = page.getByRole('tabpanel')
+    const first = await panel.locator('pre:visible').first().innerText()
+    await panel.getByRole('button', { name: /^Cop(y|ied!)/ }).click()
+    const text = await page.evaluate(() => navigator.clipboard.readText())
+    assert.equal(text.replaceAll('\r\n', '\n'), first)
+    assert(text.includes(match), match)
     assert.match(text, /from '@shared-components\/tree-view'/)
     await tab.click()
+    if (!check) return
     await renderConsumer(page, baseURL, text + `
       import { createRoot } from 'react-dom/client'
       createRoot(document.getElementById('root')).render(<ShelfExample />)
     `, check)
   }
 
+  async function checkQuery() {
+    const control = page.getByRole('row', { name: /^query/ }).getByRole('textbox')
+    const exact = [
+      '가'.repeat(58) + '👍🏽끝', '가'.repeat(58) + '👩‍💻끝',
+      '가'.repeat(59) + '한', '😀'.repeat(45),
+    ]
+    const prefix = '가'.repeat(59) + '👩‍💻'
+    const overflow = prefix + '초과'
+    const edited = '가'.repeat(59) + '한'
+    async function synced(value, raw = value) {
+      await page.waitForFunction(([query, input]) =>
+        document.getElementById('control-query')?.value === input &&
+        document.querySelector('#storybook-preview-iframe').contentDocument
+          .querySelector('input[type=search]')?.value === query, [value, raw])
+    }
+
+    async function edit(field, check) {
+      for (const value of exact) {
+        await paste(field, value)
+        await check(value)
+      }
+      await paste(field, overflow)
+      await check(prefix)
+      await field.press('End')
+      await field.press('Backspace')
+      await field.page().keyboard.insertText('한')
+      await check(edited)
+    }
+
+    // Controls keeps the original text for editing. Canvas sends the applied query back.
+    await paste(control, overflow)
+    await synced(prefix, overflow)
+    await copy(`useState("${prefix}")`)
+    await edit(search, synced)
+    await copy(`useState("${edited}")`, async consumer => {
+      const field = consumer.getByRole('searchbox')
+      assert.equal(await field.inputValue(), edited)
+      await edit(field, async value => assert.equal(await field.inputValue(), value))
+    })
+    await reset.click()
+    await synced('')
+    await item('바다 우체국').waitFor()
+    await copy('useState("")')
+  }
+
   await item('바다 우체국').waitFor()
   await tab.click()
+  await checkQuery()
   await slider('depth').press('Home')
   await item('한국 소설').waitFor({ state: 'detached' })
   assert.equal(await item('소설').getAttribute('aria-expanded'), null)
@@ -53,6 +114,7 @@ export default async function controls({ page, baseURL, capture }) {
   assert.equal(await item('소설').getAttribute('aria-selected'), 'true')
   await page.getByText('맞춤 · 도서 경로 모으기', { exact: true }).click()
   await frame.locator('.shelf-paths').waitFor()
+  await checkQuery()
   // Consecutive key events must see the previous selection without waiting for Controls.
   await item('시집').focus()
   await page.keyboard.press('Space')

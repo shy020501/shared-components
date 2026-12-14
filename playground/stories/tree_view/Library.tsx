@@ -1,5 +1,7 @@
 import { TreeView } from '@shared-components/tree-view'
 import type { CSSProperties } from 'react'
+import { queryLimit } from '../../fixtures/tree_view/shelves'
+import { limitText } from '../../shared/text'
 
 type Shelf = { id: string; name: string; parent: string; level: number; path: string }
 type LibraryProps = {
@@ -33,8 +35,8 @@ export function Library({
     <section className="shelf-browser" style={style}>
       <div>
         <label>서가 검색
-          <input type="search" value={query} placeholder="분류 또는 도서명" maxLength={60}
-            onChange={event => search(event.currentTarget.value)} />
+          <input type="search" value={query} placeholder="분류 또는 도서명"
+            onChange={event => search(limitText(event.currentTarget.value, queryLimit))} />
         </label>
         {query && <p>검색을 지우면 이전 펼침 상태로 돌아갑니다.</p>}
         <TreeView label="서점 서가" nodes={children('')}

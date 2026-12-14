@@ -27,6 +27,7 @@ const shelves = catalog.map(([id, name, parent]) => {
   return { id, name, parent, level: path.length, path: path.join(' / ') }
 })
 
+export const queryLimit = 60
 export const branches = ['fiction', 'novel', 'korean', 'trip', 'local', 'life']
 export const labels = Object.fromEntries(catalog.map(([id, name]) => [id, name]))
 export type Settings = {
@@ -65,7 +66,7 @@ export function settings(args: Settings) {
     selected: multiple ? selected : selected.slice(0, 1),
     expanded: ids(args.expanded, branches, defaults.expanded),
     disabled: args.disabled !== false,
-    query: typeof args.query === 'string' ? limitText(args.query, 60) : '',
+    query: typeof args.query === 'string' ? limitText(args.query, queryLimit) : '',
     renderer: args.renderer === 'count' ? 'count' as const : 'path' as const,
     indent: integer(args.indent, 8, 32, defaults.indent),
     padding: integer(args.padding, 4, 16, defaults.padding),
