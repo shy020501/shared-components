@@ -14,9 +14,7 @@ Shared Components는 개발자와 Coding Agent가 여러 프로젝트에서 필�
 
 ### Frontend
 
-[Live Playground](https://shy020501.github.io/shared-components/)에서 설치 없이 14개 Component의 동작을 확인하고, Controls로 설정과 레이아웃을 바꿔 보세요. Code 탭에서 현재 설정을 반영한 예제 코드를 복사할 수 있습니다.
-
-[Storybook 사용법](playground/README.md) · [로컬 실행 방법](playground/README.md#실행과-ci)
+[Live Playground](https://shy020501.github.io/shared-components/)에서 설치 없이 14개 Component의 동작을 확인하고, Controls로 설정과 레이아웃을 바꿔볼 수 있습니다. 또한, Code 탭에서 현재 설정을 반영한 예제 코드를 복사할 수 있습니다.
 
 | Component | 주요 기능 |
 | --- | --- |
