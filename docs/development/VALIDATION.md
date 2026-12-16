@@ -142,7 +142,7 @@ verify_components_offline --component notification_email
 
 [전체 검증](#전체-검증)과 별도로 Python 지원 하한을 확인한다. [Authentication의 지원 하한](../../components/services/authentication/SECURITY.md)은 FastAPI 수정판에 맞춘 3.11이다. [Storage](../../components/core/storage/component.yaml)는 Python 3.10 이상과 디렉터리 FD 등 지정된 POSIX 기능을 요구한다. 잠금 파일의 조건은 패키지 해석에만 적용한다. 선택한 항목이 실행 중인 Python을 지원하지 않으면 검증이 오류로 종료된다.
 
-[격리 함수](#smtp-시험-준비)를 먼저 정의한다. 3.10에서는 별도 환경으로 도구와 지원 항목 9종을 확인한다. 3.10에서 전체 `--compatibility`는 Authentication의 `unsupported Python` 오류로 끝난다. 인증 하한은 아래와 같은 순서로 새 `python3.11` 가상환경을 만들고 반복문의 ID 목록을 `authentication` 하나로 바꿔 확인한다.
+[격리 함수](#smtp-시험-준비)를 먼저 정의한다. 3.10에서는 별도 환경으로 도구와 지원 항목 13종을 확인한다. 3.10에서 전체 `--compatibility`는 Authentication의 `unsupported Python` 오류로 끝난다. 인증 하한은 아래와 같은 순서로 새 `python3.11` 가상환경을 만들고 반복문의 ID 목록을 `authentication` 하나로 바꿔 확인한다.
 
 ```bash
 (
@@ -157,7 +157,8 @@ verify_components_offline --component notification_email
   python -m pip check
   python scripts/validate_registry.py
   python -m pytest -q tests/test_reference_contract.py tests/test_validation.py
-  for id in authorization configuration database error_handling http_client logging notification_email storage task_manager; do
+  for id in audit_trail authorization cache_manager configuration database error_handling \
+    http_client logging notification_email process_runner scheduler storage task_manager; do
     if [ "$id" = notification_email ]; then
       verify_components_offline --component "$id"
     else
@@ -264,6 +265,8 @@ git diff -- requirements-dev.in requirements-dev.txt package.json package-lock.j
 [독립 Web 빌드와 이전 고정본 복원](../../examples/web/README.md#독립-빌드와-이전-고정본-복원)에서는 `bwrap`이 Python 설치 경로(`sys.base_prefix`)와 가상환경을 별도로 마운트한다. 별칭이 그 밖에 있으면 가상환경의 실행 파일 링크가 끊길 수 있다. 해당 블록의 두 `python3.13 -m venv` 명령 모두에서 `python3.13` 대신 `"$(readlink -f "$(command -v python3.13)")"`을 사용한다.
 
 조합 호스트는 `examples/<host>/components.txt`에 서로 다른 등록 ID를 한 줄에 하나씩 적고 같은 디렉터리에 `verify.py`를 둔다. Python 항목이 없는 경우에는 `verify.py`가 필요 없다. 웹 항목이 있으면 같은 경로의 `verify.tsx`에서 선택한 모든 웹 항목을 공개 이름으로 가져와 위 브라우저 계약을 수행한다. 진입점과 같은 디렉터리의 보조 모듈과 `web/build/`, `web/dist/` 등 하위 경로의 자산은 상대 import로 사용할 수 있다. 웹 검증기는 이 입력을 번들 출력과 별도 경로에 복사한다. `web/dist/host/`는 조합 번들 출력에 사용한다. 혼합 호스트에서는 웹 검사 뒤 같은 소비자에서 `verify.py`를 실행하므로 `web/dist/host/index.html`과 정적 파일을 함께 검사할 수 있다. 실제 서버와 브라우저 사이의 통신은 별도 서비스 통합 시험에서 검증한다. 필요한 항목만 함께 설치하고 공개 인터페이스를 통한 성공·실패 흐름을 확인한다. 검증 실패 시 0이 아닌 코드로 종료한다. 단독 설치, 전체 호환성, 선택한 조합의 결과를 구분하고 의존성이 충돌하면 충돌한 제약과 해결 근거를 기록한다.
+
+[런타임 소비자](../../examples/runtime/verify.py)는 `python scripts/verify_portability.py --integration runtime`으로 실행한다. 일회성 예약에서 Python 프로세스를 실행해 성공한 결과만 재사용하고, 호스트가 명시적으로 기록한 성공·실패 이력을 테스트용 `MemorySink`에서 이벤트 ID로 조회한다. Audit Trail은 프로세스 입력과 출력을 자동 수집하지 않는다. SQLite 파일 저장과 재개방은 [Audit Trail 예제](../../components/services/audit_trail/examples/basic.py)에서 확인한다.
 
 Python 항목을 포함한 `--integration` 호스트는 선택 드라이버나 서버를 `examples/<host>/requirements.txt`에 추가할 수 있다. 예를 들어 Database의 SQLite 호스트라면 한 줄에 `aiosqlite>=0.20,<1`을 적는다. 패키지마다 PEP 508 명세 한 줄을 사용하고 빈 줄과 주석 줄을 허용한다. 직접 URL, 로컬 파일, 링크, pip 옵션과 중첩 입력 파일은 허용하지 않는다. 단독 소비자와 `--compatibility`는 이 파일을 요구사항으로 읽지 않는다. 웹 전용 조합에 Python 요구사항을 지정하면 실패한다.
 
