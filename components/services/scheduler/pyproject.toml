@@ -1,0 +1,17 @@
+[build-system]
+requires = ["hatchling>=1.26,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "shared-components-scheduler"
+version = "0.1.0"
+description = "Schedule local callbacks at a date, on a fixed interval or by cron."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["APScheduler>=3.11.3,<4", "tzdata>=2024.1"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/shared_scheduler"]
+
+[tool.hatch.build.targets.sdist]
+include = ["/src/**/*.py", "/src/**/py.typed", "/component.yaml", "/tests/*.py", "/examples/*.py"]
