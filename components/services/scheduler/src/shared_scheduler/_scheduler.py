@@ -166,18 +166,31 @@ class LocalScheduler:
         if wait and getattr(self._worker, "active", False):
             raise RuntimeError("cannot wait for the calling job")
         with self._changed:
-            self._closed = True
-            for job_id in list(self._jobs):
-                self._cancel(job_id)
+            self._close()
             self._changed.notify()
         if self._thread is not None:
             self._thread.join()
         self._pool.shutdown(wait=wait, cancel_futures=True)
 
+    def _close(self) -> None:
+        self._closed = True
+        for job_id in list(self._jobs):
+            self._cancel(job_id)
+
     def _loop(self) -> None:
         with self._changed:
-            while not self._closed:
-                self._changed.wait(self._dispatch())
+            try:
+                while not self._closed:
+                    self._changed.wait(self._dispatch())
+            except Exception as exc:
+                # submit() can enqueue before worker creation fails. Invalidate
+                # queued calls before releasing the lock shared with _run().
+                self._close()
+                failure = exc
+            else:
+                return
+        self._pool.shutdown(wait=False, cancel_futures=True)
+        _log.error("Scheduler stopped after dispatch failure", exc_info=failure)
 
     def _dispatch(self) -> float | None:
         now = _now()

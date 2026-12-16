@@ -1,5 +1,5 @@
 from datetime import datetime, timedelta, timezone
-from threading import Event, current_thread
+from threading import Event, Thread, current_thread
 from zoneinfo import ZoneInfoNotFoundError
 
 import pytest
@@ -254,3 +254,45 @@ def test_shutdown_blocks_pending_and_joins_active():
     assert not unwanted.is_set()
     assert scheduler.get("active") is None
     assert not workers[0].is_alive()
+
+
+@pytest.mark.parametrize("busy_worker", [False, True])
+def test_worker_start_failure_closes_scheduler(monkeypatch, caplog, busy_worker):
+    scheduler = LocalScheduler(max_workers=2)
+    started, release, unexpected = Event(), Event(), Event()
+
+    def hold():
+        started.set()
+        release.wait(5)
+
+    start = Thread.start
+
+    def fail_worker(thread):
+        if current_thread() is scheduler._thread:
+            raise RuntimeError("cannot start worker")
+        start(thread)
+
+    try:
+        scheduler.start()
+        if busy_worker:
+            scheduler.add("active", hold, datetime.now(UTC))
+            assert started.wait(3)
+        scheduler.add("future", unexpected.set, timedelta(days=1))
+        with monkeypatch.context() as patch:
+            patch.setattr(Thread, "start", fail_worker)
+            scheduler.add("due", unexpected.set, datetime.now(UTC))
+            scheduler._thread.join(3)
+        assert scheduler.get("due") is None
+        assert scheduler.get("future") is None
+        if busy_worker:
+            assert scheduler.get("active") == JobState(None, 1, 0, 1)
+        with pytest.raises(RuntimeError):
+            scheduler.add("later", unexpected.set, datetime.now(UTC))
+        with pytest.raises(RuntimeError):
+            scheduler.start()
+        assert "cannot start worker" in caplog.text
+    finally:
+        release.set()
+        scheduler.shutdown()
+    assert scheduler.get("active") is None
+    assert not unexpected.is_set()
