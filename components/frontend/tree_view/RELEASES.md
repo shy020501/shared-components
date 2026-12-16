@@ -1,5 +1,20 @@
 # Tree View 배포 이력
 
+## tree_view 0.2.0 · 2026-12-16
+
+`TreeViewProps`에 선택 속성 `expandOnClick`을 추가했다. 기본값은 `false`이며 기존 호출은 그대로 사용할 수 있다. `true`이면 검색하지 않을 때 상위 행 클릭으로 선택을 유지하면서 펼침만 전환한다. 잎과 검색 중인 행은 클릭으로 선택한다. 삼각형과 키보드 조작은 유지한다. 불리언 이외의 값을 지정하면 구성 검사에서 TypeError가 발생한다. 런타임과 의존성은 그대로다.
+
+| 대상 | 값 |
+| --- | --- |
+| 기준 | `shy020501/shared-components`의 `b70c8b1827ea30ac93dcc10d2eed018bc01f6fe0` · `components/frontend/tree_view` |
+| 소스 복사 | `src/` 전체, Git tree `116e75898ff905326400aeeb11a62f785ec1806f` |
+| npm | `@shared-components/tree-view` · `shared-components-tree-view-0.2.0.tgz` |
+| tgz SHA-256 | `3c0247d9825c4a9dc8091ad6aaaf36fa93d2de56a4892379a996b86c1ef8d638` |
+| package-lock.json v3 SHA-256 | `a3c2d24859a8a2e8a330c295d3dad423a5379f12a32c645ba73b10924ec93c1b` |
+| 빌드 환경 | Ubuntu 22.04.5 x86-64, Node.js 24.23.0, npm 11.21.3 |
+
+외부 레지스트리에 발행하지 않았다. 기준 커밋에서 원본 디렉터리를 `git archive`로 복원해 `npm pack --offline --ignore-scripts`로 두 번 빌드하고 SHA-256과 패키지의 소스 일치를 확인했다. 소스 복사와 패키지 모두 타입 검사, Vitest, Chromium 예제를 통과했다. 이전 버전으로 돌아가려면 새 속성을 제거하고 아래 0.1.0 복원 절차로 소스 또는 패키지와 호스트 잠금을 되돌린다.
+
 ## tree_view 0.1.0 · 2026-12-13
 
 최초 배포 기준은 `shy020501/shared-components`의 `ea1cf8ba08b6c914dd8bd74db998a85fef4adcab`이며 원본 경로는 `components/frontend/tree_view`다. Git에 보관한 기준본을 재빌드한다. 외부 레지스트리에는 발행하지 않았다.
