@@ -1,0 +1,78 @@
+schema_version: 1
+id: audit_trail
+name: Audit Trail
+version: "0.1.0"
+category: services
+summary: 소비자가 지정한 주요 작업 이력을 교체 가능한 저장소에 추가하고 이벤트 ID로 조회한다.
+tags: [audit, events, history, sqlite]
+languages: [Python]
+frameworks: []
+features:
+  - 호출마다 UUID4와 UTC 발생 시각을 생성하고 수행자·작업·대상·결과를 검증한다.
+  - 요청 ID와 메타데이터, 변경 전후 값은 명시한 경우에만 기록한다.
+  - 동기 Sink로 기록하고 제공하는 메모리 및 SQLite 구현에서 ID로 조회한다.
+runtime:
+  python: ">=3.10"
+requirements:
+  - 테스트용 메모리 저장에는 추가 리소스나 관리자 권한, 특정 OS·CPU가 필요 없다.
+  - SQLiteSink에는 표준 sqlite3 모듈과 읽고 쓸 수 있는 전용 로컬 파일 및 상위 디렉터리가 필요하다.
+dependencies:
+  external: []
+  components: []
+public_api:
+  - name: shared_audit_trail.record
+    signature: >-
+      record(sink: Sink, *, actor: str, action: str, resource: str, outcome: str,
+      request_id: str | None = None, metadata: dict[str, object] | None = None,
+      before: dict[str, object] | None = None, after: dict[str, object] | None = None) -> AuditEvent
+    description: |
+      공백뿐인 문자열과 빈 문자열을 거부한다. 선택 사전은 문자열 키와 유한한 수를 쓰는 JSON 객체다.
+      값 검증 실패는 ValueError다. append를 한 번 호출하고 성공한 이벤트를 반환하며 저장 예외는 전파한다.
+  - name: shared_audit_trail.AuditEvent
+    signature: >-
+      AuditEvent(event_id: str, occurred_at: datetime, actor: str, action: str,
+      resource: str, outcome: str, request_id: str | None = None, metadata: dict[str, object] | None = None,
+      before: dict[str, object] | None = None, after: dict[str, object] | None = None)
+    description: record가 생성하는 UUID4 문자열과 시간대가 있는 UTC 시각을 담는다. 사전은 입력에서 복사한다.
+  - name: shared_audit_trail.Sink
+    signature: "class Sink(Protocol)"
+    description: "append(event: AuditEvent) -> None으로 이벤트를 추가한다. 실패 시 예외를 던진다."
+  - name: shared_audit_trail.MemorySink
+    signature: "MemorySink()"
+    description: |
+      append(event: AuditEvent) -> None으로 인스턴스에 복사한다. ID 중복은 ValueError다.
+      get(event_id: str) -> AuditEvent | None으로 복사본을 반환한다. 없으면 None이다.
+  - name: shared_audit_trail.SQLiteSink
+    signature: "SQLiteSink(path: str | Path)"
+    description: |
+      파일과 audit_events 테이블이 없으면 생성한다. 빈 문자열과 :memory:는 ValueError다.
+      append(event: AuditEvent) -> None으로 한 건을 커밋한다. ID 중복은 sqlite3.IntegrityError다.
+      get(event_id: str) -> AuditEvent | None으로 조회한다. 없으면 None이다. 호출마다 연결을 닫는다.
+integration:
+  default: package
+  package:
+    name: shared-components-audit-trail
+    manifest: pyproject.toml
+    install: python -m pip install .
+  source_copy:
+    include: [src/shared_audit_trail]
+    install: src/shared_audit_trail 전체를 py.typed와 함께 호스트의 Python import 경로에 복사한다. 추가 설치는 없다.
+usage: |
+  from shared_audit_trail import MemorySink, record
+
+  sink = MemorySink()
+  event = record(sink, actor="user:7", action="approve", resource="order:42", outcome="success")
+  assert sink.get(event.event_id) == event
+verification: |
+  python -m pip install . -r tests/requirements.txt
+  python -m pytest -q tests
+  python examples/basic.py
+paths:
+  readme: README.md
+  source: src
+  tests: tests
+  example: examples/basic.py
+limitations:
+  - 소비자가 기록 범위와 비밀 제거, 실패 시 업무 중단, 업무 트랜잭션과의 연계를 결정한다.
+  - 조회 권한, 보관 기간, 용량 관리와 삭제는 소비자 책임이다. 자동 수집·마스킹·만료 및 위변조 방지를 제공하지 않는다.
+  - 소규모 동기 기록용이다. 메모리는 인스턴스 수명 동안만 유지되며 SQLite 파일은 종료 후에도 남는다.
