@@ -1,0 +1,65 @@
+.studio {
+  margin: 1rem auto;
+  max-width: 50rem;
+  font: 1rem/1.55 system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+.studio:has(.studio-console) { max-width: 33rem; }
+.studio :is(header, .studio-options, .studio-index, .studio-nav) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .6rem;
+}
+.studio header {
+  margin-bottom: 1rem;
+  background: var(--pg-bg, transparent);
+  color: var(--pg-text, inherit);
+}
+.studio h1 { margin: 0; font-size: 1.45rem; }
+.studio header button {
+  font: inherit;
+  font-weight: 600;
+  background: none;
+  color: var(--pg-accent, inherit);
+  border: 0;
+  padding: .55rem 0;
+  cursor: pointer;
+}
+.studio header button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.studio .studio-flow { color-scheme: light; color: #192939; }
+.studio .studio-flow small { display: block; font-weight: 400; }
+.studio .studio-options { justify-content: flex-start; }
+.studio :is(.studio-options button, .studio-console select, .studio-nav button) {
+  font: inherit;
+  color: inherit;
+  background: white;
+  padding: .6rem .9rem;
+  border-radius: .55rem;
+  border: 1px solid #8191a3;
+  cursor: pointer;
+  max-width: 100%;
+}
+.studio .studio-options [aria-pressed=true], .studio .studio-nav button:last-child {
+  background: var(--studio-color);
+  color: white;
+  border-color: transparent;
+}
+.studio :is(.studio-options, .studio-console) button:disabled { cursor: default; border-style: dashed; }
+.studio :is(header, .studio-options, .studio-console) button:hover:enabled { text-decoration: underline; }
+.studio :is(.studio-options, .studio-console) :focus-visible,
+.studio .studio-console [tabindex]:focus { outline: 3px solid var(--studio-color); outline-offset: 2px; }
+.studio .studio-console {
+  display: grid;
+  gap: var(--studio-gap);
+  padding: var(--pg-space, 1.5rem);
+  background: white;
+  border: 1px solid #ccd5df;
+  border-radius: var(--pg-radius, 12px);
+}
+.studio .studio-index label { display: grid; gap: .25rem; font-size: .9rem; }
+.studio .studio-index { align-items: end; }
+.studio .studio-console :is(h2, p) { margin: 0; }
+.studio .studio-console [role=alert] { color: #a12124; }
+.studio .studio-console progress { width: 100%; accent-color: var(--studio-color); }

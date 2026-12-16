@@ -1,0 +1,77 @@
+import assert from 'node:assert/strict'
+
+const start = '/classes?lang=ko&ref=map&ref=week'
+const all = ['all', 1, false, []]
+
+export default async function filters({ page, openStory, capture }) {
+  const id = 'url-state--headless'
+  const button = name => page.getByRole('button', { name, exact: true })
+  const area = page.getByRole('combobox', { name: '지역' })
+  const seats = page.getByRole('combobox', { name: '인원' })
+  const weekend = page.getByRole('checkbox', { name: '주말만' })
+  const back = button('← 뒤로')
+  const forward = button('앞으로 →')
+  const check = async (heading, query, values) => {
+    const address = start + query + '#sessions'
+    const current = page.locator('.workshop-monitor')
+    assert.equal(await current.getByRole('status').innerText(), heading)
+    assert.equal(await current.locator('code').textContent(), address)
+    const cells = await current.locator('tr td:last-child').allTextContents()
+    assert.deepEqual(cells.map(value => JSON.parse(value)), values)
+    assert.equal(await area.inputValue(), values[0])
+    assert.equal(await seats.inputValue(), String(values[1]))
+    assert.equal(await weekend.isChecked(), values[2])
+    console.log('  ', heading, address, JSON.stringify(values))
+  }
+  await openStory(id)
+  await page.getByText(/기본 UI가 없는 Hook/).waitFor()
+  await check('1 / 1 · 시작', '', all)
+  await capture(id)
+  await area.selectOption('east')
+  await check('1 / 1 · replace', '&area=east', ['east', 1, false, []])
+  await button('push · 추가').press('Enter')
+  await seats.selectOption('3')
+  await weekend.press('Space')
+  await button('판화').press('Space')
+  assert.equal(await page.locator('.workshop-results li').count(), 0)
+  await button('도예').press('Enter')
+  await page.getByText('백자 찻잔 빚기').waitFor()
+  const prefix = '&area=east&seats=3&weekend=true'
+  await check('5 / 5 · push', prefix + '&tag=ink&tag=clay', ['east', 3, true, ['ink', 'clay']])
+  await page.locator('summary').click()
+  assert.equal(await page.locator('details li').count(), 5)
+  await capture(id + '-push')
+  await button('replace · 교체').click()
+  await button('판화').click()
+  await check('5 / 5 · replace', prefix + '&tag=clay', ['east', 3, true, ['clay']])
+  await back.click()
+  await check('4 / 5 · 뒤로', prefix + '&tag=ink', ['east', 3, true, ['ink']])
+  await forward.press('Enter')
+  await check('5 / 5 · 앞으로', prefix + '&tag=clay', ['east', 3, true, ['clay']])
+  assert(await forward.evaluate(el => document.activeElement === el))
+  await back.click()
+  await back.click()
+  await button('push · 추가').click()
+  await weekend.uncheck()
+  await check('4 / 4 · push', '&area=east&seats=3', ['east', 3, false, []])
+  assert.equal(await forward.getAttribute('aria-disabled'), 'true')
+  await button('기본값으로 교체').click()
+  await check('4 / 4 · replace', '', all)
+  await button('이력 초기화').click()
+  await check('1 / 1 · 초기화', '', all)
+  assert.equal(await page.locator('details').count(), 0)
+
+  await page.setViewportSize({ width: 320, height: 900 })
+  await openStory(id, { globals: 'theme:dark', args: 'areaKey:zone;area:west;seats:99;weekend:true;spacing:-10' })
+  await page.addStyleTag({ content: 'body { font-family: sans-serif !important }' })
+  await button('잘못된 링크 열기').click()
+  await check('2 / 2 · 잘못된 링크', '&zone=east&zone=west&seats=no&weekend=yes&tag=ink&tag=clay',
+    ['west', 4, true, ['ink', 'clay']])
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  await capture(id + '-fallback')
+  await button('기본값으로 교체').click()
+  await check('2 / 2 · replace', '', ['west', 4, true, []])
+  await openStory(id, { args: 'areaKey:seats;seats:!null' })
+  await area.selectOption('west')
+  await check('1 / 1 · replace', '&area=west', ['west', 1, false, []])
+}

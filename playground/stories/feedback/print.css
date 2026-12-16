@@ -1,0 +1,117 @@
+.print-desk {
+  --ink: var(--pg-text, #182039);
+  --quiet: var(--pg-muted, #525e76);
+  --rule: var(--pg-line, #d7dfec);
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+  align-items: stretch;
+  max-width: 66rem;
+  margin: 3vh auto;
+  background: var(--pg-surface, white);
+  color: var(--ink);
+  border: 1px solid var(--rule);
+  border-radius: var(--pg-radius, 12px);
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+  line-height: 1.5;
+}
+.print-desk[data-layout="top"] { grid-template-columns: 100%; max-width: 47rem; }
+.print-desk .print-file, .print-desk .print-log { padding: var(--pg-space, 1rem); min-width: 0; }
+.print-desk .print-file {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1.5rem;
+  background: var(--pg-soft, #ededff);
+  border-radius: inherit;
+}
+.print-desk .print-details { flex: 1 1 13rem; }
+.print-desk .print-details strong { color: var(--pg-accent, #4148c6); font-size: .9rem; }
+.print-desk .print-details h1 { margin: .35rem 0; font-size: 1.65rem; letter-spacing: -.045em; }
+.print-desk .print-details p, .print-desk .print-log p, .print-desk .print-log ol {
+  margin: .3rem 0 1.35rem;
+  color: var(--quiet);
+  font-size: .9rem;
+}
+.print-desk .print-log p { margin: 1rem 0 0; }
+.print-desk .print-log ol { list-style: none; padding: 0; margin: 1rem 0; }
+.print-desk .print-log li { border-top: 1px solid var(--rule); padding: .55rem 0; }
+.print-desk .print-log h2 { margin: 0; font-size: 1.12rem; }
+.print-desk .print-log > .print-tools { margin-bottom: 1rem; }
+.print-desk .print-cover {
+  box-sizing: border-box;
+  max-width: 100%;
+  width: 9rem;
+  aspect-ratio: 1 / 1.414;
+  padding: 1rem;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  color: #103851;
+  box-shadow: 0 .6rem 1.2rem #112b4926;
+  background:
+    radial-gradient(ellipse 110% 53% at 20% 111%, #133c59 95%, transparent 96%),
+    radial-gradient(ellipse 110% 49% at 95% 93%, #238999 95%, transparent 96%),
+    radial-gradient(circle at 68% 44%, #ff8859 0 15%, transparent 15.5%), #ffeed4;
+}
+.print-desk .print-cover b { font-size: 1.4rem; letter-spacing: -.06em; }
+.print-desk .print-cover small { color: white; font-size: .68rem; }
+.print-desk dialog .print-cover { margin: 1rem auto; width: min(14rem, 42vh); }
+
+.print-desk .print-tools, .print-desk .print-decide {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .65rem;
+  flex-wrap: wrap;
+}
+.print-desk .print-details .print-tools { justify-content: flex-start; }
+.print-desk .print-action {
+  color: var(--ink);
+  background: var(--pg-surface, white);
+  border: 1px solid var(--rule);
+  border-radius: .55rem;
+  font: inherit;
+  font-weight: 600;
+  padding: .5rem .85rem;
+  cursor: pointer;
+}
+.print-desk .print-primary { color: white; background: #4148c6; border-color: transparent; }
+.print-desk .print-action:hover { text-decoration: underline; }
+.print-desk .print-action:focus-visible { outline: 3px solid var(--pg-accent, #4148c6); outline-offset: 3px; }
+.print-desk .print-sample:focus-visible { outline-color: #184fa3; }
+.print-desk .print-action[aria-disabled="true"] { color: var(--quiet); background: transparent; cursor: default; }
+.print-desk .print-empty { justify-items: start; padding: 1.25rem; }
+.print-desk .print-result { display: grid; gap: .4rem; }
+.print-desk .print-toast { display: grid; gap: .45rem; align-items: center; grid-template-columns: auto 1fr auto; }
+.print-desk .print-toast[data-order="stack"] { grid-template-columns: 1fr auto; }
+.print-desk .print-toast[data-order="stack"] > span { grid-row: 2; grid-column: 1 / -1; }
+.print-desk .print-dialog, .print-desk .print-decide { gap: .85rem; }
+.print-desk .print-dialog { display: grid; grid-template-columns: 100%; }
+.print-desk .print-dialog[data-order="stack"] :is(.print-decide, .print-tools) { display: grid; grid-template-columns: 100%; }
+.print-desk .print-stack { max-height: 30vh; }
+.print-desk .print-notices { inset-inline: 1rem auto; }
+/* 짧거나 좁은 화면에서는 닫지 않은 알림이 쌓여도 작업 버튼을 가리지 않는다. */
+@media (max-width: 48rem), (max-height: 45rem) {
+  .print-desk .print-stack {
+    position: static;
+    grid-column: 1 / -1;
+    width: auto;
+    max-height: none;
+  }
+  .print-desk .print-stack:not(:empty) { margin: 0 var(--pg-space, 1rem) var(--pg-space, 1rem); }
+}
+@media (max-width: 32rem) {
+  .print-desk .print-file { gap: 1rem; }
+  .print-desk .print-file .print-cover { width: 6rem; padding: .55rem; }
+  .print-desk .print-file .print-cover b { font-size: 1rem; }
+  .print-desk .print-file .print-cover small { font-size: .62rem; }
+}
+@media (max-width: 24rem) {
+  .print-desk .print-file { display: grid; grid-template-columns: 5.5rem 1fr; gap: .25rem .85rem; }
+  .print-desk .print-details { display: contents; }
+  .print-desk .print-file .print-cover { grid-row: 1 / 4; width: 100%; }
+  .print-desk .print-details h1 { font-size: 1.25rem; margin: 0; }
+  .print-desk .print-details p { margin: 0; }
+  .print-desk .print-details .print-tools { grid-column: 1 / -1; margin-top: .65rem; }
+}

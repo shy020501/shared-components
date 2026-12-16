@@ -1,0 +1,50 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "react-jsx",
+    "strict": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "types": [
+      "node",
+      "react",
+      "react-dom"
+    ],
+    "paths": {
+      "@shared-components/app-layout": ["../components/frontend/app_layout/src/index.ts"],
+      "@shared-components/command-palette": ["../components/frontend/command_palette/src/index.ts"],
+      "@shared-components/data-table": ["../components/frontend/data_table/src/index.ts"],
+      "@shared-components/date-time-picker": ["../components/frontend/date_time_picker/src/index.ts"],
+      "@shared-components/drag-drop": ["../components/frontend/drag_drop/src/index.ts"],
+      "@shared-components/feedback": ["../components/frontend/feedback/src/index.ts"],
+      "@shared-components/file-preview": ["../components/frontend/file_preview/src/index.ts"],
+      "@shared-components/file-upload": ["../components/frontend/file_upload/src/index.ts"],
+      "@shared-components/form-system": ["../components/frontend/form_system/src/index.ts"],
+      "@shared-components/resizable-panel": ["../components/frontend/resizable_panel/src/index.ts"],
+      "@shared-components/search-selection": ["../components/frontend/search_selection/src/index.ts"],
+      "@shared-components/stepper": ["../components/frontend/stepper/src/index.ts"],
+      "@shared-components/tree-view": ["../components/frontend/tree_view/src/index.ts"],
+      "@shared-components/url-state": ["../components/frontend/url_state/src/index.ts"],
+      "react": ["./node_modules/@types/react"],
+      "react-dom": ["./node_modules/@types/react-dom"],
+      "react/*": ["./node_modules/@types/react/*"],
+      "react-dom/*": ["./node_modules/@types/react-dom/*"],
+      "@dnd-kit/react": ["./node_modules/@dnd-kit/react"],
+      "@dnd-kit/react/*": ["./node_modules/@dnd-kit/react/*"],
+      "react-hook-form": ["./node_modules/react-hook-form"],
+      "react-resizable-panels": ["./node_modules/react-resizable-panels"],
+      "@internationalized/date": ["./node_modules/@internationalized/date"],
+      "react-aria-components": ["./node_modules/react-aria-components"]
+    }
+  },
+  "include": [
+    ".storybook/**/*",
+    "shared",
+    "stories",
+    "fixtures",
+    "tests",
+    "../components/frontend/*/src/index.ts"
+  ]
+}

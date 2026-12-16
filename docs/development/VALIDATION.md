@@ -1,6 +1,48 @@
 # 개발 검증 절차
 
-[루트의 준비 명령](../../README.md#검증)으로 도구 환경을 만든다. 모든 명령은 저장소 루트 기준이다. 루트에 모든 Component를 설치할 필요가 없다. Python 항목은 개별 실행마다 검증기를 실행한 Python 버전으로 새 가상환경을 만들고 테스트가 끝나면 정리한다. 저장소 전체 테스트는 임시 소비자의 격리 실행을 포함하므로 Linux와 bubblewrap이 필요하다.
+모든 명령은 저장소 루트에서 실행한다. [도구 환경](#검증-환경-준비)을 준비한 뒤 [Component별 검사](#component-담당자) 또는 [전체 검증](#전체-검증)을 진행한다.
+
+## 검증 환경 준비
+
+전체 검증에는 Linux, CPython 3.13과 venv, OpenSSL CLI, 격리 실행을 위한 bubblewrap, [React Web 검증 도구](#react-web-규약)가 필요하다. 준비 단계에서 Python 패키지는 PyPI 또는 로컬 wheel 공급원에서, 웹 패키지는 npm 공개 Registry에서 가져온다.
+
+개별 검사를 위한 도구 환경은 아래와 같이 준비한다. [전체 검증](#전체-검증)은 자체 도구 환경을 만들므로 이 단계를 생략한다.
+
+```sh
+tools=$(mktemp -d)
+"$(readlink -f "$(command -v python3.13)")" -m venv "$tools/venv"
+. "$tools/venv/bin/activate"
+python -m pip install -r requirements-dev.txt
+python -m pip check
+```
+
+루트에 모든 Component를 설치할 필요는 없다. Python 항목은 검증기를 실행한 Python 버전으로 개별 실행마다 새 가상환경을 만들고 테스트가 끝나면 정리한다. Python 항목만 개별 검사할 때는 Node.js와 브라우저가 필요 없다.
+
+## 전체 검증
+
+저장소 루트의 Bash에서 [SMTP 시험 준비](#smtp-시험-준비)의 `verify_components_offline` 함수를 먼저 정의한다. 아래 블록은 독립 환경을 만들고 첫 오류에서 중단한다. 메일 시험을 포함하는 저장소 전체 검사는 외부망을 차단한다. 저장소 계약 테스트에는 [React 템플릿](../../templates/component/react/)의 격리 검증도 포함된다.
+
+```bash
+(
+  set -eu
+  tools=$(mktemp -d) || exit 1
+  trap 'rm -r -- "$tools"' EXIT
+  trap 'exit 1' HUP INT TERM
+  export TMPDIR="$tools" SC_NPM_CACHE="$tools/npm"
+  "$(readlink -f "$(command -v python3.13)")" -m venv "$tools/venv"
+  . "$tools/venv/bin/activate"
+  python -m pip install -r requirements-dev.txt
+  python -m pip check
+  python scripts/validate_registry.py
+  verify_components_offline --repository
+  python scripts/verify_portability.py
+  python scripts/verify_portability.py --compatibility
+  python -m ruff check .
+  python -m ruff format --check .
+)
+```
+
+소비자별 조합과 [Docker 및 외부 서비스 검증](#docker와-외부-서비스)은 [통합 담당자](#통합-담당자)가 별도로 수행한다. 같은 환경에서 Configuration 소비자 이미지도 검사하려면 위 블록의 닫는 괄호 앞에 해당 명령을 추가한다. [독립 Web 복원](#원본-차단과-조합)에서도 Python 실행 파일의 실경로를 사용한다.
 
 ## 검증 단위
 
@@ -23,7 +65,7 @@
 
 [Notification Email](../../components/services/notification_email/README.md)의 시험은 `openssl req -addext`를 지원하는 OpenSSL CLI로 임시 인증서를 만들고 루프백의 동적 포트와 가상 주소를 사용한다. 실제 계정이나 공급자에 연결하지 않는다. **전체 개별 검사, 저장소 전체 검사와 메일 단독 검사 모두 외부망을 차단한다.** 기본 예제는 SMTP에 연결하지 않는다.
 
-저장소 루트의 Bash에서 아래 함수를 한 번 정의한다. [루트의 전체 검증](../../README.md#검증)과 [하한 검사](#python-버전별-검증)는 같은 셸에서 이 함수를 사용한다. 준비 단계에는 신뢰하는 PyPI 또는 로컬 wheel 공급원을 사용한다. [기존 준비 함수](../../scripts/verify_components.py)가 각 항목의 런타임과 시험 의존성을 독립적으로 해석하고 [wheel 검증](#python-wheel-준비와-설치)을 적용한다. 공통 도구 잠금은 개별 시험에 강제하지 않는다.
+저장소 루트의 Bash에서 아래 함수를 한 번 정의한다. [전체 검증](#전체-검증)과 [하한 검사](#python-버전별-검증)는 같은 셸에서 이 함수를 사용한다. 준비 단계에는 신뢰하는 PyPI 또는 로컬 wheel 공급원을 사용한다. [기존 준비 함수](../../scripts/verify_components.py)가 각 항목의 런타임과 시험 의존성을 독립적으로 해석하고 [wheel 검증](#python-wheel-준비와-설치)을 적용한다. 공통 도구 잠금은 개별 시험에 강제하지 않는다.
 
 ```bash
 verify_components_offline() (
@@ -98,7 +140,7 @@ verify_components_offline --component notification_email
 
 ### Python 버전별 검증
 
-[전체 명령](../../README.md#검증)은 CPython 3.13에서 실행한다. [Authentication의 지원 하한](../../components/services/authentication/SECURITY.md)은 FastAPI 수정판에 맞춘 3.11이다. [Storage](../../components/core/storage/component.yaml)는 Python 3.10 이상과 디렉터리 FD 등 지정된 POSIX 기능을 요구한다. 잠금 파일의 조건은 패키지 해석에만 적용한다. 선택한 항목이 실행 중인 Python을 지원하지 않으면 검증이 오류로 종료된다.
+[전체 검증](#전체-검증)과 별도로 Python 지원 하한을 확인한다. [Authentication의 지원 하한](../../components/services/authentication/SECURITY.md)은 FastAPI 수정판에 맞춘 3.11이다. [Storage](../../components/core/storage/component.yaml)는 Python 3.10 이상과 디렉터리 FD 등 지정된 POSIX 기능을 요구한다. 잠금 파일의 조건은 패키지 해석에만 적용한다. 선택한 항목이 실행 중인 Python을 지원하지 않으면 검증이 오류로 종료된다.
 
 [격리 함수](#smtp-시험-준비)를 먼저 정의한다. 3.10에서는 별도 환경으로 도구와 지원 항목 9종을 확인한다. 3.10에서 전체 `--compatibility`는 Authentication의 `unsupported Python` 오류로 끝난다. 인증 하한은 아래와 같은 순서로 새 `python3.11` 가상환경을 만들고 반복문의 ID 목록을 `authentication` 하나로 바꿔 확인한다.
 
@@ -173,6 +215,8 @@ Registry 검사는 Component 코드를 실행하지 않는다. 실행 도구는 
 
 ### React Web 규약
 
+Frontend React 항목을 추가하거나 예제 동작을 변경할 때는 [Playground Story 추가 절차](../../playground/README.md#story-추가)에 따라 공개 진입점·Story·브라우저 검사를 함께 갱신하고 Playground의 `check`를 실행한다.
+
 Linux의 기존 격리 도구에 Node.js 24, npm 11과 Chromium 계열 브라우저를 추가한다. `chromium`, `chromium-browser`, `google-chrome` 순으로 찾는다. 다른 실행 파일은 `CHROMIUM_PATH`로 지정한다. 시스템 브라우저 버전과 OS를 결과에 남긴다. 브라우저나 격리가 없으면 실행에 실패한다.
 
 1. [템플릿](../../templates/component/react/README.md)을 복사해 [패키지 계약](COMPONENT_SPEC.md#react-web-패키지)에 맞춘다. `npm install --package-lock-only --ignore-scripts`로 잠금을 갱신한다. 공개 Registry tarball의 SHA-512를 포함해야 한다. 설치 스크립트에 의존하는 패키지는 지원하지 않는다.
@@ -186,7 +230,7 @@ Linux의 기존 격리 도구에 Node.js 24, npm 11과 Chromium 계열 브라우
 ## 통합 담당자
 
 1. [개발 규칙](../../AGENTS.md)에 따라 제안 행과 이력, 검증 결과, 배포 이름과 역의존을 확인한다. 등록 행을 ID 순으로 반영한 뒤 `python scripts/validate_registry.py`로 대조한다.
-2. 아래 절차로 공통 잠금을 갱신하고 별도 도구 환경에 재설치한다. [전체 명령](../../README.md#검증)으로 저장소 계약과 개별 테스트·예제, 모든 반입 방식, 공통 호환성과 Ruff를 확인한다. 참조 구현의 설치 계약은 임시 경로에 새 wheel을 설치해 검사한다.
+2. 아래 절차로 공통 잠금을 갱신하고 별도 도구 환경에 재설치한다. [전체 검증](#전체-검증)으로 저장소 계약과 개별 테스트·예제, 모든 반입 방식, 공통 호환성과 Ruff를 확인한다. 참조 구현의 설치 계약은 임시 경로에 새 wheel을 설치해 검사한다.
 3. 준비된 독립 소비자마다 `--integration <host>`와 Docker 검증을 별도로 수행한다. 실행 환경, 지원 방식별 결과, 미지원 및 대기 항목을 함께 기록한다.
 
 ### 공통 잠금 갱신
@@ -235,7 +279,7 @@ Python 항목을 포함한 `--integration` 호스트는 선택 드라이버나 �
 
 ### Docker와 외부 서비스
 
-- [Configuration 소비자 검증](../../examples/configuration_consumer/verify_docker.py)은 Docker Engine 권한이 있는 셸에서 `python examples/configuration_consumer/verify_docker.py`로 실행한다. 최소 빌드 컨텍스트에 독립 wheel과 소비자 입력만 전달한다. 이미지 내부의 전용 가상환경, non-root, 읽기 전용 루트, 마운트와 네트워크 부재에 대한 검사 및 실제 앱 실행을 포함한다.
+- [Configuration 소비자 검증](../../examples/configuration_consumer/verify_docker.py)은 Docker Engine 권한이 있는 셸에서 `python examples/configuration_consumer/verify_docker.py`로 실행한다. [소비자 이미지](../../examples/configuration_consumer/Dockerfile)를 빌드할 때는 독립 wheel과 소비자 입력만 전달한다. 이미지 내부의 전용 가상환경, non-root, 읽기 전용 루트, 마운트와 네트워크 부재에 대한 검사 및 실제 앱 실행을 포함한다.
 - 새 항목은 각자 Dockerfile을 만들 필요가 없다. 소비자 이미지에서 OS·아키텍처와 시스템 패키지를 명시하고 최소 권한으로 실행한 증거를 제출한다. Python은 이미지 빌드 중 wheel을 설치하고, 웹은 소비자 앱의 이미지 빌드와 브라우저 실행까지 시험한다.
 - DB 등 외부 서비스가 필요하면 호스트가 Docker Compose의 독립 네트워크와 전용 테스트 볼륨을 제공한다. [서비스 준비 확인](https://docs.docker.com/compose/how-tos/startup-order/)과 마이그레이션 이후에 검증한다. 실제 데이터에 연결하지 않는다. 컨테이너 교체·롤백·실패 후에도 영속 데이터와 접근 권한이 유지되고 호스트가 정상 복구되는지 확인한다.
 

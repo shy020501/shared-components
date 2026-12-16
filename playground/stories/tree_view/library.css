@@ -1,0 +1,75 @@
+.shelf-browser {
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(16rem, 1fr);
+  gap: clamp(1rem, 3vw, 2rem);
+  align-items: start;
+  max-width: 62rem;
+  margin: auto;
+  font: 1rem/1.5 system-ui, sans-serif;
+  color: var(--pg-text, #1b243c);
+  overflow-wrap: anywhere;
+}
+.shelf-browser > div, .shelf-browser aside {
+  background: var(--pg-surface, white);
+  border: 1px solid var(--pg-line, #dde2ee);
+  border-radius: var(--pg-radius, 12px);
+  padding: clamp(.875rem, 2vw, 1.5rem);
+}
+.shelf-browser label { display: grid; gap: .6rem; font-size: 1.2rem; font-weight: 700; }
+.shelf-browser input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  border-radius: .5rem;
+  border: 1px solid var(--pg-muted, #56617a);
+  padding: .55rem .75rem;
+  font: 400 1rem/1.5 system-ui, sans-serif;
+  color: inherit;
+  background: var(--pg-bg, #f6f7fb);
+  margin-bottom: 1rem;
+}
+.shelf-browser input::placeholder { color: var(--pg-muted, #56617a); }
+.shelf-browser aside > div:first-child {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+.shelf-browser h2 { font-size: 1.15rem; margin: 0; }
+.shelf-browser button {
+  border: none;
+  background: transparent;
+  color: var(--pg-accent, #4148c6);
+  font: inherit;
+  padding: .375rem 0;
+  cursor: pointer;
+}
+.shelf-browser :is(button, input):focus-visible {
+  outline: 3px solid var(--pg-accent, #4148c6);
+  outline-offset: 2px;
+}
+.shelf-browser p { color: var(--pg-muted, #56617a); margin: 0 0 .75rem; font-size: .9rem; }
+.shelf-browser ul { margin: 0; padding: 0; list-style: none; }
+.shelf-browser li { border-top: 1px solid var(--pg-line, #dde2ee); padding: .75rem 0; }
+.shelf-browser .shelf-node {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .25rem .75rem;
+}
+.shelf-browser .shelf-node small {
+  display: block;
+  font-size: .825rem;
+  font-weight: 400;
+  color: #465469;
+}
+.shelf-browser .shelf-node > :last-child:not(:first-child) {
+  color: var(--sc-tree-accent);
+  font-size: .875rem;
+  font-weight: 600;
+}
+@media (max-width: 46rem) {
+  .shelf-browser { grid-template-columns: minmax(0, 1fr); }
+}

@@ -1,0 +1,90 @@
+.press-upload {
+  --press-accent: var(--pg-accent, light-dark(#4148c6, #b6baff));
+  --press-surface: var(--pg-surface, light-dark(white, #1c2234));
+  margin: clamp(1rem, 6vh, 4rem) auto;
+  overflow-wrap: anywhere;
+  color: var(--pg-text, inherit);
+  font: 1rem/1.55 system-ui, sans-serif;
+}
+.press-upload h1 { margin: 0 0 .45rem; font-size: clamp(1.4rem, 4vw, 1.9rem); letter-spacing: -.04em; }
+.press-upload header { margin-bottom: 1.25rem; }
+.press-upload header p { color: var(--pg-muted, inherit); margin: 0; word-break: keep-all; }
+.press-upload header a {
+  display: inline-block;
+  color: var(--press-accent);
+  font-size: .93rem;
+  font-weight: 650;
+  padding-block: .65rem .25rem;
+  text-underline-offset: .22em;
+}
+.press-upload .press-sheet {
+  padding: clamp(1rem, 3vw, 2rem);
+  background: white;
+  color: #1b243c;
+  color-scheme: light;
+  border: 1px solid var(--pg-line, #dde2ee);
+  border-radius: var(--pg-radius, 12px);
+}
+.press-upload .press-batch {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: .5rem;
+  border-inline-start: .3rem solid var(--sc-upload-accent);
+  padding-inline-start: 1rem;
+}
+.press-upload .press-details {
+  display: flex;
+  gap: .35rem .75rem;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  color: var(--sc-upload-accent);
+  background: color-mix(in srgb, currentColor 8%, white);
+  margin-block: .5rem;
+  padding: .55rem .75rem;
+  font-size: .9rem;
+}
+.press-upload .press-queue { accent-color: var(--press-accent); }
+.press-queue .press-picker, .press-queue li {
+  border-radius: var(--pg-radius, 12px);
+  background: var(--press-surface);
+  color: var(--pg-text, light-dark(#1b243c, #f3f5ff));
+  padding: clamp(1rem, 3vw, 1.5rem);
+}
+.press-queue .press-picker {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: .95rem;
+  border: 2px dashed var(--press-accent);
+}
+.press-queue label { display: grid; min-width: 0; flex: 1 1 16rem; gap: .6rem; font-weight: 650; }
+.press-queue input, .press-queue progress { min-width: 0; width: 100%; }
+.press-queue button, .press-queue input::file-selector-button {
+  color: inherit;
+  background: var(--pg-soft, light-dark(#ededff, #303762));
+  font: inherit;
+  cursor: pointer;
+  border: 0;
+  border-radius: .5rem;
+  min-height: 2.6rem;
+  padding: .45rem .9rem;
+}
+.press-queue .press-picker button { background: var(--press-accent); color: var(--press-surface); }
+.press-queue :focus-visible { outline: 3px solid var(--press-accent); outline-offset: 3px; }
+.press-queue h2 { font-size: 1.05rem; margin-top: 1.6rem; }
+.press-queue small { width: 100%; color: var(--pg-muted, light-dark(#56617a, #bbc4dc)); font-size: .9rem; }
+.press-queue ul { display: grid; gap: 1rem; padding: 0; grid-template-columns: minmax(0, 1fr); }
+.press-queue .press-grid { grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr)); }
+.press-queue li { display: flex; flex-direction: column; gap: .25rem; border: 1px solid var(--pg-line, light-dark(#dde2ee, #39445d)); }
+.press-queue [role="status"] { color: var(--press-accent); font-weight: 650; }
+.press-queue [role="status"] span { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+.press-queue .press-actions { display: flex; gap: .5rem; flex-wrap: wrap; padding-top: .55rem; margin-top: auto; }
+.press-upload:has(.press-batch) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 1rem 2rem;
+}
+.press-upload:has(.press-batch) header { flex: 1 1 14rem; margin: 0; }
+.press-upload:has(.press-batch) header p { max-width: 17rem; }
+.press-upload:has(.press-batch) .press-sheet { flex: 3 1 28rem; min-width: 0; }

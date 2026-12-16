@@ -1,0 +1,95 @@
+import assert from 'node:assert/strict'
+
+export default async function palette({ page, openStory, capture }) {
+  const trigger = page.getByRole('button', { name: '명령 열기' })
+  const input = page.getByRole('combobox', { name: '명령 검색' })
+  const dialog = page.getByRole('dialog', { name: '명령 팔레트' })
+  const note = page.getByRole('textbox')
+  const current = page.locator('[aria-current="step"]')
+  const focused = locator => locator.evaluate(el => el === document.activeElement)
+  for (const story of ['default', 'custom']) {
+    const custom = story === 'custom'
+    const shortcut = custom ? 'Alt+j' : 'Control+k'
+    for (const mode of ['desktop', 'mobile', 'dark']) {
+      const narrow = mode === 'mobile'
+      await page.setViewportSize(narrow ? { width: 320, height: 720 } : { width: 1280, height: 800 })
+      await openStory('command-palette--' + story, mode === 'dark' ? { globals: 'theme:dark' } : {})
+      await capture('palette-' + story + '-' + mode)
+      if (narrow) await page.addStyleTag({ content: '.pg-frame * { font-family: sans-serif !important }' })
+      await note.press(shortcut)
+      assert.equal(await dialog.count(), 0)
+      await trigger.press(shortcut)
+      await input.waitFor()
+      assert(await focused(input))
+      assert.equal(await dialog.getByRole('group').count(), 2)
+      const options = dialog.getByRole('option')
+      assert.equal(await options.count(), 4)
+      assert(await options.evaluateAll(nodes => nodes.every(node =>
+        node.textContent.replace(/↵$/, '').trim() === node.getAttribute('aria-label'))))
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+      assert(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth))
+      await capture('palette-' + story + '-' + mode + '-open')
+      await input.press('Tab')
+      assert(await focused(dialog.getByRole('button', { name: '닫기' })))
+      await page.keyboard.press('Shift+Tab')
+      assert(await focused(input))
+      await input.press('Escape')
+      await dialog.waitFor({ state: 'hidden' })
+      assert(await focused(trigger))
+    }
+    if (!custom) {
+      await trigger.press('Meta+k')
+      await dialog.getByRole('button', { name: '닫기' }).click()
+      assert(await focused(trigger))
+    }
+    await trigger.click()
+    await input.fill('없는 명령')
+    await dialog.getByText('검색 결과 없음').waitFor()
+    await input.press('Enter')
+    assert(await focused(input))
+    await input.fill('')
+    const selected = dialog.getByRole('option', { selected: true })
+    assert.equal(await selected.getAttribute('aria-label'), custom ? '이전 장소 이전 일정으로 이동' : '다음 장소')
+    await input.press('ArrowUp')
+    assert.equal(await selected.getAttribute('aria-label'), custom ? '메모 크기 전환 큰 글씨와 기본 크기 전환' : '메모 크기 전환')
+    await input.press('ArrowDown')
+    assert.equal(await selected.getAttribute('aria-label'), custom ? '이전 장소 이전 일정으로 이동' : '다음 장소')
+    await input.fill('star')
+    await input.press('Enter')
+    if (custom) {
+      await dialog.getByText('실행 중…').waitFor()
+      await capture('palette-pending')
+      await input.press('Enter')
+      await input.press('Escape')
+      await dialog.waitFor({ state: 'hidden' })
+      assert(await focused(trigger))
+      await trigger.press(shortcut)
+      await input.fill('star')
+      await input.press('Enter')
+    }
+    await current.getByText('★ 책갈피').waitFor()
+    await dialog.waitFor({ state: 'hidden' })
+    assert(await focused(trigger))
+    await note.fill('엽서 사기')
+    await trigger.press(shortcut)
+    await input.press('Enter')
+    await dialog.waitFor({ state: 'hidden' })
+    assert.match(await current.innerText(), custom ? /노을 전망대/ : /오래된 책방/)
+    await trigger.press(shortcut)
+    await input.press('ArrowUp')
+    await input.press('Enter')
+    await dialog.waitFor({ state: 'hidden' })
+    assert.equal(await note.evaluate(el => getComputedStyle(el).fontSize), '21.6px')
+    if (!custom) {
+      await trigger.click()
+      await dialog.getByRole('option', { name: '이전 장소' }).click()
+      await dialog.waitFor({ state: 'hidden' })
+      assert.equal(await note.inputValue(), '엽서 사기')
+    }
+  }
+  await openStory('command-palette--custom', { args: 'width:999;title:!null;radius:-9;commands:move' })
+  await page.getByRole('heading', { name: '강릉 여행 수첩' }).waitFor()
+  await trigger.click()
+  assert.equal(await dialog.getByRole('option').count(), 2)
+  assert.equal(await dialog.evaluate(el => getComputedStyle(el).borderRadius), '0px')
+}
