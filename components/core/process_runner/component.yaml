@@ -15,6 +15,7 @@ runtime:
   python: ">=3.10"
 requirements:
   - POSIX 또는 Windows에서 호스트가 신뢰하는 실행 파일과 실행·종료 권한, 접근 가능한 작업 경로를 제공한다.
+  - POSIX 호스트는 SIGCHLD를 무시하거나 자식을 따로 회수하지 않고 종료 상태를 보존해야 한다.
   - 비동기 호출은 asyncio 기본 스레드 풀을 사용한다. 별도 서비스나 필수 환경변수는 없다.
 dependencies:
   external: []
@@ -68,7 +69,8 @@ paths:
   example: examples/basic.py
   tests: tests
 limitations:
-  - POSIX는 새 프로세스 그룹을 강제 종료하며 그룹을 벗어난 후손은 관리하지 않는다. Windows는 직접 자식만 종료한다.
+  - os.waitid와 os.WNOWAIT를 제공하는 POSIX는 정상 종료와 중단 모두 같은 프로세스 그룹까지 강제 종료한다. 그 외 POSIX와 Windows는 직접 자식만 관리한다.
+  - POSIX에서 SIGCHLD 무시 설정은 생성 전 RuntimeError로 거부한다. 종료 확인 중 ECHILD 감지 시 신호를 보내지 않고 ChildProcessError를 낸다.
   - 관리 밖의 프로세스가 출력 파이프를 상속하면 EOF 대기가 길어질 수 있다. 유한한 timeout을 권장한다.
   - 셸 문자열, Windows 배치 파일, 대화형 입력, 원격 실행, 격리 및 비밀 마스킹을 지원하지 않는다.
   - 콜백 실행과 프로세스 생성·정리는 강제로 중단하지 않는다.

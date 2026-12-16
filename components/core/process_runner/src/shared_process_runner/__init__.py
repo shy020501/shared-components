@@ -26,23 +26,33 @@ class Result:
     stderr_truncated: bool
 
 
-def _exited(proc: subprocess.Popen[bytes]) -> bool:
-    # Keep the leader PID reserved until its process group has been signalled.
+def _finish(proc: subprocess.Popen[bytes], *, abort: bool) -> bool:
+    """Reap an exited child, or stop a running one on abort."""
     if os.name == "posix" and hasattr(os, "waitid") and hasattr(os, "WNOWAIT"):
+        # WNOWAIT keeps the PID reserved until after the group signal. Check
+        # ownership on abort too, since a host may have reaped the child.
         flags = os.WEXITED | os.WNOHANG | os.WNOWAIT
-        return os.waitid(os.P_PID, proc.pid, flags) is not None
-    return proc.poll() is not None
-
-
-def _stop(proc: subprocess.Popen[bytes]) -> None:
-    try:
-        if os.name == "posix":
-            with suppress(ProcessLookupError):
-                os.killpg(proc.pid, signal.SIGKILL)
-    finally:
-        if proc.poll() is None:
-            proc.kill()
-        proc.wait()
+        exited = os.waitid(os.P_PID, proc.pid, flags) is not None
+        if not exited and not abort:
+            return False
+        with suppress(ProcessLookupError):
+            os.killpg(proc.pid, signal.SIGKILL)
+    elif os.name == "posix":
+        # waitpid consumes status. Never target a group from this branch.
+        # Popen.poll() would turn a lost child (ECHILD) into a false success.
+        pid, status = os.waitpid(proc.pid, os.WNOHANG)
+        if pid:
+            proc.returncode = os.waitstatus_to_exitcode(status)
+            return True
+        if not abort:
+            return False
+        proc.kill()
+    elif not abort:
+        return proc.poll() is not None
+    else:
+        proc.kill()
+    proc.wait()
+    return True
 
 
 def run(
@@ -78,6 +88,8 @@ def run(
         raise TypeError("on_output must be callable")
     if cancel is not None and cancel.is_set():
         raise CancelledError()
+    if os.name == "posix" and signal.getsignal(signal.SIGCHLD) == signal.SIG_IGN:
+        raise RuntimeError("SIGCHLD must not be ignored")
     buffers = {"stdout": bytearray(), "stderr": bytearray()}
     truncated = set()
     with subprocess.Popen(
@@ -104,9 +116,13 @@ def run(
                         if wait <= 0:
                             raise TimeoutError("process timed out")
                     # A descendant can hold either pipe open after the leader exits.
-                    if not stopped and _exited(proc):
-                        stopped = True
-                        _stop(proc)
+                    if not stopped:
+                        try:
+                            stopped = _finish(proc, abort=False)
+                        except ChildProcessError:
+                            # ECHILD means the PID is no longer ours. Never retry.
+                            stopped = True
+                            raise
                     if stopped and not pipes.streams:
                         break
                     for name, chunk in pipes.read(wait):
@@ -119,7 +135,7 @@ def run(
                             on_output(name, chunk)
         finally:
             if not stopped:
-                _stop(proc)
+                _finish(proc, abort=True)
 
     return Result(
         proc.returncode,

@@ -1,5 +1,6 @@
 import asyncio
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -171,7 +172,65 @@ def test_cancel_async_after_live_output(children):
     asyncio.run(exercise())
 
 
-@pytest.mark.skipif(os.name != "posix", reason="POSIX process groups")
+GROUPS = os.name == "posix" and hasattr(os, "waitid") and hasattr(os, "WNOWAIT")
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX child status")
+def test_reject_ignored_sigchld_before_spawn(monkeypatch):
+    monkeypatch.setattr(signal, "getsignal", lambda sig: signal.SIG_IGN)
+    with pytest.raises(RuntimeError, match="SIGCHLD"):
+        run(["missing-program"])
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX child status")
+def test_direct_child_only_without_wnowait(monkeypatch, children):
+    monkeypatch.delattr(os, "WNOWAIT", raising=False)
+    monkeypatch.setattr(os, "killpg", lambda *_: pytest.fail("unexpected group signal"))
+    assert run(python("raise SystemExit(7)")).returncode == 7
+    with pytest.raises(TimeoutError):
+        run(SLEEP, timeout=0.1)
+
+
+@pytest.mark.skipif(not GROUPS, reason="non-reaping waitid")
+def test_group_signal_precedes_reap(monkeypatch):
+    observed = []
+
+    def check_owner(pid, sig):
+        observed.append(os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT | os.WNOHANG))
+
+    monkeypatch.setattr(os, "killpg", check_owner)
+    assert run(python("raise SystemExit(7)")).returncode == 7
+    assert len(observed) == 1 and observed[0].si_status == 7
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX child status")
+@pytest.mark.parametrize("cancelled", [False, True])
+def test_external_reap_never_signals_stale_pid(monkeypatch, children, cancelled, tmp_path):
+    stop = Event()
+    signals = []
+    monkeypatch.setattr(os, "killpg", lambda *args: signals.append(args))
+    monkeypatch.setattr(os, "kill", lambda *args: signals.append(args))
+
+    def reap(name, chunk):
+        (tmp_path / "done").touch()
+        os.waitpid(children[0].pid, 0)
+        if cancelled:
+            stop.set()
+
+    command = python("""
+import os, time
+print("x", flush=True)
+for _ in range(200):
+    if os.path.exists("done"):
+        break
+    time.sleep(0.01)
+""")
+    with pytest.raises(ChildProcessError):
+        run(command, cwd=tmp_path, on_output=reap, cancel=stop, timeout=5)
+    assert not signals
+
+
+@pytest.mark.skipif(not GROUPS, reason="POSIX process groups with non-reaping waitid")
 @pytest.mark.parametrize("leader_waits", [False, True])
 def test_group_cleanup_with_inherited_pipes(leader_waits, children, tmp_path):
     import fcntl
