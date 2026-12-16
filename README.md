@@ -12,6 +12,29 @@ Shared Components는 개발자와 Coding Agent가 여러 프로젝트에서 필�
 
 ## Components
 
+### Frontend
+
+[Live Playground](https://shy020501.github.io/shared-components/)에서 설치 없이 14개 Component의 동작을 확인하고, Controls로 설정과 레이아웃을 바꿔 보세요. Code 탭에서 현재 설정을 반영한 예제 코드를 복사할 수 있습니다.
+
+[Storybook 사용법](playground/README.md) · [로컬 실행 방법](playground/README.md#실행과-ci)
+
+| Component | 주요 기능 |
+| --- | --- |
+| [Application Layout](components/frontend/app_layout/README.md) | 헤더, 사이드바와 본문을 화면 폭에 맞춰 배치합니다. |
+| [Command Palette](components/frontend/command_palette/README.md) | 단축키로 명령 검색 창을 열고 선택한 명령의 실행을 호스트에 요청합니다. |
+| [Data Table](components/frontend/data_table/README.md) | 표 데이터를 검색·필터링·정렬하고 페이지별로 표시합니다. |
+| [Date & Time Picker](components/frontend/date_time_picker/README.md) | 달력에서 날짜나 기간을 선택하거나 분 단위 시각을 입력하고 적용 전에 검증합니다. |
+| [Drag & Drop](components/frontend/drag_drop/README.md) | 마우스·터치·키보드로 목록 순서 변경이나 그룹 간 이동을 호스트에 제안합니다. |
+| [Feedback System](components/frontend/feedback/README.md) | 알림과 대화상자, 로딩·빈 상태를 표시합니다. |
+| [File Preview](components/frontend/file_preview/README.md) | 로컬 파일과 승인된 주소의 미디어를 표시하고 파일 교체 시 재생과 객체 URL을 정리합니다. |
+| [File Upload](components/frontend/file_upload/README.md) | 파일을 검증한 뒤 동시 업로드 수와 파일별 진행률, 취소와 재시도를 관리합니다. |
+| [Form System](components/frontend/form_system/README.md) | 폼 입력을 검증하고 비동기 제출 중 중복 요청을 막습니다. |
+| [Resizable Panel](components/frontend/resizable_panel/README.md) | 가로·세로로 나눈 패널의 크기를 조절하고 ID별 비율을 복원합니다. |
+| [Search & Selection](components/frontend/search_selection/README.md) | 로컬 또는 비동기 검색으로 항목을 찾아 하나 이상 선택하고 태그로 제거합니다. |
+| [Stepper](components/frontend/stepper/README.md) | 조건에 따라 달라지는 단계를 순서대로 검증하고 현재 위치와 진행률을 표시합니다. |
+| [Tree View](components/frontend/tree_view/README.md) | 계층 데이터를 검색하고 항목 펼침과 단일·다중 선택을 호스트에서 제어합니다. |
+| [URL State](components/frontend/url_state/README.md) | 여러 위젯의 상태를 URL 쿼리와 동기화하고 뒤로 가기와 앞으로 가기에서 복원합니다. |
+
 ### Core
 
 | Component | 주요 기능 |
@@ -31,27 +54,6 @@ Shared Components는 개발자와 Coding Agent가 여러 프로젝트에서 필�
 | [Authorization](components/services/authorization/README.md) | 역할별 허용 목록과 리소스 조건을 모두 확인하고 명시적인 허용이 없으면 작업을 거부합니다. |
 | [Notification Email](components/services/notification_email/README.md) | TLS로 이메일 한 건을 제출하고 수신자별 SMTP 접수 여부와 미확정 결과를 알려 줍니다. |
 | [Local Task Manager](components/services/task_manager/README.md) | 로컬 비동기 작업의 실행과 진행률, 취소·재시도를 관리합니다. |
-
-### Frontend
-
-[Live Playground](https://shy020501.github.io/shared-components/)에서 14개 Component의 설정을 바꾸고 예제 코드를 복사할 수 있습니다. [Storybook 사용법](playground/README.md) · [로컬 실행 방법](playground/README.md#실행과-ci)
-
-| Component | 주요 기능 |
-| --- | --- |
-| [Application Layout](components/frontend/app_layout/README.md) | 헤더, 사이드바와 본문을 화면 폭에 맞춰 배치합니다. |
-| [Command Palette](components/frontend/command_palette/README.md) | 단축키로 명령 검색 창을 열고 선택한 명령의 실행을 호스트에 요청합니다. |
-| [Data Table](components/frontend/data_table/README.md) | 표 데이터를 검색·필터링·정렬하고 페이지별로 표시합니다. |
-| [Date & Time Picker](components/frontend/date_time_picker/README.md) | 달력에서 날짜나 기간을 선택하거나 분 단위 시각을 입력하고 적용 전에 검증합니다. |
-| [Drag & Drop](components/frontend/drag_drop/README.md) | 마우스·터치·키보드로 목록 순서 변경이나 그룹 간 이동을 호스트에 제안합니다. |
-| [Feedback System](components/frontend/feedback/README.md) | 알림과 대화상자, 로딩·빈 상태를 표시합니다. |
-| [File Preview](components/frontend/file_preview/README.md) | 로컬 파일과 승인된 주소의 미디어를 표시하고 파일 교체 시 재생과 객체 URL을 정리합니다. |
-| [File Upload](components/frontend/file_upload/README.md) | 파일을 검증한 뒤 동시 업로드 수와 파일별 진행률, 취소와 재시도를 관리합니다. |
-| [Form System](components/frontend/form_system/README.md) | 폼 입력을 검증하고 비동기 제출 중 중복 요청을 막습니다. |
-| [Resizable Panel](components/frontend/resizable_panel/README.md) | 가로·세로로 나눈 패널의 크기를 조절하고 ID별 비율을 복원합니다. |
-| [Search & Selection](components/frontend/search_selection/README.md) | 로컬 또는 비동기 검색으로 항목을 찾아 하나 이상 선택하고 태그로 제거합니다. |
-| [Stepper](components/frontend/stepper/README.md) | 조건에 따라 달라지는 단계를 순서대로 검증하고 현재 위치와 진행률을 표시합니다. |
-| [Tree View](components/frontend/tree_view/README.md) | 계층 데이터를 검색하고 항목 펼침과 단일·다중 선택을 호스트에서 제어합니다. |
-| [URL State](components/frontend/url_state/README.md) | 여러 위젯의 상태를 URL 쿼리와 동기화하고 뒤로 가기와 앞으로 가기에서 복원합니다. |
 
 ## Development
 
