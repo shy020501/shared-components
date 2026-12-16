@@ -37,20 +37,24 @@ Shared Components는 개발자와 Coding Agent가 여러 프로젝트에서 필�
 
 | Component | 주요 기능 |
 | --- | --- |
+| [Cache Manager](components/core/cache_manager/README.md) | 메모리에 결과를 캐시하고 만료 시간과 최근 사용 순서에 따라 항목을 정리합니다. |
 | [Configuration Manager](components/core/configuration/README.md) | 설정 파일과 환경변수를 병합하고 설정값을 검증합니다. |
 | [Database Manager](components/core/database/README.md) | 비동기 데이터베이스 연결과 세션, 트랜잭션을 관리합니다. |
 | [Error Handler](components/core/error_handling/README.md) | 내부 정보를 숨기고 예외를 일관된 오류 응답으로 변환합니다. |
 | [HTTP Client](components/core/http_client/README.md) | 동기·비동기 HTTP 요청과 스트리밍 전송을 지원합니다. |
 | [Logging](components/core/logging/README.md) | 민감한 필드를 가리고 구조화된 로그를 기록합니다. |
+| [Process Runner](components/core/process_runner/README.md) | 로컬 프로그램을 동기·비동기로 실행하고 출력 보관량과 실행 시간을 제한합니다. |
 | [Storage Manager](components/core/storage/README.md) | 로컬 파일을 원자적으로 저장하고 조회·삭제합니다. |
 
 ### Services
 
 | Component | 주요 기능 |
 | --- | --- |
+| [Audit Trail](components/services/audit_trail/README.md) | 호스트가 지정한 작업 이력을 메모리나 SQLite 파일에 기록하고 이벤트 ID로 조회합니다. |
 | [Authentication](components/services/authentication/README.md) | 회원가입과 세션 기반 로그인·로그아웃을 처리합니다. |
 | [Authorization](components/services/authorization/README.md) | 역할별 허용 목록과 리소스 조건을 모두 확인하고 명시적인 허용이 없으면 작업을 거부합니다. |
 | [Notification Email](components/services/notification_email/README.md) | TLS로 이메일 한 건을 제출하고 수신자별 SMTP 접수 여부와 미확정 결과를 알려 줍니다. |
+| [Local Scheduler](components/services/scheduler/README.md) | 한 프로세스에서 일회성·간격·Cron 작업을 예약하고 동시 실행 수를 제한합니다. |
 | [Local Task Manager](components/services/task_manager/README.md) | 로컬 비동기 작업의 실행과 진행률, 취소·재시도를 관리합니다. |
 
 ## Development
