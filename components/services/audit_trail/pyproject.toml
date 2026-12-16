@@ -1,0 +1,24 @@
+[build-system]
+requires = ["hatchling>=1.26,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "shared-components-audit-trail"
+version = "0.1.0"
+description = "Record explicit audit events in a replaceable synchronous sink."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/shared_audit_trail"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "/component.yaml",
+    "/src/**/*.py",
+    "/src/**/py.typed",
+    "/examples/*.py",
+    "/tests/*.py",
+    "/tests/requirements.txt",
+]
