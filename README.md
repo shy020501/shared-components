@@ -34,7 +34,7 @@ Shared Components는 개발자와 Coding Agent가 여러 프로젝트에서 필�
 
 ### Frontend
 
-14개 Component를 [Storybook Playground](playground/README.md)에서 직접 조작하고 예제 코드를 복사할 수 있습니다. GitHub Pages는 아직 활성화되지 않았습니다. [로컬 실행 방법](playground/README.md#실행과-ci)에 따라 개발 서버를 시작하세요.
+[Live Playground](https://shy020501.github.io/shared-components/)에서 14개 Component의 설정을 바꾸고 예제 코드를 복사할 수 있습니다. [Storybook 사용법](playground/README.md) · [로컬 실행 방법](playground/README.md#실행과-ci)
 
 | Component | 주요 기능 |
 | --- | --- |
