@@ -9,6 +9,15 @@ components:
     languages: [TypeScript]
     frameworks: [React]
     path: components/frontend/app_layout
+  - id: audit_trail
+    name: Audit Trail
+    version: "0.1.0"
+    category: services
+    summary: 소비자가 지정한 주요 작업 이력을 교체 가능한 저장소에 추가하고 이벤트 ID로 조회한다.
+    tags: [audit, events, history, sqlite]
+    languages: [Python]
+    frameworks: []
+    path: components/services/audit_trail
   - id: authentication
     name: Authentication
     version: "1.0.0"
@@ -27,6 +36,15 @@ components:
     languages: [Python]
     frameworks: []
     path: components/services/authorization
+  - id: cache_manager
+    name: Cache Manager
+    version: "0.1.0"
+    category: core
+    summary: 메모리 캐시에서 단조 시계로 TTL을 관리하고 항목 한도에 도달하면 LRU로 제거한다.
+    tags: [cache, memory, ttl, lru]
+    languages: [Python]
+    frameworks: []
+    path: components/core/cache_manager
   - id: command_palette
     name: Command Palette
     version: "0.1.0"
@@ -153,6 +171,15 @@ components:
     languages: [Python]
     frameworks: []
     path: components/services/notification_email
+  - id: process_runner
+    name: Process Runner
+    version: "0.1.0"
+    category: core
+    summary: 로컬 프로그램을 인자 배열로 실행하고 두 출력 스트림의 실시간 전달과 보관량 및 종료를 관리한다.
+    tags: [process, subprocess, asyncio, streaming, timeout, cancellation]
+    languages: [Python]
+    frameworks: []
+    path: components/core/process_runner
   - id: resizable_panel
     name: Resizable Panel
     version: "0.1.0"
@@ -162,6 +189,15 @@ components:
     languages: [TypeScript]
     frameworks: [React]
     path: components/frontend/resizable_panel
+  - id: scheduler
+    name: Local Scheduler
+    version: "0.1.0"
+    category: services
+    summary: 단일 프로세스에서 일회성·간격·Cron 작업을 예약하고 동시 실행 수와 다음 실행 시각을 관리한다.
+    tags: [scheduler, cron, interval, timezone]
+    languages: [Python]
+    frameworks: []
+    path: components/services/scheduler
   - id: search_selection
     name: Search & Selection
     version: "0.1.0"
