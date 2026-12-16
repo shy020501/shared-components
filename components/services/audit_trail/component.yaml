@@ -46,6 +46,7 @@ public_api:
     signature: "SQLiteSink(path: str | Path)"
     description: |
       파일과 audit_events 테이블이 없으면 생성한다. 빈 문자열과 :memory:는 ValueError다.
+      키를 포함한 모든 문자열은 UTF-8로 표현할 수 있어야 한다. 서로게이트 코드 포인트는 저장 전 ValueError로 거부한다.
       append(event: AuditEvent) -> None으로 한 건을 커밋한다. ID 중복은 sqlite3.IntegrityError다.
       get(event_id: str) -> AuditEvent | None으로 조회한다. 없으면 None이다. 호출마다 연결을 닫는다.
 integration:

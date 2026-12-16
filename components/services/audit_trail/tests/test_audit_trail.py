@@ -119,3 +119,18 @@ def test_sqlite_requires_persistent_storage_and_surfaces_errors(tmp_path):
     path.mkdir()
     with pytest.raises(sqlite3.OperationalError):
         record(sink, **ACTION)
+
+
+def test_sqlite_rejects_surrogate_keys_before_they_can_collide(tmp_path):
+    path = tmp_path / "audit.db"
+    sink = SQLiteSink(path)
+    keys = {"\ud83d\ude00": "before", "\U0001f600": "after"}
+    with pytest.raises(ValueError, match="UTF-8"):
+        record(sink, **ACTION, metadata=keys)
+    with pytest.raises(ValueError, match="UTF-8"):
+        record(sink, **ACTION, after={"items": ["\ud800"]})
+
+    event = record(sink, **ACTION, metadata={"😀": "after"})
+    assert SQLiteSink(path).get(event.event_id) == event
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("SELECT count(*) FROM audit_events").fetchone() == (1,)

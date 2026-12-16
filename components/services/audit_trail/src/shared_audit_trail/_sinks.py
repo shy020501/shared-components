@@ -44,7 +44,12 @@ class SQLiteSink:
     def append(self, event: AuditEvent) -> None:
         data = asdict(event)
         data["occurred_at"] = event.occurred_at.isoformat()
-        payload = json.dumps(data, allow_nan=False)
+        # ASCII escapes would conflate surrogate pairs with single non-BMP keys.
+        payload = json.dumps(data, ensure_ascii=False, allow_nan=False)
+        try:
+            payload.encode("utf-8")
+        except UnicodeEncodeError:
+            raise ValueError("SQLite event strings must be valid UTF-8") from None
         with closing(self._connect()) as db, db:
             db.execute(
                 "INSERT INTO audit_events (event_id, payload) VALUES (?, ?)",
