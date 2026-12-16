@@ -1,0 +1,74 @@
+schema_version: 1
+id: cache_manager
+name: Cache Manager
+version: "0.1.0"
+category: core
+summary: 메모리 캐시에서 단조 시계로 TTL을 관리하고 항목 한도에 도달하면 LRU로 제거한다.
+tags: [cache, memory, ttl, lru]
+languages: [Python]
+frameworks: []
+features:
+  - 미존재와 None을 구별하고 조회 우회와 키별 무효화를 지원한다.
+  - 기본 또는 항목별 TTL을 적용하며 용량이 차면 만료 항목을 먼저 회수한다.
+  - 한 인스턴스의 메서드 호출을 스레드 간에 직렬화한다.
+runtime:
+  python: ">=3.10"
+requirements:
+  - 호스트가 캐시 수명, 항목 한도, 원본 조회 및 일관성 정책을 정한다.
+  - 표준 라이브러리만 사용한다. OS·CPU 추가 제약, 시스템 패키지, 서비스, 파일 쓰기 권한이 필요 없다.
+dependencies:
+  external: []
+  components: []
+public_api:
+  - name: shared_cache_manager.Cache
+    signature: "Cache[T] (Protocol)"
+    description: 문자열 키를 사용하는 동기 캐시 계약이다. 아래 다섯 메서드를 구현한다.
+  - name: shared_cache_manager.CacheHit
+    signature: "CacheHit(value: T)"
+    description: 조회에 성공하면 None과 빈 값도 value에 담아 반환한다.
+  - name: shared_cache_manager.MemoryCache
+    signature: "MemoryCache(*, max_items: int = 256, default_ttl: float | None = None, clock: Callable[[], float] = time.monotonic)"
+    description: 양의 정수 개수만큼 보관하는 LRU 구현이다. 기본 만료는 없으며 단조 시계의 초를 사용한다.
+  - name: shared_cache_manager.Cache.get
+    signature: "get(key: str, *, bypass: bool = False) -> CacheHit[T] | None"
+    description: 미존재·만료·우회 시 None이다. 우회는 항목과 LRU 순서를 유지한다.
+  - name: shared_cache_manager.Cache.set
+    signature: "set(key: str, value: T, *, ttl: float | None = None) -> None"
+    description: 저장·교체 시 유한한 0 이상 초를 적용한다. None은 기본 TTL을 따르고 0은 키를 무효화한다.
+  - name: shared_cache_manager.Cache.delete
+    signature: "delete(key: str) -> bool"
+    description: 키를 제거한다. 유효한 항목이 있었을 때만 True다.
+  - name: shared_cache_manager.Cache.clear
+    signature: "clear() -> None"
+    description: 모든 항목을 버린다.
+  - name: shared_cache_manager.Cache.expire
+    signature: "expire() -> int"
+    description: 만료된 항목을 모두 제거하고 이번에 제거한 개수를 반환한다.
+integration:
+  default: package
+  package:
+    name: shared-components-cache-manager
+    manifest: pyproject.toml
+    install: python -m pip install .
+  source_copy:
+    include: [src/shared_cache_manager]
+    install: src/shared_cache_manager를 같은 이름으로 호스트의 Python import 경로에 복사한다. 추가 설치는 없다.
+usage: |
+  from shared_cache_manager import CacheHit, MemoryCache
+
+  cache = MemoryCache(default_ttl=60)
+  cache.set("name", None, ttl=5)
+  assert cache.get("name") == CacheHit(None)
+  assert cache.get("unknown") is None
+verification: |
+  python -m pip install . -r tests/requirements.txt
+  python -m pytest -q tests
+  python examples/basic.py
+paths:
+  readme: README.md
+  source: src
+  example: examples/basic.py
+  tests: tests
+limitations:
+  - 한 프로세스의 인스턴스에 값 참조를 보관한다. 바이트 한도, 영속화, 분산 공유와 자동 갱신은 지원하지 않는다.
+  - 만료 정리는 호출 시 수행한다. 원본과의 동기화, 복합 연산의 동시성 및 실패 처리는 호스트가 맡는다.

@@ -1,0 +1,17 @@
+[build-system]
+requires = ["hatchling>=1.26,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "shared-components-process-runner"
+version = "0.1.0"
+description = "Run local executables with bounded output capture and cancellation."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/shared_process_runner"]
+
+[tool.hatch.build.targets.sdist]
+include = ["/src/**/*.py", "/src/**/py.typed"]

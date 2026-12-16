@@ -7,6 +7,7 @@ anyio==4.16.0
     #   fastapi
     #   httpx
     #   starlette
+apscheduler==3.11.3
 argon2-cffi==25.1.0 ; python_full_version >= '3.11'
     # via pwdlib
 argon2-cffi-bindings==26.2.0 ; python_full_version >= '3.11'
@@ -161,5 +162,9 @@ typing-inspection==0.4.5
     #   fastapi
     #   pydantic
     #   pydantic-settings
+tzdata==2026.6
+    # via tzlocal
+tzlocal==5.4.5
+    # via apscheduler
 zipp==4.1.2 ; python_full_version < '3.10.2'
     # via importlib-metadata
