@@ -20,7 +20,7 @@ export function ShelfExample() {
   const [selected, select] = useState<string[]>(${JSON.stringify(selected)})
   return <>
     <Library shelves={shelves} depth={${depth}} query={query} expanded={expanded} selected={selected}
-      multiple={${multiple}} disabled={${disabled}} custom={${custom}} renderer="${renderer}"
+      multiple={${multiple}} expandOnClick={${options.expandOnClick}} disabled={${disabled}} custom={${custom}} renderer="${renderer}"
       style={${JSON.stringify(styleFor(options, custom))}}
       search={search} expand={expand} select={select} />
     <style>{styles}</style>

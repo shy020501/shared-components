@@ -200,7 +200,7 @@ components:
     path: components/services/task_manager
   - id: tree_view
     name: Tree View
-    version: "0.1.0"
+    version: "0.2.0"
     category: frontend
     summary: 호스트의 계층 데이터를 검색하고 펼침과 단일·다중 선택을 외부에서 제어한다.
     tags: [tree, navigation, selection, filter]

@@ -176,7 +176,8 @@ class Tree<T> extends Component<View<T>> {
           onClick={event => {
             event.stopPropagation();
             event.currentTarget.focus({ preventScroll: true });
-            this.select(row);
+            if (p.expandOnClick && branch && !p.query) this.disclose(row);
+            else this.select(row);
           }}
           onKeyDown={event => this.keyDown(event, row, order, index)}
         >

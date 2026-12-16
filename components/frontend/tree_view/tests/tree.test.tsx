@@ -40,6 +40,39 @@ it("requests single changes and waits for host acceptance", async () => {
   expect(selected("a")).toBe("false");
 });
 
+it("toggles only the clicked branch and keeps selection and keyboard behavior", async () => {
+  const user = userEvent.setup();
+  const p = { expandOnClick: true, expanded: ["a"], selected: ["d"],
+    renderNode: ({ node }: { node: Entry }) => <strong>{node.key}</strong> };
+  const { rerender } = render(view(p));
+  await user.click(screen.getByText("b"));
+  expect(defaults.onExpandedChange).toHaveBeenCalledExactlyOnceWith(["a", "b"]);
+  expect(defaults.onSelectionChange).not.toHaveBeenCalled();
+  expect(item("b").getAttribute("aria-expanded")).toBe("false");
+  expect(document.activeElement).toBe(item("b"));
+  rerender(view({ ...p, expanded: ["a", "b"] }));
+  await user.click(screen.getByText("c"));
+  expect(defaults.onSelectionChange).toHaveBeenCalledExactlyOnceWith(["c"]);
+  await user.click(item("b").firstElementChild!);
+  await user.click(screen.getAllByText("▾")[1]);
+  expect(vi.mocked(defaults.onExpandedChange).mock.calls).toEqual([[["a", "b"]], [["a"]], [["a"]]]);
+  expect(selected("d")).toBe("true");
+  await user.keyboard("{Enter} ");
+  expect(vi.mocked(defaults.onSelectionChange).mock.calls).toEqual([[["c"]], [["b"]], [["b"]]]);
+  expect(defaults.onExpandedChange).toHaveBeenCalledTimes(3);
+});
+
+it("blocks disabled branches and lets users select search ancestors with expandOnClick", async () => {
+  const user = userEvent.setup();
+  const { rerender } = render(view({ expandOnClick: true, isDisabled: () => true }));
+  await user.click(screen.getByText("a"));
+  expect(defaults.onSelectionChange).not.toHaveBeenCalled();
+  rerender(view({ expandOnClick: true, query: "Cat", multiple: true, selected: ["c"] }));
+  await user.click(screen.getByText("a"));
+  expect(defaults.onSelectionChange).toHaveBeenCalledExactlyOnceWith(["c", "a"]);
+  expect(defaults.onExpandedChange).not.toHaveBeenCalled();
+});
+
 it("toggles independently, preserving stale IDs, input order and immutable arrays", async () => {
   const user = userEvent.setup();
   const p = { multiple: true, selected: Object.freeze(["missing", "a"]), expanded: Object.freeze(["old", "a"]) };
@@ -176,7 +209,7 @@ it.each(invalid)("blocks malformed input %# even in hidden branches and recovers
 });
 
 it.each([{ label: " " }, { selected: ["x", "y"] }, { expanded: ["x", "x"] },
-  { query: 1 }, { isDisabled: false }, { multiple: 0 }, { renderNode: null },
+  { query: 1 }, { isDisabled: false }, { multiple: 0 }, { expandOnClick: "false" }, { renderNode: null },
   { getId: null }, { className: [] }, { onSelectionChange: undefined }, { selected: [""] }])(
   "rejects invalid configuration %# before extraction", options => {
     const getId = vi.fn(defaults.getId);
