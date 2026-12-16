@@ -1,0 +1,74 @@
+schema_version: 1
+id: process_runner
+name: Process Runner
+version: "0.1.0"
+category: core
+summary: 로컬 프로그램을 인자 배열로 실행하고 두 출력 스트림의 실시간 전달과 보관량 및 종료를 관리한다.
+tags: [process, subprocess, asyncio, streaming, timeout, cancellation]
+languages: [Python]
+frameworks: []
+features:
+  - 동기·비동기 호출에서 셸 없이 작업 디렉터리와 환경을 지정하고 종료 코드를 받는다.
+  - stdout과 stderr를 동시에 읽고 각 스트림의 앞부분만 보관하면서 전체 데이터를 콜백에 전달한다.
+  - 시간 초과, 취소, 콜백 실패 시 관리 대상 프로세스를 종료하고 직접 자식을 회수한다.
+runtime:
+  python: ">=3.10"
+requirements:
+  - POSIX 또는 Windows에서 호스트가 신뢰하는 실행 파일과 실행·종료 권한, 접근 가능한 작업 경로를 제공한다.
+  - 비동기 호출은 asyncio 기본 스레드 풀을 사용한다. 별도 서비스나 필수 환경변수는 없다.
+dependencies:
+  external: []
+  components: []
+public_api:
+  - name: shared_process_runner.run
+    signature: >-
+      run(argv: Sequence[str], *, cwd: str | os.PathLike[str] | None = None,
+      env: Mapping[str, str] | None = None, timeout: float | None = None,
+      limit: int = 1048576, on_output: Callable[[str, bytes], None] | None = None,
+      cancel: threading.Event | None = None) -> Result
+    description: >-
+      표준 입력을 닫힌 입력으로 두고 실행한다. cwd와 env는 기본 상속하며 명시한 env는 전체를 대체한다.
+      timeout은 생성 후 양의 유한 초이며 기본 무제한이다. 초과 시 TimeoutError,
+      cancel 설정 시 concurrent.futures.CancelledError를 낸다. limit은 스트림별 0 이상 바이트다.
+      on_output은 스트림 이름과 조각을 받아 즉시 반환해야 한다.
+  - name: shared_process_runner.run_async
+    signature: >-
+      async run_async(argv: Sequence[str], *, cwd: str | os.PathLike[str] | None = None,
+      env: Mapping[str, str] | None = None, timeout: float | None = None,
+      limit: int = 1048576, on_output: Callable[[str, bytes], None] | None = None) -> Result
+    description: >-
+      run과 같은 정책으로 콜백까지 작업 스레드에서 실행한다. Task 취소 시 정리 후 asyncio.CancelledError를 전파한다.
+  - name: shared_process_runner.Result
+    signature: >-
+      Result(returncode: int, stdout: bytes, stderr: bytes, stdout_truncated: bool, stderr_truncated: bool)
+    description: 0이 아닌 종료 코드도 반환한다. 각 출력에서 보관 한도를 초과한 경우 해당 플래그가 참인 불변 결과다.
+integration:
+  default: package
+  package:
+    name: shared-components-process-runner
+    manifest: pyproject.toml
+    install: python -m pip install .
+  source_copy:
+    include: [src/shared_process_runner]
+    install: src/shared_process_runner의 두 Python 파일과 py.typed를 호스트 import 경로 아래 shared_process_runner에 복사한다. 외부 의존성은 없다.
+usage: |
+  import sys
+  from shared_process_runner import run
+
+  result = run([sys.executable, "-c", "print('ready')"], timeout=5)
+  assert result.returncode == 0 and result.stdout.strip() == b"ready"
+verification: |
+  python -m pip install . -r tests/requirements.txt
+  python -m pip check
+  python -m pytest -q tests
+  python examples/basic.py
+paths:
+  readme: README.md
+  source: src
+  example: examples/basic.py
+  tests: tests
+limitations:
+  - POSIX는 새 프로세스 그룹을 강제 종료하며 그룹을 벗어난 후손은 관리하지 않는다. Windows는 직접 자식만 종료한다.
+  - 관리 밖의 프로세스가 출력 파이프를 상속하면 EOF 대기가 길어질 수 있다. 유한한 timeout을 권장한다.
+  - 셸 문자열, Windows 배치 파일, 대화형 입력, 원격 실행, 격리 및 비밀 마스킹을 지원하지 않는다.
+  - 콜백 실행과 프로세스 생성·정리는 강제로 중단하지 않는다.
