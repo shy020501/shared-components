@@ -11,6 +11,7 @@ export interface TreeViewProps<T> {
   onExpandedChange(next: string[]): void;
   onSelectionChange(next: string[]): void;
   multiple?: boolean;
+  expandOnClick?: boolean;
   isDisabled?(node: T): boolean;
   query?: string;
   filter?(node: T, query: string): boolean;
@@ -41,6 +42,7 @@ function validate<T>(p: TreeViewProps<T>) {
   }
   if (!nonBlank(p.label) || !idList(p.expanded) || !idList(p.selected) ||
       (p.multiple !== undefined && typeof p.multiple !== "boolean") ||
+      (p.expandOnClick !== undefined && typeof p.expandOnClick !== "boolean") ||
       (!p.multiple && p.selected.length > 1) ||
       (p.query !== undefined && typeof p.query !== "string") ||
       (p.className !== undefined && typeof p.className !== "string") ||

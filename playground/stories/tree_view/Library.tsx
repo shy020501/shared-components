@@ -11,6 +11,7 @@ type LibraryProps = {
   expanded: string[]
   selected: string[]
   multiple: boolean
+  expandOnClick: boolean
   disabled: boolean
   custom: boolean
   renderer: 'path' | 'count'
@@ -21,7 +22,7 @@ type LibraryProps = {
 }
 
 export function Library({
-  shelves, depth, query, expanded, selected, multiple, disabled, custom, renderer, style, search, expand, select,
+  shelves, depth, query, expanded, selected, multiple, expandOnClick, disabled, custom, renderer, style, search, expand, select,
 }: LibraryProps) {
   const children = (parent: string) => shelves.filter(item => item.parent === parent && item.level <= depth)
   const locked = (item: Shelf) => disabled && item.id === 'storage'
@@ -41,7 +42,7 @@ export function Library({
         {query && <p>검색을 지우면 이전 펼침 상태로 돌아갑니다.</p>}
         <TreeView label="서점 서가" nodes={children('')}
           getId={item => item.id} getLabel={label} getChildren={item => children(item.id)}
-          isDisabled={locked}
+          isDisabled={locked} expandOnClick={expandOnClick}
           filter={custom ? (item, term) => item.name.toLowerCase().includes(term.toLowerCase()) : undefined}
           query={query} multiple={multiple} expanded={expanded} selected={selected}
           onExpandedChange={expand} onSelectionChange={select}

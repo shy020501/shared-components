@@ -35,6 +35,7 @@ export type Settings = {
   expanded: string[]
   selected: string[]
   multiple: boolean
+  expandOnClick: boolean
   disabled: boolean
   query: string
   indent: number
@@ -45,7 +46,7 @@ export type Settings = {
 
 export const defaults: Settings = {
   depth: 4, expanded: ['fiction', 'novel', 'korean'], selected: ['novel'],
-  multiple: false, disabled: true, query: '', indent: 20, padding: 6, renderer: 'path', tone: 'pine',
+  multiple: false, expandOnClick: false, disabled: true, query: '', indent: 20, padding: 6, renderer: 'path', tone: 'pine',
 }
 
 function integer(value: number, min: number, max: number, fallback: number) {
@@ -62,7 +63,7 @@ export function settings(args: Settings) {
   const valid = shelves.map(item => item.id)
   const selected = ids(args.selected, valid, defaults.selected)
   return {
-    shelves, depth, multiple,
+    shelves, depth, multiple, expandOnClick: args.expandOnClick === true,
     selected: multiple ? selected : selected.slice(0, 1),
     expanded: ids(args.expanded, branches, defaults.expanded),
     disabled: args.disabled !== false,

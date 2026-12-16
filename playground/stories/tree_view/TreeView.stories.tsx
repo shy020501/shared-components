@@ -49,6 +49,10 @@ const meta = {
     },
     disabled: { table: host, control: 'boolean', description: '보존 서가 선택 제한(isDisabled). 기존 선택은 유지합니다.' },
     multiple: { table: props, control: 'boolean', description: '여러 항목을 각각 선택하거나 해제합니다. 단일 선택은 첫 선택만 표시합니다.' },
+    expandOnClick: {
+      table: props, control: 'boolean',
+      description: '상위 행을 클릭하면 선택을 유지하고 펼치거나 접습니다. 검색 중에는 행을 클릭해 선택합니다.',
+    },
     query: {
       table: props, control: 'text',
       description: `Controls와 서가 검색창 모두 앞 ${queryLimit}글자만 검색에 적용합니다. 검색 중에는 일치하는 경로만 열립니다.`,
@@ -78,7 +82,7 @@ export const Default: Story = {
 
 export const Custom: Story = {
   name: '맞춤 · 도서 경로 모으기',
-  args: { multiple: true, padding: 8 },
+  args: { multiple: true, expandOnClick: true, padding: 8 },
   argTypes: {
     renderer: {
       table: { ...host, disable: false }, options: ['path', 'count'], description: 'renderNode의 보조 정보',
@@ -89,5 +93,5 @@ export const Custom: Story = {
       control: { type: 'inline-radio', labels: { pine: '솔잎', blue: '인디고' } },
     },
   },
-  parameters: example<Settings>('tree_view', '‘바다’를 검색하고 Space로 여러 경로를 선택하세요.', args => source(args, true)),
+  parameters: example<Settings>('tree_view', '‘여행’ 이름을 눌러 펼치고 접으세요. 상위 항목 선택은 Enter 또는 Space로 합니다.', args => source(args, true)),
 }
